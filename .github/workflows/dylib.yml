@@ -15,11 +15,11 @@ jobs:
         run: brew install ldid dpkg xz
 
       - name: Install Theos
-        run: git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
+        run: git clone --depth 1 --recursive https://github.com/theos/theos.git "${{ github.workspace }}/theos"
 
       - name: Build Mx.dylib
         env:
-          THEOS: ${{ env.HOME }}/theos
+          THEOS: ${{ github.workspace }}/theos
         run: |
           make -j$(sysctl -n hw.ncpu) package FINALPACKAGE=1 STRIP=0 TARGET=iphone:clang:latest:14.0
 
