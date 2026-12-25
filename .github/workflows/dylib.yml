@@ -1,6 +1,6 @@
 name: Build Mx.dylib
 
-# Trigger manually from Actions tab
+# Trigger manually from Actions tab (Skoodie)
 on:
   workflow_dispatch:
 
