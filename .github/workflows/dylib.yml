@@ -6,21 +6,21 @@ on:
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Theos
-        uses: waruhachi/theos-action@v2.4.6
-        with:
-          theos-src: 'waruhachi/theos'
-          theos-branch: 'main'
-          sdks-src: 'waruhachi/sdks'
-          sdks-branch: 'main'
+      - name: Install dependencies
+        run: brew install ldid dpkg xz
+
+      - name: Install Theos
+        run: git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
 
       - name: Build Mx.dylib
-        shell: bash
+        env:
+          THEOS: ${{ env.HOME }}/theos
         run: |
-          make clean package FINALPACKAGE=1 STRIP=0
+          make -j$(sysctl -n hw.ncpu) package FINALPACKAGE=1 STRIP=0 TARGET=iphone:clang:latest:14.0
 
       - name: Upload Mx.dylib
         uses: actions/upload-artifact@v4
