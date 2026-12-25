@@ -573,7 +573,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     // section never renders as a bare header.
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MISC:
-    return 17;
+    return 18;
   case FILE_FIXER:
     return 2;
   case FAKE_LOCATION:
@@ -874,6 +874,19 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
+    if (indexPath.row == 17) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = [UIImage systemImageNamed:@"checkmark.shield.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Compatibility Check";
+      cell.detailTextLabel.text = @"Verify that Mx hooks match this Telegram version.";
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+
     cell = [self switchCellFromTableView:tableView];
     cell.imageView.image = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
@@ -1118,6 +1131,11 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return;
   }
 
+  if (indexPath.section == MISC && indexPath.row == 17) {
+    [self showCompatibilityCheck];
+    return;
+  }
+
   // Row 1 of File Picker Fix is the "clear cache" action. Without this branch
   // -clearFilePickerFixCache was never reachable and tapping the row did nothing.
   if (indexPath.section == FILE_FIXER && indexPath.row == 1) {
@@ -1316,6 +1334,39 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   }
   long long value = [[defaults objectForKey:kCustomStarsValue] longLongValue];
   return [NSString stringWithFormat:TGLoc(@"CUSTOM_STARS_ACTIVE"), value];
+}
+
+- (void)showCompatibilityCheck {
+  NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+  NSString *appName = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: @"Telegram";
+  NSString *appVer = info[@"CFBundleShortVersionString"] ?: @"?";
+
+  BOOL hasMTRequest = NSClassFromString(@"MTRequest") != nil;
+  BOOL hasMTService = NSClassFromString(@"MTRequestMessageService") != nil;
+  BOOL hasASNode = NSClassFromString(@"ASDisplayNode") != nil;
+  BOOL hasChatCtrl = NSClassFromString(@"_TtC10TelegramUI18ChatControllerImpl") != nil;
+  BOOL hasStoryView = NSClassFromString(@"_TtCC20StoryContainerScreen30StoryItemSetContainerComponent4View") != nil;
+  BOOL hasOwnId = ([TLParser getCurrentUserId] != nil);
+
+  NSString *(^mark)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"✅" : @"❌"; };
+
+  NSMutableString *msg = [NSMutableString string];
+  [msg appendFormat:@"Host: %@ %@\n\n", appName, appVer];
+  [msg appendFormat:@"%@ Network Hooks (MTRequest)\n", mark(hasMTRequest)];
+  [msg appendFormat:@"%@ Outgoing Filter (MTService)\n", mark(hasMTService)];
+  [msg appendFormat:@"%@ Profile & UI Nodes (ASDisplayNode)\n", mark(hasASNode)];
+  [msg appendFormat:@"%@ Chat Controller\n", mark(hasChatCtrl)];
+  [msg appendFormat:@"%@ Stories Hook\n", mark(hasStoryView)];
+  [msg appendFormat:@"%@ Own User ID Learned\n", mark(hasOwnId)];
+
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:@"Compatibility Check"
+                       message:msg
+                preferredStyle:UIAlertControllerStyleAlert];
+  [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                            style:UIAlertActionStyleCancel
+                                          handler:nil]];
+  [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)showProfileChangesLog {
