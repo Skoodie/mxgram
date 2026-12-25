@@ -109,6 +109,16 @@
 #define kCustomStarsEnabled @"MxCustomStarsEnabled"
 #define kCustomStarsValue @"MxCustomStarsValue"
 
+// Peer Info (# button: ID + estimated sign-up year)
+#define kShowPeerInfo @"MxShowPeerInfo"
+
+// Sensitive Content (18+) & App Store-blocked chats
+#define kShowSensitiveContent @"MxShowSensitiveContent"
+#define kShowBlockedChats @"MxShowBlockedChats"
+
+// Profile Changes Log (name, username, avatar changes)
+#define kProfileChangesLog @"MxProfileChangesLog"
+
 // The two addresses this tweak reaches out to. Kept here so both the settings
 // screen and the first-run welcome alert open the same channel.
 #define kMxChannelURL @"https://t.me/m1ronx"

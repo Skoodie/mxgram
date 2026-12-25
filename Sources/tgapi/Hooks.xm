@@ -26,7 +26,10 @@ static BOOL mxNeedsResponsePatching(void) {
   return [defaults boolForKey:kDisableForwardRestriction] ||
          [defaults boolForKey:kAntiSelfDestruct] ||
          [defaults boolForKey:kAntiEdit] ||
-         [defaults boolForKey:kAntiRevoke];
+         [defaults boolForKey:kAntiRevoke] ||
+         [defaults boolForKey:kShowSensitiveContent] ||
+         [defaults boolForKey:kShowBlockedChats] ||
+         [defaults boolForKey:kProfileChangesLog];
 }
 
 #define kChannelsReadHistory -871347913

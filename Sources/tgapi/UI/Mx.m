@@ -573,7 +573,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     // section never renders as a bare header.
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MISC:
-    return 12;
+    return 17;
   case FILE_FIXER:
     return 2;
   case FAKE_LOCATION:
@@ -858,6 +858,22 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
+    if (indexPath.row == 16) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.clock"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Profile Changes Log";
+      NSUInteger count = [TLParser allProfileChanges].count;
+      cell.detailTextLabel.text = count > 0
+          ? [NSString stringWithFormat:@"%lu recorded change(s)", (unsigned long)count]
+          : @"View recorded name, username & photo changes";
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+
     cell = [self switchCellFromTableView:tableView];
     cell.imageView.image = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
@@ -915,6 +931,26 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.imageView.tintColor = [self dynamicColorBW];
       cell.textLabel.text = TGLoc(@"VIDEO_TO_VOICE_TITLE");
       cell.detailTextLabel.text = TGLoc(@"VIDEO_TO_VOICE_SUBTITLE");
+    } else if (indexPath.row == 12) {
+      cell.imageView.image = [UIImage systemImageNamed:@"number.circle.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"ID & Sign-up Year";
+      cell.detailTextLabel.text = @"Adds a # button in profiles with ID to copy and estimated sign-up year.";
+    } else if (indexPath.row == 13) {
+      cell.imageView.image = [UIImage systemImageNamed:@"eye.trianglebadge.exclamationmark"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Show 18+ Content";
+      cell.detailTextLabel.text = @"Enables sensitive content toggle on iOS.";
+    } else if (indexPath.row == 14) {
+      cell.imageView.image = [UIImage systemImageNamed:@"lock.shield.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Show App Store-Blocked Chats";
+      cell.detailTextLabel.text = @"Opens channels and posts hidden on iOS by App Store rules.";
+    } else if (indexPath.row == 15) {
+      cell.imageView.image = [UIImage systemImageNamed:@"person.text.rectangle.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Track Profile Changes";
+      cell.detailTextLabel.text = @"Log changes to users' names, usernames and profile photos.";
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -1074,6 +1110,11 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 
   if (indexPath.section == MISC && indexPath.row == 11) {
     [self showCustomStarsPrompt];
+    return;
+  }
+
+  if (indexPath.section == MISC && indexPath.row == 16) {
+    [self showProfileChangesLog];
     return;
   }
 
@@ -1277,6 +1318,47 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   return [NSString stringWithFormat:TGLoc(@"CUSTOM_STARS_ACTIVE"), value];
 }
 
+- (void)showProfileChangesLog {
+  NSArray<NSDictionary *> *changes = [TLParser allProfileChanges];
+  NSMutableString *body = [NSMutableString string];
+  if (changes.count == 0) {
+    [body appendString:@"No profile changes recorded yet. Enable 'Track Profile Changes' and browse chats/profiles."];
+  } else {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateStyle = NSDateFormatterShortStyle;
+    df.timeStyle = NSDateFormatterShortStyle;
+    NSUInteger limit = MIN(changes.count, (NSUInteger)30);
+    for (NSUInteger i = 0; i < limit; i++) {
+      NSDictionary *entry = changes[i];
+      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+      NSString *name = entry[@"name"] ?: @"?";
+      [body appendFormat:@"%@ (%@)\n%@\n\n", name, [df stringFromDate:dt], entry[@"detail"] ?: @""];
+    }
+  }
+
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:@"Profile Changes Log"
+                       message:body
+                preferredStyle:UIAlertControllerStyleAlert];
+
+  __weak typeof(self) weakSelf = self;
+  if (changes.count > 0) {
+    [alert addAction:[UIAlertAction
+                         actionWithTitle:@"Clear Log"
+                                   style:UIAlertActionStyleDestructive
+                                 handler:^(UIAlertAction *action) {
+                                   [TLParser clearProfileChanges];
+                                   [weakSelf.tableView
+                                         reloadSections:[NSIndexSet indexSetWithIndex:MISC]
+                                       withRowAnimation:UITableViewRowAnimationNone];
+                                 }]];
+  }
+  [alert addAction:[UIAlertAction actionWithTitle:@"OK"
+                                            style:UIAlertActionStyleCancel
+                                          handler:nil]];
+  [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)showCustomStarsPrompt {
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 
@@ -1428,6 +1510,14 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return kHideDisappearingLabel;
     case 10:
       return kVideoToVoice;
+    case 12:
+      return kShowPeerInfo;
+    case 13:
+      return kShowSensitiveContent;
+    case 14:
+      return kShowBlockedChats;
+    case 15:
+      return kProfileChangesLog;
     default:
       // Row 9 is Download Speed Boost, a multi-choice row rather than a switch.
       return nil;

@@ -191,6 +191,18 @@ class TLParser: NSObject {
         return customStarsBalance != nil
     }
 
+    private static var isSensitiveContentEnabled: Bool {
+        return UserDefaults.standard.bool(forKey: "MxShowSensitiveContent")
+    }
+
+    private static var isBlockedChatsEnabled: Bool {
+        return UserDefaults.standard.bool(forKey: "MxShowBlockedChats")
+    }
+
+    private static var isProfileLogEnabled: Bool {
+        return UserDefaults.standard.bool(forKey: "MxProfileChangesLog")
+    }
+
     /// Replaces the balance in a starsStatus, keeping every other field.
     /// Returns nil when the feature is off or the value already matches, so the
     /// caller can skip re-serialising an unchanged reply.
@@ -1248,6 +1260,9 @@ class TLParser: NSObject {
             guard !info.isEmpty else { continue }
             batch[data.id] = info
         }
+        if isProfileLogEnabled {
+            recordProfileChanges(in: users)
+        }
         guard !batch.isEmpty else { return }
         peerNameQueue.async(flags: .barrier) {
             for (id, info) in batch { _peerNames[id] = info }
@@ -1256,6 +1271,164 @@ class TLParser: NSObject {
             // from the next response. Drop it wholesale rather than grow
             // without bound.
             if _peerNames.count > 2000 { _peerNames.removeAll(keepingCapacity: true) }
+        }
+    }
+
+    // MARK: - Registration Estimate & Profile Change Log
+
+    private static let regMilestones: [(Int64, String)] = [
+        (27_684_096,    "2013"),
+        (100_000_000,   "2014"),
+        (200_000_000,   "2015"),
+        (330_000_000,   "2016"),
+        (500_000_000,   "2017"),
+        (750_000_000,   "2018"),
+        (1_050_000_000, "2019"),
+        (1_550_000_000, "2020"),
+        (2_150_000_000, "2021"),
+        (5_800_000_000, "2022"),
+        (6_800_000_000, "2023"),
+        (7_600_000_000, "2024"),
+        (8_250_000_000, "2025"),
+        (8_900_000_000, "2026")
+    ]
+
+    private static func estimateRegistrationDate(forUserId id: Int64) -> String? {
+        guard id > 0 else { return nil }
+        for (upper, year) in regMilestones {
+            if id <= upper { return "~\(year)" }
+        }
+        return "~2026+"
+    }
+
+    @objc static func peerInfoSummary(forId id: NSNumber) -> [String: String] {
+        let rawId = id.int64Value
+        var out = cachedPeerInfo(forId: id) ?? [String: String]()
+        out["id"] = "\(rawId)"
+        if let est = estimateRegistrationDate(forUserId: rawId) {
+            out["regEstimate"] = est
+        }
+        return out
+    }
+
+    private static let profileLogQueue = DispatchQueue(label: "com.mx.profileLog")
+    private static let kProfileSnapshotsKey = "MxProfileSnapshots"
+    private static let kProfileChangesKey = "MxProfileChanges"
+
+    private static func extractPhotoId(_ photo: Api.UserProfilePhoto?) -> String {
+        guard let photo = photo else { return "" }
+        if case let .userProfilePhoto(data) = photo {
+            return "\(data.photoId)"
+        }
+        return ""
+    }
+
+    private static func recordProfileChanges(in users: [Api.User]) {
+        var entries: [(id: Int64, name: String, username: String, photoId: String)] = []
+        for user in users {
+            guard case let .user(data) = user else { continue }
+            let name = [data.firstName, data.lastName]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            var username = ""
+            if let u = data.username, !u.isEmpty {
+                username = u
+            } else if let extra = data.usernames {
+                for case let .username(entry) in extra where !entry.username.isEmpty {
+                    username = entry.username
+                    break
+                }
+            }
+            let photoId = extractPhotoId(data.photo)
+            entries.append((data.id, name, username, photoId))
+        }
+        guard !entries.isEmpty else { return }
+
+        profileLogQueue.async {
+            let defaults = UserDefaults.standard
+            var snapshots = (defaults.dictionary(forKey: kProfileSnapshotsKey) as? [String: [String: String]]) ?? [:]
+            var changes = (defaults.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+            var snapshotsDirty = false
+            var changesDirty = false
+            let now = Date().timeIntervalSince1970
+
+            for item in entries {
+                let key = "\(item.id)"
+                let current: [String: String] = [
+                    "name": item.name,
+                    "username": item.username,
+                    "photoId": item.photoId
+                ]
+                if let prev = snapshots[key] {
+                    let oldName = prev["name"] ?? ""
+                    let oldUser = prev["username"] ?? ""
+                    let oldPhoto = prev["photoId"] ?? ""
+                    var diffs = [String]()
+                    if oldName != item.name {
+                        diffs.append("Name: \(oldName.isEmpty ? "—" : oldName) → \(item.name.isEmpty ? "—" : item.name)")
+                    }
+                    if oldUser != item.username {
+                        let o = oldUser.isEmpty ? "—" : "@\(oldUser)"
+                        let n = item.username.isEmpty ? "—" : "@\(item.username)"
+                        diffs.append("Username: \(o) → \(n)")
+                    }
+                    if oldPhoto != item.photoId {
+                        diffs.append(item.photoId.isEmpty ? "Profile photo removed" : "New profile photo")
+                    }
+                    if !diffs.isEmpty {
+                        changes.insert([
+                            "id": item.id,
+                            "name": item.name.isEmpty ? key : item.name,
+                            "username": item.username,
+                            "detail": diffs.joined(separator: "\n"),
+                            "ts": now
+                        ], at: 0)
+                        changesDirty = true
+                        snapshots[key] = current
+                        snapshotsDirty = true
+                    }
+                } else {
+                    snapshots[key] = current
+                    snapshotsDirty = true
+                }
+            }
+
+            if snapshotsDirty {
+                if snapshots.count > 500 {
+                    let keep = Array(snapshots.keys.prefix(400))
+                    var trimmed = [String: [String: String]]()
+                    for k in keep { trimmed[k] = snapshots[k] }
+                    snapshots = trimmed
+                }
+                defaults.set(snapshots, forKey: kProfileSnapshotsKey)
+            }
+            if changesDirty {
+                if changes.count > 300 {
+                    changes = Array(changes.prefix(300))
+                }
+                defaults.set(changes, forKey: kProfileChangesKey)
+            }
+        }
+    }
+
+    @objc static func profileChanges(forPeerId peerId: NSNumber) -> [[String: Any]] {
+        let target = peerId.int64Value
+        return profileLogQueue.sync {
+            let changes = (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+            return changes.filter { ($0["id"] as? NSNumber)?.int64Value == target }
+        }
+    }
+
+    @objc static func allProfileChanges() -> [[String: Any]] {
+        return profileLogQueue.sync {
+            return (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+        }
+    }
+
+    @objc static func clearProfileChanges() {
+        profileLogQueue.async {
+            UserDefaults.standard.removeObject(forKey: kProfileChangesKey)
         }
     }
 
@@ -1362,20 +1535,29 @@ class TLParser: NSObject {
     }
 
     private static func stripNoForwards(_ chat: Api.Chat) -> (Api.Chat, Bool) {
-        guard UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-              UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
-              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return (chat, false) }
+        let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
+                            UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
+                            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
+        let stripBlocked = isBlockedChatsEnabled
+        guard stripForwards || stripBlocked else { return (chat, false) }
               
         switch chat {
         case let .channel(data):
-            // Bit 16 is standard, bit 27 is used in neutralizedPayload, bit 5 is restricted
-            // Bit 27: copyProtectionEnabled
-            let mask: Int32 = ~( (1 << 16) | (1 << 27) | (1 << 5) )
+            var newFlags = data.flags
+            var newFlags2 = data.flags2
+            if stripForwards {
+                // Bit 16 is standard, bit 27 is used in neutralizedPayload, bit 5 is restricted
+                let mask: Int32 = ~( (1 << 16) | (1 << 27) | (1 << 5) )
+                newFlags &= mask
+                newFlags2 &= mask
+            }
+            let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 9)) != 0 || data.restrictionReason != nil)
+            if shouldClearRestriction {
+                newFlags &= ~(1 << 9)
+            }
+            let newRestrictions = shouldClearRestriction ? nil : data.restrictionReason
             
-            let newFlags = data.flags & mask
-            let newFlags2 = data.flags2 & mask
-            
-            if newFlags == data.flags && newFlags2 == data.flags2 {
+            if newFlags == data.flags && newFlags2 == data.flags2 && !shouldClearRestriction {
                 return (chat, false)
             }
 
@@ -1384,7 +1566,7 @@ class TLParser: NSObject {
                 flags2: newFlags2,
                 id: data.id, accessHash: data.accessHash, title: data.title,
                 username: data.username, photo: data.photo, date: data.date,
-                restrictionReason: data.restrictionReason, adminRights: data.adminRights,
+                restrictionReason: newRestrictions, adminRights: data.adminRights,
                 bannedRights: data.bannedRights, defaultBannedRights: data.defaultBannedRights,
                 participantsCount: data.participantsCount, usernames: data.usernames,
                 storiesMaxId: data.storiesMaxId, color: data.color, profileColor: data.profileColor,
@@ -1544,24 +1726,28 @@ class TLParser: NSObject {
     }
 
     private static func stripTTLMessage(_ apiMsg: Api.Message) -> (Api.Message, Bool) {
-        guard UserDefaults.standard.bool(forKey: "disableForwardRestriction") || 
-              UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") else { return (apiMsg, false) }
+        let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
+                            UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")
+        let stripBlocked = isBlockedChatsEnabled
+        guard stripForwards || stripBlocked else { return (apiMsg, false) }
         guard case let .message(data) = apiMsg else {
             return (apiMsg, false)
         }
         
         var isDestructing = false
-        if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
+        if stripForwards && (data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0) {
             isDestructing = true
             selfDestructingMessageIds.insert(data.id)
         }
 
-        let newMedia = data.media.map { stripTTLMedia($0, messageId: data.id) }
+        let newMedia = stripForwards ? data.media.map { stripTTLMedia($0, messageId: data.id) } : data.media
         
-        let isMediaDestructing = selfDestructingMessageIds.contains(data.id)
+        let isMediaDestructing = stripForwards && selfDestructingMessageIds.contains(data.id)
         let shouldStripFlags = isDestructing || isMediaDestructing
         
-        let (newMessageText, newEntities) = applyTTLIndicator(message: data.message, entities: data.entities, shouldApply: shouldStripFlags)
+        let (newMessageText, newEntities) = stripForwards
+            ? applyTTLIndicator(message: data.message, entities: data.entities, shouldApply: shouldStripFlags)
+            : (data.message, data.entities)
 
         if shouldStripFlags {
             diag("ttl: id=\(data.id) ttlPeriod=\(isDestructing) knownMedia=\(isMediaDestructing) "
@@ -1572,16 +1758,21 @@ class TLParser: NSObject {
         var newFlags2 = data.flags2
         
         // Strip noforwards if requested
-        if UserDefaults.standard.bool(forKey: "disableForwardRestriction") || 
-           UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") {
+        if stripForwards {
             // Bit 14 is standard, bit 26 is used in neutralizePayload
             let mask: Int32 = ~( (1 << 14) | (1 << 26) )
             newFlags &= mask
             newFlags2 &= mask
         }
+
+        let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 22)) != 0 || data.restrictionReason != nil)
+        if shouldClearRestriction {
+            newFlags &= ~(1 << 22)
+        }
+        let newRestrictions = shouldClearRestriction ? nil : data.restrictionReason
         
         // Set entities flag (bit 7) if we have entities
-        if (newEntities?.count ?? 0) > 0 {
+        if stripForwards && (newEntities?.count ?? 0) > 0 {
             newFlags |= (1 << 7)
         }
         
@@ -1596,7 +1787,7 @@ class TLParser: NSObject {
             media: newMedia, replyMarkup: data.replyMarkup, entities: newEntities,
             views: data.views, forwards: data.forwards, replies: data.replies,
             editDate: data.editDate, postAuthor: data.postAuthor, groupedId: data.groupedId,
-            reactions: data.reactions, restrictionReason: data.restrictionReason,
+            reactions: data.reactions, restrictionReason: newRestrictions,
             ttlPeriod: shouldStripFlags ? nil : data.ttlPeriod, quickReplyShortcutId: data.quickReplyShortcutId,
             effect: data.effect, factcheck: data.factcheck,
             reportDeliveryUntilDate: data.reportDeliveryUntilDate,
@@ -1606,7 +1797,7 @@ class TLParser: NSObject {
             richMessage: data.richMessage
         ))
         
-        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntities?.count != data.entities?.count) || (newFlags2 != data.flags2)
+        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntities?.count != data.entities?.count) || (newFlags2 != data.flags2) || shouldClearRestriction
         
         return (resultMsg, modified)
     }
@@ -1719,7 +1910,9 @@ class TLParser: NSObject {
         // applying the moment the id is learned, which takes a few seconds.
         let isAntiRevoke = UserDefaults.standard.bool(forKey: "MxAntiRevoke")
         guard isAntiSelfDestruct || isNoForwardsBypass || isAntiEditEnabled
-                || isCustomStarsEnabled || isAntiRevoke || !isOwnIdKnown else { return nil }
+                || isCustomStarsEnabled || isAntiRevoke || !isOwnIdKnown
+                || isSensitiveContentEnabled || isBlockedChatsEnabled
+                || isProfileLogEnabled else { return nil }
         let buffer = Buffer(data: data as Data)
         let reader = BufferReader(buffer)
         guard let signature = reader.readInt32() else { return nil }
@@ -1775,6 +1968,19 @@ class TLParser: NSObject {
         if let status = result as? Api.payments.StarsStatus,
            let faked = fakeStarsStatus(status) {
             return serializeBoxed(faked)
+        }
+
+        // Sensitive Content (18+): enable sensitiveEnabled + sensitiveCanChange
+        if isSensitiveContentEnabled,
+           let contentSettings = result as? Api.account.ContentSettings,
+           case let .contentSettings(data) = contentSettings {
+            let newFlags = data.flags | (1 << 0) | (1 << 1)
+            if newFlags != data.flags {
+                return serializeBoxed(Api.account.ContentSettings.contentSettings(
+                    Api.account.ContentSettings.Cons_contentSettings(flags: newFlags)
+                ))
+            }
+            return nil
         }
 
         if let updates = result as? Api.Updates {

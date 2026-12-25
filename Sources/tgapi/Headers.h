@@ -11,6 +11,10 @@
 + (NSNumber *)getCurrentUserId;
 + (NSDictionary<NSString *, NSString *> *)getPeerDisplayInfoFromNode:(id)node;
 + (NSDictionary<NSString *, NSString *> *)cachedPeerInfoForId:(NSNumber *)peerId;
++ (NSDictionary<NSString *, NSString *> *)peerInfoSummaryForId:(NSNumber *)peerId;
++ (NSArray<NSDictionary *> *)profileChangesForPeerId:(NSNumber *)peerId;
++ (NSArray<NSDictionary *> *)allProfileChanges;
++ (void)clearProfileChanges;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;
 + (NSString *)getDebugDumpFromNode:(id)node;

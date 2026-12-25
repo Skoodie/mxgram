@@ -761,6 +761,7 @@ static BOOL recursiveSearchAndInject(ASDisplayNode *node, ASDisplayNode *header,
 #import "../GhostExceptions.h"
 
 #define kMxGhostExceptionButtonTag 9977
+#define kMxPeerInfoButtonTag 9978
 
 static const void *kMxGhostPeerIdKey = &kMxGhostPeerIdKey;
 static const void *kMxGhostNodeBoxKey = &kMxGhostNodeBoxKey;
@@ -903,6 +904,109 @@ static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isExcept
 
 @end
 
+static UIViewController *mxTopViewController(void) {
+    UIWindow *win = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (scene.activationState == UISceneActivationStateForegroundActive &&
+            [scene isKindOfClass:[UIWindowScene class]]) {
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                if (w.isKeyWindow) { win = w; break; }
+            }
+        }
+        if (win) break;
+    }
+    if (!win) win = UIApplication.sharedApplication.keyWindow;
+    UIViewController *vc = win.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    return vc;
+}
+
+@interface MxPeerInfoButtonTarget : NSObject
++ (instancetype)shared;
+@end
+
+@implementation MxPeerInfoButtonTarget
+
++ (instancetype)shared {
+    static MxPeerInfoButtonTarget *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ instance = [self new]; });
+    return instance;
+}
+
+- (void)handleTap:(UIButton *)sender {
+    NSNumber *peerId = objc_getAssociatedObject(sender, kMxGhostPeerIdKey);
+    if (!peerId || peerId.longLongValue == 0) return;
+
+    NSDictionary *summary = [TLParser peerInfoSummaryForId:peerId];
+    NSString *name = summary[@"name"];
+    NSString *username = summary[@"username"];
+    if (!name.length && !username.length) {
+        MxWeakBox *box = objc_getAssociatedObject(sender, kMxGhostNodeBoxKey);
+        if (box.object) {
+            @try {
+                NSDictionary *info = [TLParser getPeerDisplayInfoFromNode:box.object];
+                name = info[@"name"];
+                username = info[@"username"];
+            } @catch (NSException *e) {}
+        }
+    }
+
+    NSString *idStr = summary[@"id"] ?: [NSString stringWithFormat:@"%lld", peerId.longLongValue];
+    NSString *regEst = summary[@"regEstimate"];
+
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];
+    if (username.length) [lines addObject:[NSString stringWithFormat:@"@%@", username]];
+    if (regEst.length) [lines addObject:[NSString stringWithFormat:@"Registration: %@", regEst]];
+
+    UIViewController *presenter = mxTopViewController();
+    if (!presenter) return;
+
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:(name.length ? name : @"Peer Info")
+                         message:[lines componentsJoinedByString:@"\n"]
+                  preferredStyle:UIAlertControllerStyleAlert];
+
+    [alert addAction:[UIAlertAction actionWithTitle:@"Copy ID"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction * _Nonnull action) {
+        UIPasteboard.generalPasteboard.string = idStr;
+        MxShowToast(@"ID copied");
+    }]];
+
+    [alert addAction:[UIAlertAction actionWithTitle:@"Profile Changes"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction * _Nonnull action) {
+        NSArray<NSDictionary *> *changes = [TLParser profileChangesForPeerId:peerId];
+        NSMutableString *body = [NSMutableString string];
+        if (changes.count == 0) {
+            [body appendString:@"No recorded changes for this profile yet."];
+        } else {
+            NSDateFormatter *df = [[NSDateFormatter alloc] init];
+            df.dateStyle = NSDateFormatterShortStyle;
+            df.timeStyle = NSDateFormatterShortStyle;
+            NSUInteger limit = MIN(changes.count, (NSUInteger)20);
+            for (NSUInteger i = 0; i < limit; i++) {
+                NSDictionary *entry = changes[i];
+                NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+                [body appendFormat:@"[%@]\n%@\n\n", [df stringFromDate:dt], entry[@"detail"] ?: @""];
+            }
+        }
+        UIAlertController *logAlert = [UIAlertController
+            alertControllerWithTitle:@"Profile Changes"
+                             message:body
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [logAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        [mxTopViewController() presentViewController:logAlert animated:YES completion:nil];
+    }]];
+
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
+
+@end
+
 // Hops to the main thread: AsyncDisplayKit runs -layout off-main, and this adds
 // a subview and reads its geometry.
 // Reports each distinct (class, peerId) pair once, plus a one-shot structural
@@ -953,6 +1057,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         if (!headerView) return;
 
         UIButton *existing = (UIButton *)[headerView viewWithTag:kMxGhostExceptionButtonTag];
+        UIButton *existingInfo = (UIButton *)[headerView viewWithTag:kMxPeerInfoButtonTag];
 
         // Users only — GhostExceptions.h explains why groups and channels are
         // out of scope. Your own profile gets nothing either.
@@ -965,62 +1070,102 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             mxDiag("ghost-button peer=%lld me=%lld own=%d",
                      peerId, ownIdKnown ? currentUserId.longLongValue : -1, isOwnProfile);
         }
-        // Not knowing who we are used to read as "this is somebody else", which
-        // put the button on your own profile — the one place it must never be.
-        // Withholding it costs nothing until the id arrives; the button only
-        // matters once Ghost Mode is on, and by then a users vector has been
-        // seen.
-        if (peerId <= 0 || isOwnProfile || !ownIdKnown) {
-            if (existing) [existing removeFromSuperview];
-            return;
-        }
 
-        BOOL isException = [MxGhostExceptions containsPeerId:peerId];
-
-        UIButton *button = existing;
-        if (!button) {
-            button = [UIButton buttonWithType:UIButtonTypeSystem];
-            button.tag = kMxGhostExceptionButtonTag;
-            button.layer.zPosition = 9999;
-            button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
-                                      UIViewAutoresizingFlexibleBottomMargin;
-            [button addTarget:[MxGhostExceptionButtonTarget shared]
-                       action:@selector(handleTap:)
-             forControlEvents:UIControlEventTouchUpInside];
-            [headerView addSubview:button];
-        }
-
-        objc_setAssociatedObject(button, kMxGhostPeerIdKey, @(peerId),
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-        MxWeakBox *box = [MxWeakBox new];
-        box.object = headerNode;
-        objc_setAssociatedObject(button, kMxGhostNodeBoxKey, box,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-        // Anchored against the window's safe area, not the header's own origin.
-        // The header starts flush with the top of the screen, so a small y here
-        // lands the button under the status bar and navigation bar — drawn, but
-        // with its touches swallowed by the bar above it.
         const CGFloat buttonSize = 34.0;
         const CGFloat rightMargin = 12.0;
         const CGFloat belowNavBar = 52.0;
-
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
-        CGRect frame;
-        if (window) {
-            CGPoint desired = CGPointMake(
-                CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
-                window.safeAreaInsets.top + belowNavBar);
-            CGPoint local = [headerView convertPoint:desired fromView:nil];
-            frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+
+        BOOL showEye = !(peerId <= 0 || isOwnProfile || !ownIdKnown);
+        if (!showEye) {
+            if (existing) [existing removeFromSuperview];
         } else {
-            frame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin,
-                               100.0, buttonSize, buttonSize);
+            BOOL isException = [MxGhostExceptions containsPeerId:peerId];
+
+            UIButton *button = existing;
+            if (!button) {
+                button = [UIButton buttonWithType:UIButtonTypeSystem];
+                button.tag = kMxGhostExceptionButtonTag;
+                button.layer.zPosition = 9999;
+                button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                                          UIViewAutoresizingFlexibleBottomMargin;
+                [button addTarget:[MxGhostExceptionButtonTarget shared]
+                           action:@selector(handleTap:)
+                 forControlEvents:UIControlEventTouchUpInside];
+                [headerView addSubview:button];
+            }
+
+            objc_setAssociatedObject(button, kMxGhostPeerIdKey, @(peerId),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+            MxWeakBox *box = [MxWeakBox new];
+            box.object = headerNode;
+            objc_setAssociatedObject(button, kMxGhostNodeBoxKey, box,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+            CGRect frame;
+            if (window) {
+                CGPoint desired = CGPointMake(
+                    CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
+                    window.safeAreaInsets.top + belowNavBar);
+                CGPoint local = [headerView convertPoint:desired fromView:nil];
+                frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+            } else {
+                frame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin,
+                                   100.0, buttonSize, buttonSize);
+            }
+            button.frame = frame;
+            updateGhostExceptionButtonAppearance(button, isException);
+            [headerView bringSubviewToFront:button];
         }
-        button.frame = frame;
-        updateGhostExceptionButtonAppearance(button, isException);
-        [headerView bringSubviewToFront:button];
+
+        // Peer Info (#) button: ID + estimated sign-up year + profile changes
+        BOOL showInfoBtn = (peerId != 0) && [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
+        if (!showInfoBtn) {
+            if (existingInfo) [existingInfo removeFromSuperview];
+        } else {
+            UIButton *infoBtn = existingInfo;
+            if (!infoBtn) {
+                infoBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+                infoBtn.tag = kMxPeerInfoButtonTag;
+                infoBtn.layer.zPosition = 9999;
+                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                                           UIViewAutoresizingFlexibleBottomMargin;
+                UIImage *icon = [UIImage systemImageNamed:@"number"];
+                UIImageSymbolConfiguration *cfg =
+                    [UIImageSymbolConfiguration configurationWithPointSize:16
+                                                                    weight:UIImageSymbolWeightSemibold];
+                if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
+                [infoBtn setImage:icon forState:UIControlStateNormal];
+                infoBtn.tintColor = [UIColor systemBlueColor];
+                [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
+                            action:@selector(handleTap:)
+                  forControlEvents:UIControlEventTouchUpInside];
+                [headerView addSubview:infoBtn];
+            }
+
+            objc_setAssociatedObject(infoBtn, kMxGhostPeerIdKey, @(peerId),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            MxWeakBox *box = [MxWeakBox new];
+            box.object = headerNode;
+            objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+            CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
+            CGRect infoFrame;
+            if (window) {
+                CGPoint desired = CGPointMake(
+                    CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
+                    window.safeAreaInsets.top + belowNavBar);
+                CGPoint local = [headerView convertPoint:desired fromView:nil];
+                infoFrame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+            } else {
+                infoFrame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - offsetFromRight,
+                                       100.0, buttonSize, buttonSize);
+            }
+            infoBtn.frame = infoFrame;
+            [headerView bringSubviewToFront:infoBtn];
+        }
     } @catch (NSException *e) {}
 }
 
