@@ -1,5 +1,6 @@
 name: Build Mx.dylib
 
+# Trigger manually from Actions tab
 on:
   workflow_dispatch:
 
