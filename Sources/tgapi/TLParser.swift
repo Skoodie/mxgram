@@ -2245,6 +2245,23 @@ class TLParser: NSObject {
                     modified = true
                 }
             }
+        } else if let dialogs = result as? Api.messages.Dialogs {
+            switch dialogs {
+            case let .dialogs(data):
+                let p = patchMessageBatch(data.messages, chats: data.chats)
+                if p.changed {
+                    newResult = Api.messages.Dialogs.dialogs(Api.messages.Dialogs.Cons_dialogs(dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users))
+                    modified = true
+                }
+            case let .dialogsSlice(data):
+                let p = patchMessageBatch(data.messages, chats: data.chats)
+                if p.changed {
+                    newResult = Api.messages.Dialogs.dialogsSlice(Api.messages.Dialogs.Cons_dialogsSlice(count: data.count, dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users))
+                    modified = true
+                }
+            default:
+                break
+            }
         }
         
         if modified {
