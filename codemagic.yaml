@@ -11,8 +11,9 @@ workflows:
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$CM_BUILD_DIR/theos"
       - name: Build Mx.dylib
         script: |
+          brew install ldid
           export THEOS="$CM_BUILD_DIR/theos"
-          make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0 LDID=true
+          make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0
           mkdir -p packages
           cp -f .theos/obj/Mx.dylib packages/Mx.dylib
           ls -lh packages/Mx.dylib
