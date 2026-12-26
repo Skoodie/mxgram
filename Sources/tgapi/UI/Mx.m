@@ -1340,29 +1340,68 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
   NSString *appName = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: @"Telegram";
   NSString *appVer = info[@"CFBundleShortVersionString"] ?: @"?";
+  NSString *buildVer = info[@"CFBundleVersion"] ?: @"?";
+  NSString *bundleId = [[NSBundle mainBundle] bundleIdentifier] ?: @"?";
+  NSString *iosVer = [[UIDevice currentDevice] systemVersion] ?: @"?";
 
-  BOOL hasMTRequest = NSClassFromString(@"MTRequest") != nil;
-  BOOL hasMTService = NSClassFromString(@"MTRequestMessageService") != nil;
-  BOOL hasASNode = NSClassFromString(@"ASDisplayNode") != nil;
-  BOOL hasChatCtrl = NSClassFromString(@"_TtC10TelegramUI18ChatControllerImpl") != nil;
-  BOOL hasStoryView = NSClassFromString(@"_TtCC20StoryContainerScreen30StoryItemSetContainerComponent4View") != nil;
-  BOOL hasOwnId = ([TLParser getCurrentUserId] != nil);
+  BOOL (^hasMethod)(NSString *, NSString *) = ^BOOL(NSString *clsName, NSString *selName) {
+    Class cls = NSClassFromString(clsName);
+    if (!cls) return NO;
+    if (!selName.length) return YES;
+    return class_getInstanceMethod(cls, NSSelectorFromString(selName)) != NULL;
+  };
+
+  BOOL okMTReq = hasMethod(@"MTRequest", @"setPayload:metadata:shortMetadata:responseParser:");
+  BOOL okMTSvc = hasMethod(@"MTRequestMessageService", @"addRequest:");
+  BOOL okASNode = hasMethod(@"ASDisplayNode", @"layout");
+  BOOL okPeerHdr = hasMethod(@"_TtC14PeerInfoScreen18PeerInfoHeaderNode", nil);
+  BOOL okChatCtrl = hasMethod(@"_TtC10TelegramUI18ChatControllerImpl", nil);
+  BOOL okStory = hasMethod(@"_TtCC20StoryContainerScreen30StoryItemSetContainerComponent4View", nil);
+
+  NSNumber *ownId = [TLParser getCurrentUserId];
+  NSUInteger profileChangesCount = [TLParser allProfileChanges].count;
+  NSUInteger ghostExCount = [MxGhostExceptions all].count;
+
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  BOOL ghostOn = [d boolForKey:kGhostModeEnabled];
+  BOOL antiRevokeOn = [d boolForKey:kAntiRevoke];
+  BOOL antiEditOn = [d boolForKey:kAntiEdit];
+  BOOL blockedOn = [d boolForKey:kShowBlockedChats];
+  BOOL sensitiveOn = [d boolForKey:kShowSensitiveContent];
 
   NSString *(^mark)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"✅" : @"❌"; };
+  NSString *(^onOff)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"ВКЛ" : @"выкл"; };
 
   NSMutableString *msg = [NSMutableString string];
-  [msg appendFormat:@"Клиент: %@ %@\n\n", appName, appVer];
-  [msg appendFormat:@"%@ Сетевые хуки (MTRequest)\n", mark(hasMTRequest)];
-  [msg appendFormat:@"%@ Фильтр исходящих (MTService)\n", mark(hasMTService)];
-  [msg appendFormat:@"%@ Узлы профиля и UI (ASDisplayNode)\n", mark(hasASNode)];
-  [msg appendFormat:@"%@ Контроллер чата\n", mark(hasChatCtrl)];
-  [msg appendFormat:@"%@ Хук историй\n", mark(hasStoryView)];
-  [msg appendFormat:@"%@ Свой User ID определён\n", mark(hasOwnId)];
+  [msg appendFormat:@"Клиент: %@ %@ (%@)\n", appName, appVer, buildVer];
+  [msg appendFormat:@"Bundle: %@\niOS: %@ · Mx %@\n\n", bundleId, iosVer, kMxTweakVersion];
+
+  [msg appendString:@"— Хуки и классы —\n"];
+  [msg appendFormat:@"%@ MTRequest (ответы сети)\n", mark(okMTReq)];
+  [msg appendFormat:@"%@ MTRequestMessageService (исходящие)\n", mark(okMTSvc)];
+  [msg appendFormat:@"%@ ASDisplayNode.layout (UI/кнопки)\n", mark(okASNode)];
+  [msg appendFormat:@"%@ PeerInfoHeaderNode (шапка профиля)\n", mark(okPeerHdr)];
+  [msg appendFormat:@"%@ ChatControllerImpl (чат)\n", mark(okChatCtrl)];
+  [msg appendFormat:@"%@ StoryItemSetContainer (истории)\n\n", mark(okStory)];
+
+  [msg appendString:@"— Состояние —\n"];
+  [msg appendFormat:@"%@ Свой User ID: %@\n", mark(ownId != nil), ownId ? ownId.stringValue : @"не определён"];
+  [msg appendFormat:@"Исключений призрака: %lu\n", (unsigned long)ghostExCount];
+  [msg appendFormat:@"Записей лога профилей: %lu\n", (unsigned long)profileChangesCount];
+  [msg appendFormat:@"Режимы: Ghost=%@, AntiRevoke=%@, Edit=%@, 18+=%@, Blocked=%@\n\n",
+      onOff(ghostOn), onOff(antiRevokeOn), onOff(antiEditOn), onOff(sensitiveOn), onOff(blockedOn)];
+  [msg appendString:@"Если на 13.5+ не работают сетевые функции — отключите Rust MTProto в Debug-меню (10 тапов по Настройкам)."];
 
   UIAlertController *alert = [UIAlertController
       alertControllerWithTitle:@"Проверка совместимости"
                        message:msg
                 preferredStyle:UIAlertControllerStyleAlert];
+  [alert addAction:[UIAlertAction
+                       actionWithTitle:@"Скопировать отчёт"
+                                 style:UIAlertActionStyleDefault
+                               handler:^(UIAlertAction *action) {
+                                 UIPasteboard.generalPasteboard.string = msg;
+                               }]];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK"
                                             style:UIAlertActionStyleCancel
                                           handler:nil]];
