@@ -199,24 +199,26 @@ extension Api {
     }
 }
 
-extension Api.functions.channels {
-    static func getMessages(channel: Api.InputChannel, id: [Api.InputMessage]) -> (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.messages.Messages>) {
-        let buffer = Buffer()
-        buffer.appendInt32(-1383294429)
-        channel.serialize(buffer, true)
-        buffer.appendInt32(481674261)
-        buffer.appendInt32(Int32(id.count))
-        for item in id {
-            item.serialize(buffer, true)
-        }
-        return (FunctionDescription(name: "channels.getMessages", parameters: [("channel", ConstructorParameterDescription(channel)), ("id", ConstructorParameterDescription(id))]), buffer, DeserializeFunctionResponse { (buffer: Buffer) -> Api.messages.Messages? in
-            let reader = BufferReader(buffer)
-            var result: Api.messages.Messages?
-            if let signature = reader.readInt32() {
-                result = Api.parse(reader, signature: signature) as? Api.messages.Messages
+extension Api.functions {
+    enum channels {
+        static func getMessages(channel: Api.InputChannel, id: [Api.InputMessage]) -> (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.messages.Messages>) {
+            let buffer = Buffer()
+            buffer.appendInt32(-1383294429)
+            channel.serialize(buffer, true)
+            buffer.appendInt32(481674261)
+            buffer.appendInt32(Int32(id.count))
+            for item in id {
+                item.serialize(buffer, true)
             }
-            return result
-        })
+            return (FunctionDescription(name: "channels.getMessages", parameters: [("channel", ConstructorParameterDescription(channel)), ("id", ConstructorParameterDescription(id))]), buffer, DeserializeFunctionResponse { (buffer: Buffer) -> Api.messages.Messages? in
+                let reader = BufferReader(buffer)
+                var result: Api.messages.Messages?
+                if let signature = reader.readInt32() {
+                    result = Api.parse(reader, signature: signature) as? Api.messages.Messages
+                }
+                return result
+            })
+        }
     }
 }
 
