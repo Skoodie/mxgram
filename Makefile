@@ -7,8 +7,8 @@ TWEAK_NAME = Mx
 
 $(TWEAK_NAME)_FILES = $(shell find Sources \( -name '*.swift' -o -name '*.m' -o -name '*.xm' \))
 $(TWEAK_NAME)_SWIFTFLAGS = -ISources/tgapiC/include -Osize
-$(TWEAK_NAME)_CFLAGS = -fobjc-arc -ISources/tgapiC/include -ISources/compat -Wno-deprecated-declarations -Wno-#warnings -Os -fno-modules
-$(TWEAK_NAME)_CCFLAGS = -fno-modules -Wno-#warnings
+$(TWEAK_NAME)_CFLAGS = -fobjc-arc -ISources/tgapiC/include -ISources/compat -Wno-deprecated-declarations -Os
+$(TWEAK_NAME)_CCFLAGS = -Wno-#warnings
 $(TWEAK_NAME)_LDFLAGS = -Wl,-dead_strip
 $(TWEAK_NAME)_FRAMEWORKS = CoreServices
 $(TWEAK_NAME)_LIBRARIES = z
