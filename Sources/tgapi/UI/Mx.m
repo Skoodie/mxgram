@@ -1873,6 +1873,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   [full appendFormat:@"%@ Перехвачено запросов: %ld\n", (netReq > 0 ? @"✅" : @"⚠️"), (long)netReq];
   [full appendFormat:@"Заблокировано исходящих: %ld (голосовых: %ld)\n", (long)outBlk, (long)voiceBlk];
   [full appendFormat:@"Обработано ответов: %ld\n", (long)parsedResp];
+  [full appendFormat:@"Последние RPC: %@\n", mxRecentFunctionIDs()];
   if (netReq == 0) {
     [full appendString:@"⚠️ 0 запросов: проверьте, отключён ли Rust MTProto в Debug-меню!\n"];
   }

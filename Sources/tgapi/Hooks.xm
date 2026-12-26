@@ -6,6 +6,25 @@ static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
 static atomic_int_fast64_t sMxVoiceBlockedCount = 0;
 static atomic_int_fast64_t sMxParsedRespCount = 0;
+static NSMutableArray<NSString *> *sRecentFids = nil;
+
+static void mxRecordFunctionID(int32_t fid) {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{ sRecentFids = [NSMutableArray array]; });
+  NSString *entry = [NSString stringWithFormat:@"%d (0x%08x)", fid, (uint32_t)fid];
+  @synchronized(sRecentFids) {
+    if ([sRecentFids.firstObject isEqualToString:entry]) return;
+    [sRecentFids insertObject:entry atIndex:0];
+    if (sRecentFids.count > 10) [sRecentFids removeLastObject];
+  }
+}
+
+NSString *mxRecentFunctionIDs(void) {
+  if (!sRecentFids) return @"нет";
+  @synchronized(sRecentFids) {
+    return sRecentFids.count ? [sRecentFids componentsJoinedByString:@", "] : @"нет";
+  }
+}
 
 NSInteger mxNetworkRequestsCount(void) {
   return (NSInteger)atomic_load(&sMxNetReqCount);
@@ -67,6 +86,7 @@ static BOOL mxNeedsResponsePatching(void) {
   int32_t functionID;
   [payload getBytes:&functionID length:4];
   self.functionID = [NSNumber numberWithInt:functionID];
+  mxRecordFunctionID(functionID);
   atomic_fetch_add(&sMxNetReqCount, 1);
 
   if (functionID == kMessagesSendMessage ||

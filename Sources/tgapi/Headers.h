@@ -77,6 +77,7 @@ NSInteger mxNetworkRequestsCount(void);
 NSInteger mxOutgoingFilteredCount(void);
 NSInteger mxVoiceBlockedCount(void);
 NSInteger mxParserResponsesCount(void);
+NSString *mxRecentFunctionIDs(void);
 NSData *decompressGzip(const void *input, size_t inputLen);
 #ifdef __cplusplus
 }
