@@ -61,7 +61,7 @@ static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
 
 // Shown in the settings footer and compared against an announcement's
 // target_version. The URLs it is checked against live in Constants.h.
-static NSString *const kMxTweakVersion = @"1.1.0";
+static NSString *const kMxTweakVersion = @"1.2.0";
 
 @interface Mx () <UISearchBarDelegate>
 @property(nonatomic, strong) UITableView *tableView;
