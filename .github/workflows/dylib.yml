@@ -9,14 +9,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-15-intel]
+        os: [macos-15, macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: brew install ldid dpkg xz
 
       - name: Install Theos
         run: git clone --depth 1 --recursive https://github.com/theos/theos.git "${{ github.workspace }}/theos"
@@ -25,7 +22,10 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
-          make -j$(sysctl -n hw.ncpu) package FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0
+          make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0 LDID=true
+          mkdir -p packages
+          cp -f .theos/obj/Mx.dylib packages/Mx.dylib
+          ls -lh packages/Mx.dylib
 
       - name: Upload Mx.dylib
         uses: actions/upload-artifact@v4
