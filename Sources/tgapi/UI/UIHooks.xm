@@ -666,6 +666,12 @@ static BOOL injectBadgeToNode(ASDisplayNode *textNode, ASDisplayNode *headerNode
     @try {
         if (!textNode.view || !headerNode.view) return NO;
 
+        if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideMxBadge]) {
+            UIView *oldBadge = [headerNode.view viewWithTag:9988];
+            if (oldBadge) [oldBadge removeFromSuperview];
+            return NO;
+        }
+
         if (peerId == 0) {
             NSString *cls = NSStringFromClass([headerNode class]);
             if ([cls containsString:@"Settings"] || [cls containsString:@"Profile"]) {
@@ -1796,7 +1802,8 @@ static void hook() {
         kDisableOnlineStatus: @NO,
         kDisableTypingStatus: @NO,
         kHideDisappearingLabel: @NO,
-        kConfirmCalls: @YES
+        kConfirmCalls: @YES,
+        kHideMxBadge: @YES
     }];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

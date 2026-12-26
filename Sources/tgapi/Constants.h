@@ -134,6 +134,7 @@
 
 // Monochrome (black/gray) vs colored icons in Mx settings menu
 #define kMonochromeIcons @"MxMonochromeIcons"
+#define kHideMxBadge @"MxHideMxBadge"
 
 // The two addresses this tweak reaches out to. Kept here so both the settings
 // screen and the first-run welcome alert open the same channel.

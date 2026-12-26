@@ -614,6 +614,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     @{@"title": @"Экспорт / Импорт настроек", @"sub": @"Перенести настройки через буфер обмена", @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
     @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": @"Чёрно-серые иконки", @"sub": @"Переключить стиль иконок: цветные или чёрно-серые.", @"key": kMonochromeIcons, @"icon": @"circle.lefthalf.filled", @"color": [UIColor systemGrayColor]},
+    @{@"title": @"Скрыть бейдж «Mx User»", @"sub": @"Убирает подпись Mx User в настройках и профиле.", @"key": kHideMxBadge, @"icon": @"tag.slash.fill", @"color": [UIColor systemGrayColor]},
     @{@"title": @"Сменить язык", @"sub": @"Выбор языка интерфейса Mx", @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
   ];
 }
@@ -1037,7 +1038,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   case MEDIA:
     return 1 + (self.isMediaExpanded ? 5 : 0);
   case TOOLS:
-    return 2 + (self.isToolsExpanded ? 7 : 0);
+    return 2 + (self.isToolsExpanded ? 8 : 0);
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -1504,13 +1505,13 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       cell.accessoryView = nil;
       cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemIndigoColor]);
       cell.textLabel.text = @"Детали: инструменты";
-      cell.detailTextLabel.text = self.isToolsExpanded ? @"Скрыть параметры раздела" : @"Файлы, локация, устройство, бэкап и иконки (7)";
+      cell.detailTextLabel.text = self.isToolsExpanded ? @"Скрыть параметры раздела" : @"Файлы, локация, устройство, бэкап и иконки (8)";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       return cell;
     }
 
     NSInteger tRow = indexPath.row - 2;
-    if (tRow == 0 || tRow == 2 || tRow == 6) {
+    if (tRow == 0 || tRow == 2 || tRow == 6 || tRow == 7) {
       cell = [self switchCellFromTableView:tableView];
       cell.accessoryType = UITableViewCellAccessoryNone;
       if (tRow == 0) {
@@ -1521,10 +1522,14 @@ static NSString *const kMxTweakVersion = @"1.2.0";
         cell.imageView.image = mxBadgedIcon(@"location.fill", [UIColor systemOrangeColor]);
         cell.textLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_TITLE");
         cell.detailTextLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE");
-      } else {
+      } else if (tRow == 6) {
         cell.imageView.image = mxBadgedIcon(@"circle.lefthalf.filled", [UIColor systemGrayColor]);
         cell.textLabel.text = @"Чёрно-серые иконки";
         cell.detailTextLabel.text = @"Цветные или чёрно-серые иконки меню";
+      } else {
+        cell.imageView.image = mxBadgedIcon(@"tag.slash.fill", [UIColor systemGrayColor]);
+        cell.textLabel.text = @"Скрыть бейдж «Mx User»";
+        cell.detailTextLabel.text = @"Убирает подпись Mx User в настройках и профиле";
       }
       UISwitch *toggle = (UISwitch *)cell.accessoryView;
       if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
@@ -2397,6 +2402,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     case 0: return FILE_PICKER_FIX_KEY;
     case 2: return FAKE_LOCATION_ENABLED_KEY;
     case 6: return kMonochromeIcons;
+    case 7: return kHideMxBadge;
     default: return nil;
     }
   default:
