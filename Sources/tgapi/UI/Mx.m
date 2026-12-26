@@ -184,7 +184,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 146)];
+      initWithFrame:CGRectMake(0, 0, w, 160)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -241,7 +241,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:8],
+    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:10],
     [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
     [badgeView.widthAnchor constraintEqualToConstant:48],
     [badgeView.heightAnchor constraintEqualToConstant:48],
@@ -249,13 +249,13 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     [logoText.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoText.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [titleLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:5],
+    [titleLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:6],
     [titleLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
 
-    [subLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:1],
+    [subLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:3],
     [subLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
 
-    [self.searchBar.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:4],
+    [self.searchBar.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:12],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -607,7 +607,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
             .height +
         14;
   }
-  CGFloat totalHeight = 146 + bannerHeight;
+  CGFloat totalHeight = 160 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
