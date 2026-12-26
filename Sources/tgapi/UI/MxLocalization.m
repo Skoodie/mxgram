@@ -164,6 +164,10 @@ static NSString *MxLanguageMatchingDevice(void) {
     sBuiltinEnglish = @{
       /* Sections */
       @"GHOST_MODE_SECTION_HEADER" : @"Ghost Mode",
+      @"GHOST_MODE_TITLE" : @"Ghost Mode",
+      @"GHOST_MODE_SUBTITLE" : @"Hide online status, typing indicators, and read receipts.",
+      @"GHOST_MODE_DETAILS_TITLE" : @"Ghost Mode Details",
+      @"GHOST_MODE_DETAILS_SUBTITLE" : @"Configure individual Ghost Mode options.",
       @"READ_RECEIPT_SECTION_HEADER" : @"Read Receipts",
       @"MISC_SECTION_HEADER" : @"Privacy & Extras",
       @"FILE_FIXER_SECTION_HEADER" : @"File Picker Fix",
