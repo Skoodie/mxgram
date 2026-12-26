@@ -949,6 +949,19 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   return nil;
 }
 
+- (CGFloat)tableView:(UITableView *)tableView
+    heightForHeaderInSection:(NSInteger)section {
+  return 38.0;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView
+    heightForFooterInSection:(NSInteger)section {
+  if (self.searchQuery.length == 0 && section == GHOST_EXCEPTIONS) {
+    return UITableViewAutomaticDimension;
+  }
+  return 10.0;
+}
+
 - (UITableViewCell *)switchCellFromTableView:(UITableView *)tableView {
   UITableViewCell *switchCell =
       [tableView dequeueReusableCellWithIdentifier:@"switchCell"];
