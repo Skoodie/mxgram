@@ -6,7 +6,11 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +30,7 @@ jobs:
       - name: Upload Mx.dylib
         uses: actions/upload-artifact@v4
         with:
-          name: Mx-dylib
+          name: Mx-dylib-${{ matrix.os }}
           path: |
             packages/Mx.dylib
             Mx.bundle
