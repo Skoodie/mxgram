@@ -45,6 +45,7 @@ static BOOL mxNeedsResponsePatching(void) {
   }
   return [defaults boolForKey:kDisableForwardRestriction] ||
          [defaults boolForKey:kAntiSelfDestruct] ||
+         [defaults boolForKey:kAntiAutoDelete] ||
          [defaults boolForKey:kAntiEdit] ||
          [defaults boolForKey:kAntiRevoke] ||
          [defaults boolForKey:kShowSensitiveContent] ||
@@ -503,7 +504,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // long)data.length, (uint32_t)ctor);
 
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    BOOL antiRevoke = [defaults boolForKey:kAntiRevoke];
+    BOOL antiRevoke = [defaults boolForKey:kAntiRevoke] || [defaults boolForKey:kAntiAutoDelete];
     BOOL antiSelfDestruct = [defaults boolForKey:kAntiSelfDestruct];
     BOOL modified = NO;
 

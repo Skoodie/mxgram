@@ -70,6 +70,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
 @property(nonatomic, strong) NSArray *announcementsData;
 @property(nonatomic, assign) BOOL isGhostModeExpanded;
 @property(nonatomic, strong) UISearchBar *searchBar;
+@property(nonatomic, strong) UILabel *statusBadgeLabel;
 @property(nonatomic, copy) NSString *searchQuery;
 @property(nonatomic, strong) NSArray<NSDictionary *> *filteredRows;
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath;
@@ -91,6 +92,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
 
   [self setupTableView];
   [self setupIconAsHeader];
+  [self refreshHeaderStatusBadge];
   [self setupFooterView];
   [self setupApplyButton];
   self.title = @"Mx";
@@ -108,6 +110,26 @@ static NSString *const kMxTweakVersion = @"1.1.0";
          selector:@selector(didChangeFakeLocation)
              name:@"MxLocationChanged"
            object:nil];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+  [super viewWillAppear:animated];
+  [self refreshHeaderStatusBadge];
+}
+
+- (void)refreshHeaderStatusBadge {
+  if (!self.statusBadgeLabel) return;
+  NSInteger netReq = mxNetworkRequestsCount();
+  NSInteger outBlk = mxOutgoingFilteredCount();
+  if (netReq > 0) {
+    self.statusBadgeLabel.text = [NSString stringWithFormat:@"  ✅ Хуки активны · %ld запр. · %ld блок.  ", (long)netReq, (long)outBlk];
+    self.statusBadgeLabel.textColor = [UIColor systemGreenColor];
+    self.statusBadgeLabel.backgroundColor = [[UIColor systemGreenColor] colorWithAlphaComponent:0.12];
+  } else {
+    self.statusBadgeLabel.text = @"  ⚠️ 0 запросов — проверьте Rust MTProto  ";
+    self.statusBadgeLabel.textColor = [UIColor systemOrangeColor];
+    self.statusBadgeLabel.backgroundColor = [[UIColor systemOrangeColor] colorWithAlphaComponent:0.14];
+  }
 }
 
 - (void)setupFooterView {
@@ -184,7 +206,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 160)];
+      initWithFrame:CGRectMake(0, 0, w, 186)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -223,6 +245,13 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   subLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
   subLabel.textColor = [UIColor secondaryLabelColor];
 
+  self.statusBadgeLabel = [[UILabel alloc] init];
+  self.statusBadgeLabel.translatesAutoresizingMaskIntoConstraints = NO;
+  self.statusBadgeLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+  self.statusBadgeLabel.textAlignment = NSTextAlignmentCenter;
+  self.statusBadgeLabel.layer.cornerRadius = 10;
+  self.statusBadgeLabel.clipsToBounds = YES;
+
   self.searchBar = [[UISearchBar alloc] init];
   self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
   self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
@@ -232,6 +261,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   [headerContainer addSubview:badgeView];
   [headerContainer addSubview:titleLabel];
   [headerContainer addSubview:subLabel];
+  [headerContainer addSubview:self.statusBadgeLabel];
   [headerContainer addSubview:self.searchBar];
 
   // Announcements container (vertical stack below search bar)
@@ -255,7 +285,12 @@ static NSString *const kMxTweakVersion = @"1.1.0";
     [subLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:3],
     [subLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
 
-    [self.searchBar.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:12],
+    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:6],
+    [self.statusBadgeLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
+    [self.statusBadgeLabel.heightAnchor constraintEqualToConstant:22],
+    [self.statusBadgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:210],
+
+    [self.searchBar.topAnchor constraintEqualToAnchor:self.statusBadgeLabel.bottomAnchor constant:8],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -607,7 +642,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
             .height +
         14;
   }
-  CGFloat totalHeight = 160 + bannerHeight;
+  CGFloat totalHeight = 186 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -1604,6 +1639,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
   BOOL ghostOn = [d boolForKey:kGhostModeEnabled];
   BOOL antiRevokeOn = [d boolForKey:kAntiRevoke];
+  BOOL antiAutoDelOn = [d boolForKey:kAntiAutoDelete];
   BOOL antiEditOn = [d boolForKey:kAntiEdit];
   BOOL blockedOn = [d boolForKey:kShowBlockedChats];
   BOOL sensitiveOn = [d boolForKey:kShowSensitiveContent];
@@ -1612,46 +1648,91 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   NSString *(^onOff)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"ВКЛ" : @"выкл"; };
 
   NSMutableString *msg = [NSMutableString string];
-  [msg appendFormat:@"Клиент: %@ %@ (%@)\n", appName, appVer, buildVer];
-  [msg appendFormat:@"Bundle: %@\niOS: %@ · Mx %@\n\n", bundleId, iosVer, kMxTweakVersion];
+  [msg appendFormat:@"Клиент: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
+  [msg appendFormat:@"%@ MTRequest · %@ MTRequestMessageService\n%@ ASDisplayNode · %@ PeerInfoHeader\n%@ ChatController · %@ StoryContainer\n\n",
+      mark(okMTReq), mark(okMTSvc), mark(okASNode), mark(okPeerHdr), mark(okChatCtrl), mark(okStory)];
+  [msg appendFormat:@"Запросы: %ld · Заблокировано: %ld (голосовых: %ld) · Ответов: %ld\n", (long)netReq, (long)outBlk, (long)voiceBlk, (long)parsedResp];
+  [msg appendFormat:@"User ID: %@ · Исключений: %lu · Профилей: %lu\n", ownId ? ownId.stringValue : @"не определён", (unsigned long)ghostExCount, (unsigned long)profileChangesCount];
+  [msg appendFormat:@"Ghost=%@, AntiRevoke=%@, AutoDel=%@, Edit=%@, 18+=%@, Blocked=%@",
+      onOff(ghostOn), onOff(antiRevokeOn), onOff(antiAutoDelOn), onOff(antiEditOn), onOff(sensitiveOn), onOff(blockedOn)];
 
-  [msg appendString:@"— Хуки и классы —\n"];
-  [msg appendFormat:@"%@ MTRequest (ответы сети)\n", mark(okMTReq)];
-  [msg appendFormat:@"%@ MTRequestMessageService (исходящие)\n", mark(okMTSvc)];
-  [msg appendFormat:@"%@ ASDisplayNode.layout (UI/кнопки)\n", mark(okASNode)];
-  [msg appendFormat:@"%@ PeerInfoHeaderNode (шапка профиля)\n", mark(okPeerHdr)];
-  [msg appendFormat:@"%@ ChatControllerImpl (чат)\n", mark(okChatCtrl)];
-  [msg appendFormat:@"%@ StoryItemSetContainer (истории)\n\n", mark(okStory)];
+  UIViewController *vc = [[UIViewController alloc] init];
+  vc.title = @"Совместимость";
+  vc.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
 
-  [msg appendString:@"— Живые счётчики сессии —\n"];
-  [msg appendFormat:@"%@ Перехвачено запросов: %ld\n", (netReq > 0 ? @"✅" : @"⚠️"), (long)netReq];
-  [msg appendFormat:@"Заблокировано исходящих: %ld (голосовых: %ld)\n", (long)outBlk, (long)voiceBlk];
-  [msg appendFormat:@"Обработано ответов: %ld\n", (long)parsedResp];
+  UITextView *tv = [[UITextView alloc] init];
+  tv.translatesAutoresizingMaskIntoConstraints = NO;
+  tv.editable = NO;
+  tv.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+  tv.layer.cornerRadius = 12;
+  tv.textContainerInset = UIEdgeInsetsMake(14, 14, 14, 14);
+  tv.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+  tv.textColor = [UIColor labelColor];
+
+  NSMutableString *full = [NSMutableString string];
+  [full appendFormat:@"Клиент: %@ %@ (%@)\n", appName, appVer, buildVer];
+  [full appendFormat:@"Bundle: %@\niOS: %@ · Mx %@\n\n", bundleId, iosVer, kMxTweakVersion];
+  [full appendString:@"— Хуки и классы —\n"];
+  [full appendFormat:@"%@ MTRequest (ответы сети)\n", mark(okMTReq)];
+  [full appendFormat:@"%@ MTRequestMessageService (исходящие)\n", mark(okMTSvc)];
+  [full appendFormat:@"%@ ASDisplayNode.layout (UI/кнопки)\n", mark(okASNode)];
+  [full appendFormat:@"%@ PeerInfoHeaderNode (шапка профиля)\n", mark(okPeerHdr)];
+  [full appendFormat:@"%@ ChatControllerImpl (чат)\n", mark(okChatCtrl)];
+  [full appendFormat:@"%@ StoryItemSetContainer (истории)\n\n", mark(okStory)];
+  [full appendString:@"— Живые счётчики сессии —\n"];
+  [full appendFormat:@"%@ Перехвачено запросов: %ld\n", (netReq > 0 ? @"✅" : @"⚠️"), (long)netReq];
+  [full appendFormat:@"Заблокировано исходящих: %ld (голосовых: %ld)\n", (long)outBlk, (long)voiceBlk];
+  [full appendFormat:@"Обработано ответов: %ld\n", (long)parsedResp];
   if (netReq == 0) {
-    [msg appendString:@"⚠️ 0 запросов: проверьте, отключён ли Rust MTProto в Debug-меню!\n"];
+    [full appendString:@"⚠️ 0 запросов: проверьте, отключён ли Rust MTProto в Debug-меню!\n"];
   }
-  [msg appendString:@"\n— Состояние —\n"];
-  [msg appendFormat:@"%@ Свой User ID: %@\n", mark(ownId != nil), ownId ? ownId.stringValue : @"не определён"];
-  [msg appendFormat:@"Исключений призрака: %lu\n", (unsigned long)ghostExCount];
-  [msg appendFormat:@"Записей лога профилей: %lu\n", (unsigned long)profileChangesCount];
-  [msg appendFormat:@"Режимы: Ghost=%@, AntiRevoke=%@, Edit=%@, 18+=%@, Blocked=%@\n\n",
-      onOff(ghostOn), onOff(antiRevokeOn), onOff(antiEditOn), onOff(sensitiveOn), onOff(blockedOn)];
-  [msg appendString:@"Если на 13.5+ не работают сетевые функции — отключите Rust MTProto в Debug-меню (10 тапов по Настройкам)."];
+  [full appendString:@"\n— Состояние —\n"];
+  [full appendFormat:@"%@ Свой User ID: %@\n", mark(ownId != nil), ownId ? ownId.stringValue : @"не определён"];
+  [full appendFormat:@"Исключений призрака: %lu\n", (unsigned long)ghostExCount];
+  [full appendFormat:@"Записей лога профилей: %lu\n", (unsigned long)profileChangesCount];
+  [full appendFormat:@"Режимы: Ghost=%@, AntiRevoke=%@, AutoDel=%@, Edit=%@, 18+=%@, Blocked=%@\n\n",
+      onOff(ghostOn), onOff(antiRevokeOn), onOff(antiAutoDelOn), onOff(antiEditOn), onOff(sensitiveOn), onOff(blockedOn)];
+  [full appendString:@"Если на 13.5+ не работают сетевые функции — отключите Rust MTProto в Debug-меню (10 тапов по Настройкам)."];
+  tv.text = full;
 
-  UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Проверка совместимости"
-                       message:msg
-                preferredStyle:UIAlertControllerStyleAlert];
-  [alert addAction:[UIAlertAction
-                       actionWithTitle:@"Скопировать отчёт"
-                                 style:UIAlertActionStyleDefault
-                               handler:^(UIAlertAction *action) {
-                                 UIPasteboard.generalPasteboard.string = msg;
-                               }]];
-  [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                            style:UIAlertActionStyleCancel
-                                          handler:nil]];
-  [self presentViewController:alert animated:YES completion:nil];
+  UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+  copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
+  [copyBtn setTitle:@"Скопировать отчёт" forState:UIControlStateNormal];
+  copyBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+  copyBtn.backgroundColor = [UIColor systemBlueColor];
+  [copyBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+  copyBtn.layer.cornerRadius = 10;
+  [copyBtn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+    UIPasteboard.generalPasteboard.string = full;
+    MxShowToast(@"Отчёт скопирован");
+  }] forControlEvents:UIControlEventTouchUpInside];
+
+  [vc.view addSubview:tv];
+  [vc.view addSubview:copyBtn];
+  UILayoutGuide *safe = vc.view.safeAreaLayoutGuide;
+  [NSLayoutConstraint activateConstraints:@[
+    [tv.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
+    [tv.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+    [tv.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+    [tv.bottomAnchor constraintEqualToAnchor:copyBtn.topAnchor constant:-12],
+    [copyBtn.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+    [copyBtn.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+    [copyBtn.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14],
+    [copyBtn.heightAnchor constraintEqualToConstant:44]
+  ]];
+
+  if (self.navigationController) {
+    [self.navigationController pushViewController:vc animated:YES];
+  } else {
+    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:@"Закрыть"
+                style:UIBarButtonItemStyleDone
+              primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+                [vc dismissViewControllerAnimated:YES completion:nil];
+              }]];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+  }
 }
 
 - (void)showDeletedMessagesLog {
