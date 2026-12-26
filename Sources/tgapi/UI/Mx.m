@@ -27,19 +27,19 @@ static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 
 static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
   BOOL monochrome = [[NSUserDefaults standardUserDefaults] boolForKey:kMonochromeIcons];
-  CGFloat size = 26.0;
+  CGFloat size = 22.0;
   UIGraphicsImageRenderer *renderer =
       [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
   return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
     if (!monochrome) {
       UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size, size)
-                                                      cornerRadius:6.0];
+                                                      cornerRadius:5.0];
       [bgColor setFill];
       [path fill];
     }
 
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
-        configurationWithPointSize:(monochrome ? 16.0 : 13.5)
+        configurationWithPointSize:(monochrome ? 14.5 : 12.0)
                             weight:(monochrome ? UIImageSymbolWeightMedium : UIImageSymbolWeightSemibold)];
     UIImage *sym = [UIImage systemImageNamed:symbolName withConfiguration:cfg];
     if (sym) {
@@ -795,9 +795,12 @@ static NSString *const kMxTweakVersion = @"1.0.0";
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"switchCell"];
   }
-  switchCell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-  switchCell.detailTextLabel.font = [UIFont systemFontOfSize:11.5];
+  switchCell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
+  switchCell.detailTextLabel.font = [UIFont systemFontOfSize:11.0];
   switchCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+  switchCell.textLabel.numberOfLines = 1;
+  switchCell.detailTextLabel.numberOfLines = 1;
+  switchCell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   return switchCell;
 }
 
@@ -809,9 +812,12 @@ static NSString *const kMxTweakVersion = @"1.0.0";
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"normalCell"];
   }
-  normalCell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-  normalCell.detailTextLabel.font = [UIFont systemFontOfSize:11.5];
+  normalCell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
+  normalCell.detailTextLabel.font = [UIFont systemFontOfSize:11.0];
   normalCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+  normalCell.textLabel.numberOfLines = 1;
+  normalCell.detailTextLabel.numberOfLines = 1;
+  normalCell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   return normalCell;
 }
 
@@ -843,8 +849,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
     }
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
   }
 
@@ -857,8 +863,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemTealColor]);
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.textLabel.numberOfLines = 1;
+      cell.detailTextLabel.numberOfLines = 1;
       return cell;
     }
 
@@ -957,15 +963,15 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
     cell.accessoryView = toggle;
 
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
 
   } else if (indexPath.section == GHOST_EXCEPTIONS) {
     cell = [self normalCellFromTableView:tableView];
     cell.accessoryView = nil;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 
     NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
@@ -1016,8 +1022,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
           : @"Список недавно удалённых сообщений";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.textLabel.numberOfLines = 1;
+      cell.detailTextLabel.numberOfLines = 1;
       return cell;
     }
 
@@ -1067,8 +1073,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
     cell.accessoryView = toggle;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
 
   } else if (indexPath.section == CONTENT) {
@@ -1082,8 +1088,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
           : @"История смены имени, @username и фото";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.textLabel.numberOfLines = 1;
+      cell.detailTextLabel.numberOfLines = 1;
       return cell;
     }
 
@@ -1125,8 +1131,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
     cell.accessoryView = toggle;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
 
   } else if (indexPath.section == MEDIA) {
@@ -1137,8 +1143,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.detailTextLabel.text = [self downloadBoostSubtitle];
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.textLabel.numberOfLines = 1;
+      cell.detailTextLabel.numberOfLines = 1;
       return cell;
     }
     if (indexPath.row == 4) {
@@ -1148,8 +1154,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.detailTextLabel.text = [self customStarsSubtitle];
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.textLabel.numberOfLines = 1;
+      cell.detailTextLabel.numberOfLines = 1;
       return cell;
     }
 
@@ -1179,8 +1185,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
     cell.accessoryView = toggle;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
 
   } else if (indexPath.section == TOOLS) {
@@ -1209,8 +1215,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
       toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
       cell.accessoryView = toggle;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.textLabel.numberOfLines = 1;
+      cell.detailTextLabel.numberOfLines = 1;
       return cell;
     }
 
@@ -1262,8 +1268,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.detailTextLabel.text = @"Проверка работы хуков Mx в этой версии Telegram.";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
 
   } else if (indexPath.section == LANGUAGE) {
@@ -1273,8 +1279,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     cell.imageView.image = mxBadgedIcon(@"globe", [UIColor systemBlueColor]);
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     cell.accessoryView = nil;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
   } else if (indexPath.section == CREDITS) {
     cell = [self normalCellFromTableView:tableView];
@@ -1293,8 +1299,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.accessoryView = nil;
       cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
     }
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.numberOfLines = 1;
     return cell;
   }
 
