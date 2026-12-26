@@ -246,13 +246,38 @@ static BOOL mxNeedsResponsePatching(void) {
 
 %end
 
-        %hook UIView
+%hook UIView
 
-    // iOS 16+ uses _setSecureContents: instead of UITextField trick
-    - (void)_setSecureContents : (BOOL)secure {
+// iOS 16+ uses _setSecureContents: instead of UITextField trick
+- (void)_setSecureContents:(BOOL)secure {
   if ([[NSUserDefaults standardUserDefaults]
           boolForKey:kDisableScreenshotNotification]) {
-    return; // noop — allow screenshots
+    %orig(NO);
+    return;
+  }
+  %orig;
+}
+
+%end
+
+%hook NSNotificationCenter
+
+- (void)postNotificationName:(NSNotificationName)aName
+                      object:(id)anObject
+                    userInfo:(NSDictionary *)aUserInfo {
+  if ([aName isEqualToString:UIApplicationUserDidTakeScreenshotNotification] &&
+      [[NSUserDefaults standardUserDefaults]
+          boolForKey:kDisableScreenshotNotification]) {
+    return;
+  }
+  %orig;
+}
+
+- (void)postNotification:(NSNotification *)notification {
+  if ([notification.name isEqualToString:UIApplicationUserDidTakeScreenshotNotification] &&
+      [[NSUserDefaults standardUserDefaults]
+          boolForKey:kDisableScreenshotNotification]) {
+    return;
   }
   %orig;
 }
