@@ -2227,6 +2227,24 @@ class TLParser: NSObject {
                     modified = true
                 }
             }
+        } else if let resolved = result as? Api.contacts.ResolvedPeer {
+            switch resolved {
+            case let .resolvedPeer(data):
+                let (newChats, changed) = stripNoForwardsFromChats(data.chats)
+                if changed {
+                    newResult = Api.contacts.ResolvedPeer.resolvedPeer(Api.contacts.ResolvedPeer.Cons_resolvedPeer(peer: data.peer, chats: newChats, users: data.users))
+                    modified = true
+                }
+            }
+        } else if let found = result as? Api.contacts.Found {
+            switch found {
+            case let .found(data):
+                let (newChats, changed) = stripNoForwardsFromChats(data.chats)
+                if changed {
+                    newResult = Api.contacts.Found.found(Api.contacts.Found.Cons_found(myResults: data.myResults, results: data.results, chats: newChats, users: data.users))
+                    modified = true
+                }
+            }
         }
         
         if modified {
