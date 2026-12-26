@@ -107,6 +107,7 @@ static BOOL mxLabelIsSupportRow(NSString *label) {
     // "Support", which matches neither the phrases below nor Settings.Support
     // ("Ask a Question") that the lookup at the bottom compares against.
     if ([lower isEqualToString:@"support"]) return YES;
+    if ([lower isEqualToString:@"помощь"]) return YES;
 
     // A second way in, because the first one does not always work.
     //

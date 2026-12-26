@@ -221,6 +221,30 @@ static BOOL mxNeedsResponsePatching(void) {
         %hook MTRequestMessageService
 
     - (void)addRequest : (MTRequest *)request {
+  if (!request.fakeData && request.payload.length >= 4) {
+    int32_t fid = 0;
+    [request.payload getBytes:&fid length:4];
+    mxRecordFunctionID(fid);
+    if (!request.functionID) request.functionID = @(fid);
+    switch (fid) {
+    case kMessagesReadHistory:
+      handleMessageReadReceipt(request, request.payload);
+      break;
+    case kChannelsReadHistory:
+    case kMessagesReadDiscussion:
+    case kMessagesReadEncryptedHistory:
+      handleChannelsReadReceipt(request, request.payload);
+      break;
+    case kMessagesReadMessageContents:
+      handleReadMessageContents(request, request.payload);
+      break;
+    case kChannelsReadMessageContents:
+      handleChannelsReadMessageContents(request, request.payload);
+      break;
+    default:
+      break;
+    }
+  }
   if (request.fakeData) {
     atomic_fetch_add(&sMxOutBlockedCount, 1);
     int32_t fid = request.functionID.intValue;
