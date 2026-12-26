@@ -1920,6 +1920,20 @@ class TLParser: NSObject {
 
         diagSignature(signature)
 
+        // Sensitive Content (18+): account.contentSettings#57d0a630 (flags:int)
+        if signature == 1474462241, isSensitiveContentEnabled {
+            if let flags = reader.readInt32() {
+                let newFlags = flags | (1 << 0) | (1 << 1)
+                if newFlags != flags {
+                    let outBuf = Buffer()
+                    outBuf.appendInt32(1474462241)
+                    outBuf.appendInt32(newFlags)
+                    return outBuf.makeData() as NSData
+                }
+            }
+            return nil
+        }
+
         if signature == 0x73f1f8dc { // msg_container
             guard let count = reader.readInt32() else { return nil }
             let outBuf = Buffer()
@@ -1969,19 +1983,6 @@ class TLParser: NSObject {
         if let status = result as? Api.payments.StarsStatus,
            let faked = fakeStarsStatus(status) {
             return serializeBoxed(faked)
-        }
-
-        // Sensitive Content (18+): enable sensitiveEnabled + sensitiveCanChange
-        if isSensitiveContentEnabled,
-           let contentSettings = result as? Api.account.ContentSettings,
-           case let .contentSettings(data) = contentSettings {
-            let newFlags = data.flags | (1 << 0) | (1 << 1)
-            if newFlags != data.flags {
-                return serializeBoxed(Api.account.ContentSettings.contentSettings(
-                    Api.account.ContentSettings.Cons_contentSettings(flags: newFlags)
-                ))
-            }
-            return nil
         }
 
         if let updates = result as? Api.Updates {

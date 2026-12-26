@@ -1205,6 +1205,7 @@ fileprivate let parsers: [Int32 : (BufferReader) -> Any?] = {
     dict[1277096206] = { return Api.wallet.NftAttribute.parse_nftAttribute($0) }
     dict[389937907] = { return Api.wallet.NftItem.parse_nftItem($0) }
     dict[1126356389] = { return Api.wallet.Transactions.parse_transactions($0) }
+    dict[482797855] = { return Api.InputSingleMedia.parse_inputSingleMedia($0) }
     return dict
 }()
 
