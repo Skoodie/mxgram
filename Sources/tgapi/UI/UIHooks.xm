@@ -332,18 +332,20 @@ static void tryAttachMxGesture(void) {
     if (window) tryAttachMxGestureInView(window);
 }
 
+static UIViewController *mxTopViewController(void);
+
 void showUI() {
 	// Attaching the gesture and the menu actually appearing are two different
 	// claims, and only the first one used to leave a trace.
 	mxDiag("showUI called");
-	Mx *ui = [Mx new];
-	UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:ui];
-
-	UIWindow *window = UIApplication.sharedApplication.keyWindow;
-	UIViewController *rootVC = window.rootViewController;
-	if (rootVC) {
-	    [rootVC presentViewController:navVC animated:YES completion:nil];
-	}
+	dispatch_async(dispatch_get_main_queue(), ^{
+		Mx *ui = [Mx new];
+		UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:ui];
+		UIViewController *topVC = mxTopViewController();
+		if (topVC) {
+			[topVC presentViewController:navVC animated:YES completion:nil];
+		}
+	});
 }
 
 
