@@ -122,19 +122,21 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   ]];
 
   if (self.allItems.count > 0 && self.clearHandler) {
-    __weak typeof(self) weakSelf = self;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Очистить"
                 style:UIBarButtonItemStylePlain
-              primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-                if (weakSelf.clearHandler) weakSelf.clearHandler();
-                weakSelf.allItems = @[];
-                weakSelf.filteredItems = @[];
-                weakSelf.navigationItem.rightBarButtonItem = nil;
-                [weakSelf.tableView reloadData];
-              }]];
+               target:self
+               action:@selector(mxClearTapped)];
     self.navigationItem.rightBarButtonItem.tintColor = [UIColor systemRedColor];
   }
+}
+
+- (void)mxClearTapped {
+  if (self.clearHandler) self.clearHandler();
+  self.allItems = @[];
+  self.filteredItems = @[];
+  self.navigationItem.rightBarButtonItem = nil;
+  [self.tableView reloadData];
 }
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
@@ -1722,6 +1724,10 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   return [NSString stringWithFormat:TGLoc(@"CUSTOM_STARS_ACTIVE"), value];
 }
 
+- (void)mxDismissPresentedModal {
+  [self dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (void)showCompatibilityCheck {
   NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
   NSString *appName = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: @"Telegram";
@@ -1843,9 +1849,8 @@ static NSString *const kMxTweakVersion = @"1.1.0";
     vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Закрыть"
                 style:UIBarButtonItemStyleDone
-              primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-                [vc dismissViewControllerAnimated:YES completion:nil];
-              }]];
+               target:self
+               action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     [self presentViewController:nav animated:YES completion:nil];
   }
@@ -1866,9 +1871,8 @@ static NSString *const kMxTweakVersion = @"1.1.0";
     vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Закрыть"
                 style:UIBarButtonItemStyleDone
-              primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-                [vc dismissViewControllerAnimated:YES completion:nil];
-              }]];
+               target:self
+               action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     [self presentViewController:nav animated:YES completion:nil];
   }
