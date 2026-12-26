@@ -188,10 +188,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   NSDictionary *entry = self.filteredItems[indexPath.row];
   cell.textLabel.text = entry[@"title"];
   cell.detailTextLabel.text = entry[@"subtitle"];
-  cell.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+  cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
   cell.textLabel.textColor = [UIColor labelColor];
   cell.textLabel.numberOfLines = 2;
-  cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+  cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
   cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   cell.detailTextLabel.numberOfLines = 0;
   cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -957,8 +957,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"switchCell"];
   }
-  switchCell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
-  switchCell.detailTextLabel.font = [UIFont systemFontOfSize:11.0];
+  switchCell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium];
+  switchCell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
   switchCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   switchCell.textLabel.numberOfLines = 0;
   switchCell.detailTextLabel.numberOfLines = 0;
@@ -973,8 +973,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"normalCell"];
   }
-  normalCell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
-  normalCell.detailTextLabel.font = [UIFont systemFontOfSize:11.0];
+  normalCell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium];
+  normalCell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
   normalCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   normalCell.textLabel.numberOfLines = 0;
   normalCell.detailTextLabel.numberOfLines = 0;
