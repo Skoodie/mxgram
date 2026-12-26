@@ -1062,63 +1062,36 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       }
     } else {
       NSInteger ghostRow = indexPath.row - 2;
-      if (ghostRow == 0) {
-        cell.textLabel.text = TGLoc(@"DISABLE_ONLINE_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_ONLINE_STATUS_SUBTITLE");
-      } else if (ghostRow == 1) {
-        cell.textLabel.text = TGLoc(@"DISABLE_TYPING_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_TYPING_STATUS_SUBTITLE");
-      } else if (ghostRow == 2) {
-        cell.textLabel.text = TGLoc(@"DISABLE_RECORDING_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_RECORDING_VIDEO_STATUS_SUBTITLE");
-      } else if (ghostRow == 3) {
-        cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_VIDEO_STATUS_SUBTITLE");
-      } else if (ghostRow == 4) {
-        cell.textLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_RECORDING_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_RECORDING_STATUS_SUBTITLE");
-      } else if (ghostRow == 5) {
-        cell.textLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_UPLOADING_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_UPLOADING_STATUS_SUBTITLE");
-      } else if (ghostRow == 6) {
-        cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_PHOTO_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_PHOTO_STATUS_SUBTITLE");
-      } else if (ghostRow == 7) {
-        cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_FILE_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_FILE_STATUS_SUBTITLE");
-      } else if (ghostRow == 8) {
-        cell.textLabel.text = TGLoc(@"DISABLE_CHOOSING_LOCATION_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_CHOOSING_LOCATION_STATUS_SUBTITLE");
-      } else if (ghostRow == 9) {
-        cell.textLabel.text = TGLoc(@"DISABLE_CHOOSING_CONTACT_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_CHOOSING_CONTACT_SUBTITLE");
-      } else if (ghostRow == 10) {
-        cell.textLabel.text = TGLoc(@"DISABLE_PLAYING_GAME_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_PLAYING_GAME_STATUS_SUBTITLE");
-      } else if (ghostRow == 11) {
-        cell.textLabel.text = TGLoc(@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_SUBTITLE");
-      } else if (ghostRow == 12) {
-        cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
-      } else if (ghostRow == 13) {
-        cell.textLabel.text = TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_SUBTITLE");
-      } else if (ghostRow == 14) {
-        cell.textLabel.text = TGLoc(@"DISABLE_CHOOSING_STICKER_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_CHOOSING_STICKER_STATUS_SUBTITLE");
-      } else if (ghostRow == 15) {
-        cell.textLabel.text = TGLoc(@"DISABLE_EMOJI_INTERACTION_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_EMOJI_INTERACTION_STATUS_SUBTITLE");
-      } else if (ghostRow == 16) {
-        cell.textLabel.text = TGLoc(@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_SUBTITLE");
-      } else if (ghostRow == 17) {
-        cell.textLabel.text = TGLoc(@"DISABLE_MESSAGE_READ_RECEIPT_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_MESSAGE_READ_RECEIPT_SUBTITLE");
-      } else if (ghostRow == 18) {
-        cell.textLabel.text = TGLoc(@"DISABLE_STORY_READ_RECEIPT_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"DISABLE_STORY_READ_RECEIPT_SUBTITLE");
+      static NSArray<NSArray *> *ghostMeta = nil;
+      static dispatch_once_t gmOnce;
+      dispatch_once(&gmOnce, ^{
+        ghostMeta = @[
+          @[@"DISABLE_ONLINE_STATUS_TITLE", @"DISABLE_ONLINE_STATUS_SUBTITLE", @"wifi.slash", [UIColor systemGreenColor]],
+          @[@"DISABLE_TYPING_STATUS_TITLE", @"DISABLE_TYPING_STATUS_SUBTITLE", @"ellipsis.bubble.fill", [UIColor systemBlueColor]],
+          @[@"DISABLE_RECORDING_VIDEO_STATUS_TITLE", @"DISABLE_RECORDING_VIDEO_STATUS_SUBTITLE", @"video.slash.fill", [UIColor systemRedColor]],
+          @[@"DISABLE_UPLOADING_VIDEO_STATUS_TITLE", @"DISABLE_UPLOADING_VIDEO_STATUS_SUBTITLE", @"arrow.up.circle.fill", [UIColor systemOrangeColor]],
+          @[@"DISABLE_VC_MESSAGE_RECORDING_STATUS_TITLE", @"DISABLE_VC_MESSAGE_RECORDING_STATUS_SUBTITLE", @"mic.slash.fill", [UIColor systemIndigoColor]],
+          @[@"DISABLE_VC_MESSAGE_UPLOADING_STATUS_TITLE", @"DISABLE_VC_MESSAGE_UPLOADING_STATUS_SUBTITLE", @"waveform", [UIColor systemPurpleColor]],
+          @[@"DISABLE_UPLOADING_PHOTO_STATUS_TITLE", @"DISABLE_UPLOADING_PHOTO_STATUS_SUBTITLE", @"photo.fill", [UIColor systemTealColor]],
+          @[@"DISABLE_UPLOADING_FILE_STATUS_TITLE", @"DISABLE_UPLOADING_FILE_STATUS_SUBTITLE", @"doc.fill", [UIColor systemBlueColor]],
+          @[@"DISABLE_CHOOSING_LOCATION_STATUS_TITLE", @"DISABLE_CHOOSING_LOCATION_STATUS_SUBTITLE", @"location.slash.fill", [UIColor systemOrangeColor]],
+          @[@"DISABLE_CHOOSING_CONTACT_TITLE", @"DISABLE_CHOOSING_CONTACT_SUBTITLE", @"person.crop.circle.badge.xmark", [UIColor systemTealColor]],
+          @[@"DISABLE_PLAYING_GAME_STATUS_TITLE", @"DISABLE_PLAYING_GAME_STATUS_SUBTITLE", @"gamecontroller.fill", [UIColor systemPurpleColor]],
+          @[@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_TITLE", @"DISABLE_RECORDING_ROUND_VIDEO_STATUS_SUBTITLE", @"record.circle", [UIColor systemPinkColor]],
+          @[@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE", @"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_SUBTITLE", @"arrow.up.circle", [UIColor systemPinkColor]],
+          @[@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_TITLE", @"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_SUBTITLE", @"phone.down.fill", [UIColor systemRedColor]],
+          @[@"DISABLE_CHOOSING_STICKER_STATUS_TITLE", @"DISABLE_CHOOSING_STICKER_STATUS_SUBTITLE", @"face.smiling", [UIColor systemYellowColor]],
+          @[@"DISABLE_EMOJI_INTERACTION_STATUS_TITLE", @"DISABLE_EMOJI_INTERACTION_STATUS_SUBTITLE", @"sparkles", [UIColor systemOrangeColor]],
+          @[@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_TITLE", @"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_SUBTITLE", @"hand.thumbsup.fill", [UIColor systemBlueColor]],
+          @[@"DISABLE_MESSAGE_READ_RECEIPT_TITLE", @"DISABLE_MESSAGE_READ_RECEIPT_SUBTITLE", @"checkmark.circle.badge.xmark", [UIColor systemIndigoColor]],
+          @[@"DISABLE_STORY_READ_RECEIPT_TITLE", @"DISABLE_STORY_READ_RECEIPT_SUBTITLE", @"eye.slash.fill", [UIColor systemGrayColor]]
+        ];
+      });
+      if (ghostRow >= 0 && ghostRow < (NSInteger)ghostMeta.count) {
+        NSArray *m = ghostMeta[ghostRow];
+        cell.imageView.image = mxBadgedIcon(m[2], m[3]);
+        cell.textLabel.text = TGLoc(m[0]);
+        cell.detailTextLabel.text = TGLoc(m[1]);
       }
     }
 
