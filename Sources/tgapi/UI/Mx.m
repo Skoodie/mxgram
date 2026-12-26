@@ -97,6 +97,73 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) UISearchBar *searchBar;
 @end
 
+@interface MxCompatibilityViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property(nonatomic, strong) NSArray<NSDictionary *> *sections;
+@property(nonatomic, copy) NSString *fullReport;
+@end
+
+@implementation MxCompatibilityViewController
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.title = @"Совместимость";
+  self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+
+  UITableView *tv = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+  tv.translatesAutoresizingMaskIntoConstraints = NO;
+  tv.dataSource = self;
+  tv.delegate = self;
+  [self.view addSubview:tv];
+  [NSLayoutConstraint activateConstraints:@[
+    [tv.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+    [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+    [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+  ]];
+
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+      initWithTitle:@"Копировать"
+              style:UIBarButtonItemStyleDone
+             target:self
+             action:@selector(copyReportTapped)];
+}
+
+- (void)copyReportTapped {
+  UIPasteboard.generalPasteboard.string = self.fullReport ?: @"";
+  MxShowToast(@"Отчёт скопирован");
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+  return (NSInteger)self.sections.count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+  return self.sections[section][@"title"];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  return (NSInteger)[self.sections[section][@"rows"] count];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"compatCell"];
+  if (!cell) {
+    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"compatCell"];
+  }
+  NSDictionary *row = self.sections[indexPath.section][@"rows"][indexPath.row];
+  cell.textLabel.text = row[@"label"];
+  cell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
+  cell.textLabel.numberOfLines = 1;
+  cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+  cell.detailTextLabel.text = row[@"value"];
+  cell.detailTextLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+  cell.detailTextLabel.textColor = row[@"color"] ?: [UIColor secondaryLabelColor];
+  cell.selectionStyle = UITableViewCellSelectionStyleNone;
+  return cell;
+}
+
+@end
+
 @implementation MxSearchableLogViewController
 
 - (void)viewDidLoad {
@@ -205,6 +272,73 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   NSString *txt = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
   UIPasteboard.generalPasteboard.string = txt;
   MxShowToast(@"Скопировано");
+}
+
+@end
+
+@interface MxCompatibilityViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property(nonatomic, strong) NSArray<NSDictionary *> *sections;
+@property(nonatomic, copy) NSString *fullReport;
+@end
+
+@implementation MxCompatibilityViewController
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.title = @"Совместимость";
+  self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+
+  UITableView *tv = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+  tv.translatesAutoresizingMaskIntoConstraints = NO;
+  tv.dataSource = self;
+  tv.delegate = self;
+  [self.view addSubview:tv];
+  [NSLayoutConstraint activateConstraints:@[
+    [tv.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+    [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+    [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+  ]];
+
+  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+      initWithTitle:@"Копировать"
+              style:UIBarButtonItemStyleDone
+             target:self
+             action:@selector(copyReportTapped)];
+}
+
+- (void)copyReportTapped {
+  UIPasteboard.generalPasteboard.string = self.fullReport ?: @"";
+  MxShowToast(@"Отчёт скопирован");
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+  return (NSInteger)self.sections.count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+  return self.sections[section][@"title"];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  return (NSInteger)[self.sections[section][@"rows"] count];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"compatCell"];
+  if (!cell) {
+    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"compatCell"];
+  }
+  NSDictionary *row = self.sections[indexPath.section][@"rows"][indexPath.row];
+  cell.textLabel.text = row[@"label"];
+  cell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
+  cell.textLabel.numberOfLines = 1;
+  cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+  cell.detailTextLabel.text = row[@"value"];
+  cell.detailTextLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+  cell.detailTextLabel.textColor = row[@"color"] ?: [UIColor secondaryLabelColor];
+  cell.selectionStyle = UITableViewCellSelectionStyleNone;
+  return cell;
 }
 
 @end
@@ -1831,88 +1965,67 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   NSString *(^mark)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"✅" : @"❌"; };
   NSString *(^feat)(BOOL, BOOL) = ^NSString *(BOOL enabled, BOOL hookOk) {
     if (!enabled) return @"⏸ выкл";
-    return hookOk ? @"✅ работает" : @"⚠️ вкл, но хук не активен";
+    return hookOk ? @"✅ работает" : @"⚠️ не активен";
+  };
+  UIColor *(^featColor)(BOOL, BOOL) = ^UIColor *(BOOL enabled, BOOL hookOk) {
+    if (!enabled) return [UIColor secondaryLabelColor];
+    return hookOk ? [UIColor systemGreenColor] : [UIColor systemOrangeColor];
   };
 
-  UIViewController *vc = [[UIViewController alloc] init];
-  vc.title = @"Совместимость";
-  vc.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
-
-  UITextView *tv = [[UITextView alloc] init];
-  tv.translatesAutoresizingMaskIntoConstraints = NO;
-  tv.editable = NO;
-  tv.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-  tv.layer.cornerRadius = 12;
-  tv.textContainerInset = UIEdgeInsetsMake(14, 14, 14, 14);
-  tv.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
-  tv.textColor = [UIColor labelColor];
+  BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
+  NSArray *funcRows = @[
+    @{@"label": @"Анти-скриншот", @"value": feat(antiShotOn, okMTReq), @"color": featColor(antiShotOn, okMTReq)},
+    @{@"label": @"Не читать сообщения", @"value": feat(readReceiptOff, netOk), @"color": featColor(readReceiptOff, netOk)},
+    @{@"label": @"Голосовые и кружочки", @"value": [NSString stringWithFormat:@"%@ (%ld)", feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk], @"color": featColor(voiceUnplayedOn, netOk && voiceBlk > 0)},
+    @{@"label": @"Скрыть онлайн", @"value": feat(onlineHidden, netOk), @"color": featColor(onlineHidden, netOk)},
+    @{@"label": @"Анти-удаление (Anti-Revoke)", @"value": feat(antiRevokeOn, netOk), @"color": featColor(antiRevokeOn, netOk)},
+    @{@"label": @"Save Auto-Delete", @"value": feat(antiAutoDelOn, netOk), @"color": featColor(antiAutoDelOn, netOk)},
+    @{@"label": @"История редактирования", @"value": feat(antiEditOn, netOk), @"color": featColor(antiEditOn, netOk)},
+    @{@"label": @"Контент 18+", @"value": feat(sensitiveOn, netOk), @"color": featColor(sensitiveOn, netOk)},
+    @{@"label": @"Скрытые App Store чаты", @"value": feat(blockedOn, netOk), @"color": featColor(blockedOn, netOk)},
+    @{@"label": @"Защищённый контент", @"value": feat(fwdUnlockOn, okMTReq), @"color": featColor(fwdUnlockOn, okMTReq)},
+    @{@"label": @"Пересылка без автора", @"value": feat(fwdDropAuthorOn, okMTReq), @"color": featColor(fwdDropAuthorOn, okMTReq)},
+    @{@"label": @"ID / год / DC (#)", @"value": feat(peerInfoOn, okPeerHdr), @"color": featColor(peerInfoOn, okPeerHdr)},
+    @{@"label": @"Лог профилей", @"value": [NSString stringWithFormat:@"%@ (%lu)", feat(profLogOn, netOk), (unsigned long)profileChangesCount], @"color": featColor(profLogOn, netOk)},
+  ];
+  NSArray *hookRows = @[
+    @{@"label": @"MTRequest (ответы сети)", @"value": mark(okMTReq), @"color": okMTReq ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
+    @{@"label": @"MTRequestMessageService", @"value": mark(okMTSvc), @"color": okMTSvc ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
+    @{@"label": @"ASDisplayNode.layout", @"value": mark(okASNode), @"color": okASNode ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
+    @{@"label": @"PeerInfoHeaderNode", @"value": mark(okPeerHdr), @"color": okPeerHdr ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
+    @{@"label": @"ChatControllerImpl", @"value": mark(okChatCtrl), @"color": okChatCtrl ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
+    @{@"label": @"StoryItemSetContainer", @"value": mark(okStory), @"color": okStory ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
+  ];
+  NSArray *counterRows = @[
+    @{@"label": @"Перехвачено запросов", @"value": [NSString stringWithFormat:@"%ld", (long)netReq], @"color": (netReq > 0) ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]},
+    @{@"label": @"Заблокировано исходящих", @"value": [NSString stringWithFormat:@"%ld (голос: %ld)", (long)outBlk, (long)voiceBlk], @"color": [UIColor labelColor]},
+    @{@"label": @"Обработано ответов", @"value": [NSString stringWithFormat:@"%ld", (long)parsedResp], @"color": [UIColor labelColor]},
+  ];
+  NSArray *stateRows = @[
+    @{@"label": @"Клиент", @"value": [NSString stringWithFormat:@"%@ %@ (%@)", appName, appVer, buildVer], @"color": [UIColor secondaryLabelColor]},
+    @{@"label": @"Система", @"value": [NSString stringWithFormat:@"iOS %@ · Mx %@", iosVer, kMxTweakVersion], @"color": [UIColor secondaryLabelColor]},
+    @{@"label": @"Свой User ID", @"value": ownId ? ownId.stringValue : @"не определён", @"color": ownId ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]},
+    @{@"label": @"Исключения призрака", @"value": [NSString stringWithFormat:@"%lu", (unsigned long)ghostExCount], @"color": [UIColor secondaryLabelColor]},
+  ];
 
   NSMutableString *full = [NSMutableString string];
-  [full appendFormat:@"Клиент: %@ %@ (%@)\n", appName, appVer, buildVer];
-  [full appendFormat:@"Bundle: %@\niOS: %@ · Mx %@\n\n", bundleId, iosVer, kMxTweakVersion];
-
-  BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
+  [full appendFormat:@"Клиент: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
   [full appendString:@"— Статус функций —\n"];
-  [full appendFormat:@"Анти-скриншот: %@\n", feat(antiShotOn, okMTReq)];
-  [full appendFormat:@"Не читать сообщения: %@\n", feat(readReceiptOff, netOk)];
-  [full appendFormat:@"Голосовые без отметки: %@ (блок: %ld)\n", feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk];
-  [full appendFormat:@"Скрыть онлайн: %@\n", feat(onlineHidden, netOk)];
-  [full appendFormat:@"Анти-удаление (Anti-Revoke): %@\n", feat(antiRevokeOn, netOk)];
-  [full appendFormat:@"Save Auto-Delete: %@\n", feat(antiAutoDelOn, netOk)];
-  [full appendFormat:@"История редактирования: %@\n", feat(antiEditOn, netOk)];
-  [full appendFormat:@"Контент 18+: %@\n", feat(sensitiveOn, netOk)];
-  [full appendFormat:@"Скрытые App Store чаты: %@\n", feat(blockedOn, netOk)];
-  [full appendFormat:@"Сохранение защищённого контента: %@\n", feat(fwdUnlockOn, okMTReq)];
-  [full appendFormat:@"Пересылка без автора: %@\n", feat(fwdDropAuthorOn, okMTReq)];
-  [full appendFormat:@"ID / год / DC (# в профиле): %@\n", feat(peerInfoOn, okPeerHdr)];
-  [full appendFormat:@"Лог профилей: %@ (записей: %lu)\n\n", feat(profLogOn, netOk), (unsigned long)profileChangesCount];
-
-  [full appendString:@"— Хуки и классы —\n"];
-  [full appendFormat:@"%@ MTRequest (ответы сети)\n", mark(okMTReq)];
-  [full appendFormat:@"%@ MTRequestMessageService (исходящие)\n", mark(okMTSvc)];
-  [full appendFormat:@"%@ ASDisplayNode.layout (UI/кнопки)\n", mark(okASNode)];
-  [full appendFormat:@"%@ PeerInfoHeaderNode (шапка профиля)\n", mark(okPeerHdr)];
-  [full appendFormat:@"%@ ChatControllerImpl (чат)\n", mark(okChatCtrl)];
-  [full appendFormat:@"%@ StoryItemSetContainer (истории)\n\n", mark(okStory)];
-  [full appendString:@"— Живые счётчики сессии —\n"];
-  [full appendFormat:@"%@ Перехвачено запросов: %ld\n", (netReq > 0 ? @"✅" : @"⚠️"), (long)netReq];
-  [full appendFormat:@"Заблокировано исходящих: %ld (голосовых: %ld)\n", (long)outBlk, (long)voiceBlk];
-  [full appendFormat:@"Обработано ответов: %ld\n", (long)parsedResp];
+  for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
+  [full appendString:@"\n— Хуки и классы —\n"];
+  for (NSDictionary *r in hookRows) [full appendFormat:@"%@ %@\n", r[@"value"], r[@"label"]];
+  [full appendString:@"\n— Живые счётчики —\n"];
+  for (NSDictionary *r in counterRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
   [full appendFormat:@"Последние RPC: %@\n", mxRecentFunctionIDs()];
-  if (netReq == 0) {
-    [full appendString:@"⚠️ 0 запросов: проверьте, отключён ли Rust MTProto в Debug-меню!\n"];
-  }
-  [full appendString:@"\n— Состояние —\n"];
-  [full appendFormat:@"%@ Свой User ID: %@\n", mark(ownId != nil), ownId ? ownId.stringValue : @"не определён"];
-  [full appendFormat:@"Исключений призрака: %lu\n\n", (unsigned long)ghostExCount];
-  [full appendString:@"Если на 13.5+ не работают сетевые функции — отключите Rust MTProto в Debug-меню (10 тапов по Настройкам)."];
-  tv.text = full;
 
-  UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-  copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
-  [copyBtn setTitle:@"Скопировать отчёт" forState:UIControlStateNormal];
-  copyBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-  copyBtn.backgroundColor = [UIColor systemBlueColor];
-  [copyBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-  copyBtn.layer.cornerRadius = 10;
-  [copyBtn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-    UIPasteboard.generalPasteboard.string = full;
-    MxShowToast(@"Отчёт скопирован");
-  }] forControlEvents:UIControlEventTouchUpInside];
-
-  [vc.view addSubview:tv];
-  [vc.view addSubview:copyBtn];
-  UILayoutGuide *safe = vc.view.safeAreaLayoutGuide;
-  [NSLayoutConstraint activateConstraints:@[
-    [tv.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
-    [tv.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-    [tv.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-    [tv.bottomAnchor constraintEqualToAnchor:copyBtn.topAnchor constant:-12],
-    [copyBtn.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
-    [copyBtn.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
-    [copyBtn.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14],
-    [copyBtn.heightAnchor constraintEqualToConstant:44]
-  ]];
+  MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
+  vc.sections = @[
+    @{@"title": @"Статус функций", @"rows": funcRows},
+    @{@"title": @"Хуки и классы", @"rows": hookRows},
+    @{@"title": @"Живые счётчики сессии", @"rows": counterRows},
+    @{@"title": @"Состояние", @"rows": stateRows}
+  ];
+  vc.fullReport = full;
 
   if (self.navigationController) {
     [self.navigationController pushViewController:vc animated:YES];
