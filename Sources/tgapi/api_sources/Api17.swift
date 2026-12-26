@@ -1,755 +1,392 @@
-public extension Api {
-    indirect enum MessageEntity: TypeConstructorDescription {
-        public class Cons_inputMessageEntityMentionName: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public var userId: Api.InputUser
-            public init(offset: Int32, length: Int32, userId: Api.InputUser) {
-                self.offset = offset
-                self.length = length
-                self.userId = userId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("inputMessageEntityMentionName", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("userId", ConstructorParameterDescription(self.userId))])
+extension Api {
+    enum PrivacyRule: TypeConstructorDescription {
+        class Cons_privacyValueAllowChatParticipants: TypeConstructorDescription {
+            var chats: [Int64]
+            init(chats: [Int64]) {
+                self.chats = chats
             }
         }
-        public class Cons_messageEntityBankCard: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityBankCard", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
+        class Cons_privacyValueAllowUsers: TypeConstructorDescription {
+            var users: [Int64]
+            init(users: [Int64]) {
+                self.users = users
             }
         }
-        public class Cons_messageEntityBlockquote: TypeConstructorDescription {
-            public var flags: Int32
-            public var offset: Int32
-            public var length: Int32
-            public init(flags: Int32, offset: Int32, length: Int32) {
-                self.flags = flags
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityBlockquote", [("flags", ConstructorParameterDescription(self.flags)), ("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
+        class Cons_privacyValueDisallowChatParticipants: TypeConstructorDescription {
+            var chats: [Int64]
+            init(chats: [Int64]) {
+                self.chats = chats
             }
         }
-        public class Cons_messageEntityBold: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityBold", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
+        class Cons_privacyValueDisallowUsers: TypeConstructorDescription {
+            var users: [Int64]
+            init(users: [Int64]) {
+                self.users = users
             }
         }
-        public class Cons_messageEntityBotCommand: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityBotCommand", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityCashtag: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityCashtag", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityCode: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityCode", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityCustomEmoji: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public var documentId: Int64
-            public init(offset: Int32, length: Int32, documentId: Int64) {
-                self.offset = offset
-                self.length = length
-                self.documentId = documentId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityCustomEmoji", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("documentId", ConstructorParameterDescription(self.documentId))])
-            }
-        }
-        public class Cons_messageEntityDiffDelete: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityDiffDelete", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityDiffInsert: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityDiffInsert", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityDiffReplace: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public var oldText: String
-            public init(offset: Int32, length: Int32, oldText: String) {
-                self.offset = offset
-                self.length = length
-                self.oldText = oldText
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityDiffReplace", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("oldText", ConstructorParameterDescription(self.oldText))])
-            }
-        }
-        public class Cons_messageEntityEmail: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityEmail", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityFormattedDate: TypeConstructorDescription {
-            public var flags: Int32
-            public var offset: Int32
-            public var length: Int32
-            public var date: Int32
-            public init(flags: Int32, offset: Int32, length: Int32, date: Int32) {
-                self.flags = flags
-                self.offset = offset
-                self.length = length
-                self.date = date
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityFormattedDate", [("flags", ConstructorParameterDescription(self.flags)), ("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("date", ConstructorParameterDescription(self.date))])
-            }
-        }
-        public class Cons_messageEntityHashtag: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityHashtag", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityItalic: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityItalic", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityMention: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityMention", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityMentionName: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public var userId: Int64
-            public init(offset: Int32, length: Int32, userId: Int64) {
-                self.offset = offset
-                self.length = length
-                self.userId = userId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityMentionName", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("userId", ConstructorParameterDescription(self.userId))])
-            }
-        }
-        public class Cons_messageEntityPhone: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityPhone", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityPre: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public var language: String
-            public init(offset: Int32, length: Int32, language: String) {
-                self.offset = offset
-                self.length = length
-                self.language = language
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityPre", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("language", ConstructorParameterDescription(self.language))])
-            }
-        }
-        public class Cons_messageEntitySpoiler: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntitySpoiler", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityStrike: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityStrike", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityTextUrl: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public var url: String
-            public init(offset: Int32, length: Int32, url: String) {
-                self.offset = offset
-                self.length = length
-                self.url = url
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityTextUrl", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length)), ("url", ConstructorParameterDescription(self.url))])
-            }
-        }
-        public class Cons_messageEntityUnderline: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityUnderline", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityUnknown: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityUnknown", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        public class Cons_messageEntityUrl: TypeConstructorDescription {
-            public var offset: Int32
-            public var length: Int32
-            public init(offset: Int32, length: Int32) {
-                self.offset = offset
-                self.length = length
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageEntityUrl", [("offset", ConstructorParameterDescription(self.offset)), ("length", ConstructorParameterDescription(self.length))])
-            }
-        }
-        case inputMessageEntityMentionName(Cons_inputMessageEntityMentionName)
-        case messageEntityBankCard(Cons_messageEntityBankCard)
-        case messageEntityBlockquote(Cons_messageEntityBlockquote)
-        case messageEntityBold(Cons_messageEntityBold)
-        case messageEntityBotCommand(Cons_messageEntityBotCommand)
-        case messageEntityCashtag(Cons_messageEntityCashtag)
-        case messageEntityCode(Cons_messageEntityCode)
-        case messageEntityCustomEmoji(Cons_messageEntityCustomEmoji)
-        case messageEntityDiffDelete(Cons_messageEntityDiffDelete)
-        case messageEntityDiffInsert(Cons_messageEntityDiffInsert)
-        case messageEntityDiffReplace(Cons_messageEntityDiffReplace)
-        case messageEntityEmail(Cons_messageEntityEmail)
-        case messageEntityFormattedDate(Cons_messageEntityFormattedDate)
-        case messageEntityHashtag(Cons_messageEntityHashtag)
-        case messageEntityItalic(Cons_messageEntityItalic)
-        case messageEntityMention(Cons_messageEntityMention)
-        case messageEntityMentionName(Cons_messageEntityMentionName)
-        case messageEntityPhone(Cons_messageEntityPhone)
-        case messageEntityPre(Cons_messageEntityPre)
-        case messageEntitySpoiler(Cons_messageEntitySpoiler)
-        case messageEntityStrike(Cons_messageEntityStrike)
-        case messageEntityTextUrl(Cons_messageEntityTextUrl)
-        case messageEntityUnderline(Cons_messageEntityUnderline)
-        case messageEntityUnknown(Cons_messageEntityUnknown)
-        case messageEntityUrl(Cons_messageEntityUrl)
+        case privacyValueAllowAll
+        case privacyValueAllowBots
+        case privacyValueAllowChatParticipants(Cons_privacyValueAllowChatParticipants)
+        case privacyValueAllowCloseFriends
+        case privacyValueAllowContacts
+        case privacyValueAllowPremium
+        case privacyValueAllowUsers(Cons_privacyValueAllowUsers)
+        case privacyValueDisallowAll
+        case privacyValueDisallowBots
+        case privacyValueDisallowChatParticipants(Cons_privacyValueDisallowChatParticipants)
+        case privacyValueDisallowContacts
+        case privacyValueDisallowUsers(Cons_privacyValueDisallowUsers)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .inputMessageEntityMentionName(let _data):
+            case .privacyValueAllowAll:
                 if boxed {
-                    buffer.appendInt32(546203849)
+                    buffer.appendInt32(1698855810)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                _data.userId.serialize(buffer, true)
                 break
-            case .messageEntityBankCard(let _data):
+            case .privacyValueAllowBots:
                 if boxed {
-                    buffer.appendInt32(1981704948)
+                    buffer.appendInt32(558242653)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
                 break
-            case .messageEntityBlockquote(let _data):
+            case .privacyValueAllowChatParticipants(let _data):
                 if boxed {
-                    buffer.appendInt32(-238245204)
+                    buffer.appendInt32(1796427406)
                 }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.chats.count))
+                for item in _data.chats {
+                    serializeInt64(item, buffer: buffer, boxed: false)
+                }
                 break
-            case .messageEntityBold(let _data):
+            case .privacyValueAllowCloseFriends:
                 if boxed {
-                    buffer.appendInt32(-1117713463)
+                    buffer.appendInt32(-135735141)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
                 break
-            case .messageEntityBotCommand(let _data):
+            case .privacyValueAllowContacts:
                 if boxed {
-                    buffer.appendInt32(1827637959)
+                    buffer.appendInt32(-123988)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
                 break
-            case .messageEntityCashtag(let _data):
+            case .privacyValueAllowPremium:
                 if boxed {
-                    buffer.appendInt32(1280209983)
+                    buffer.appendInt32(-320241333)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
                 break
-            case .messageEntityCode(let _data):
+            case .privacyValueAllowUsers(let _data):
                 if boxed {
-                    buffer.appendInt32(681706865)
+                    buffer.appendInt32(-1198497870)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.users.count))
+                for item in _data.users {
+                    serializeInt64(item, buffer: buffer, boxed: false)
+                }
                 break
-            case .messageEntityCustomEmoji(let _data):
+            case .privacyValueDisallowAll:
                 if boxed {
-                    buffer.appendInt32(-925956616)
+                    buffer.appendInt32(-1955338397)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                serializeInt64(_data.documentId, buffer: buffer, boxed: false)
                 break
-            case .messageEntityDiffDelete(let _data):
+            case .privacyValueDisallowBots:
                 if boxed {
-                    buffer.appendInt32(106086853)
+                    buffer.appendInt32(-156895185)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
                 break
-            case .messageEntityDiffInsert(let _data):
+            case .privacyValueDisallowChatParticipants(let _data):
                 if boxed {
-                    buffer.appendInt32(1903653142)
+                    buffer.appendInt32(1103656293)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.chats.count))
+                for item in _data.chats {
+                    serializeInt64(item, buffer: buffer, boxed: false)
+                }
                 break
-            case .messageEntityDiffReplace(let _data):
+            case .privacyValueDisallowContacts:
                 if boxed {
-                    buffer.appendInt32(-960371289)
+                    buffer.appendInt32(-125240806)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                serializeString(_data.oldText, buffer: buffer, boxed: false)
                 break
-            case .messageEntityEmail(let _data):
+            case .privacyValueDisallowUsers(let _data):
                 if boxed {
-                    buffer.appendInt32(1692693954)
+                    buffer.appendInt32(-463335103)
                 }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityFormattedDate(let _data):
-                if boxed {
-                    buffer.appendInt32(-1874147385)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.users.count))
+                for item in _data.users {
+                    serializeInt64(item, buffer: buffer, boxed: false)
                 }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                serializeInt32(_data.date, buffer: buffer, boxed: false)
-                break
-            case .messageEntityHashtag(let _data):
-                if boxed {
-                    buffer.appendInt32(1868782349)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityItalic(let _data):
-                if boxed {
-                    buffer.appendInt32(-2106619040)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityMention(let _data):
-                if boxed {
-                    buffer.appendInt32(-100378723)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityMentionName(let _data):
-                if boxed {
-                    buffer.appendInt32(-595914432)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                serializeInt64(_data.userId, buffer: buffer, boxed: false)
-                break
-            case .messageEntityPhone(let _data):
-                if boxed {
-                    buffer.appendInt32(-1687559349)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityPre(let _data):
-                if boxed {
-                    buffer.appendInt32(1938967520)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                serializeString(_data.language, buffer: buffer, boxed: false)
-                break
-            case .messageEntitySpoiler(let _data):
-                if boxed {
-                    buffer.appendInt32(852137487)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityStrike(let _data):
-                if boxed {
-                    buffer.appendInt32(-1090087980)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityTextUrl(let _data):
-                if boxed {
-                    buffer.appendInt32(1990644519)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                serializeString(_data.url, buffer: buffer, boxed: false)
-                break
-            case .messageEntityUnderline(let _data):
-                if boxed {
-                    buffer.appendInt32(-1672577397)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityUnknown(let _data):
-                if boxed {
-                    buffer.appendInt32(-1148011883)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
-                break
-            case .messageEntityUrl(let _data):
-                if boxed {
-                    buffer.appendInt32(1859134776)
-                }
-                serializeInt32(_data.offset, buffer: buffer, boxed: false)
-                serializeInt32(_data.length, buffer: buffer, boxed: false)
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
+        static func parse_privacyValueAllowAll(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueAllowAll
+        }
+        static func parse_privacyValueAllowBots(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueAllowBots
+        }
+        static func parse_privacyValueAllowChatParticipants(_ reader: BufferReader) -> PrivacyRule? {
+            var _1: [Int64]?
+            if let _ = reader.readInt32() {
+                _1 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
+            }
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.PrivacyRule.privacyValueAllowChatParticipants(Cons_privacyValueAllowChatParticipants(chats: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_privacyValueAllowCloseFriends(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueAllowCloseFriends
+        }
+        static func parse_privacyValueAllowContacts(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueAllowContacts
+        }
+        static func parse_privacyValueAllowPremium(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueAllowPremium
+        }
+        static func parse_privacyValueAllowUsers(_ reader: BufferReader) -> PrivacyRule? {
+            var _1: [Int64]?
+            if let _ = reader.readInt32() {
+                _1 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
+            }
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.PrivacyRule.privacyValueAllowUsers(Cons_privacyValueAllowUsers(users: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_privacyValueDisallowAll(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueDisallowAll
+        }
+        static func parse_privacyValueDisallowBots(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueDisallowBots
+        }
+        static func parse_privacyValueDisallowChatParticipants(_ reader: BufferReader) -> PrivacyRule? {
+            var _1: [Int64]?
+            if let _ = reader.readInt32() {
+                _1 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
+            }
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.PrivacyRule.privacyValueDisallowChatParticipants(Cons_privacyValueDisallowChatParticipants(chats: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_privacyValueDisallowContacts(_ reader: BufferReader) -> PrivacyRule? {
+            return Api.PrivacyRule.privacyValueDisallowContacts
+        }
+        static func parse_privacyValueDisallowUsers(_ reader: BufferReader) -> PrivacyRule? {
+            var _1: [Int64]?
+            if let _ = reader.readInt32() {
+                _1 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
+            }
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.PrivacyRule.privacyValueDisallowUsers(Cons_privacyValueDisallowUsers(users: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum ProfileTab: TypeConstructorDescription {
+        case profileTabFiles
+        case profileTabGifs
+        case profileTabGifts
+        case profileTabLinks
+        case profileTabMedia
+        case profileTabMusic
+        case profileTabPosts
+        case profileTabVoice
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .inputMessageEntityMentionName(let _data):
-                return ("inputMessageEntityMentionName", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("userId", ConstructorParameterDescription(_data.userId))])
-            case .messageEntityBankCard(let _data):
-                return ("messageEntityBankCard", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityBlockquote(let _data):
-                return ("messageEntityBlockquote", [("flags", ConstructorParameterDescription(_data.flags)), ("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityBold(let _data):
-                return ("messageEntityBold", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityBotCommand(let _data):
-                return ("messageEntityBotCommand", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityCashtag(let _data):
-                return ("messageEntityCashtag", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityCode(let _data):
-                return ("messageEntityCode", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityCustomEmoji(let _data):
-                return ("messageEntityCustomEmoji", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("documentId", ConstructorParameterDescription(_data.documentId))])
-            case .messageEntityDiffDelete(let _data):
-                return ("messageEntityDiffDelete", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityDiffInsert(let _data):
-                return ("messageEntityDiffInsert", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityDiffReplace(let _data):
-                return ("messageEntityDiffReplace", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("oldText", ConstructorParameterDescription(_data.oldText))])
-            case .messageEntityEmail(let _data):
-                return ("messageEntityEmail", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityFormattedDate(let _data):
-                return ("messageEntityFormattedDate", [("flags", ConstructorParameterDescription(_data.flags)), ("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("date", ConstructorParameterDescription(_data.date))])
-            case .messageEntityHashtag(let _data):
-                return ("messageEntityHashtag", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityItalic(let _data):
-                return ("messageEntityItalic", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityMention(let _data):
-                return ("messageEntityMention", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityMentionName(let _data):
-                return ("messageEntityMentionName", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("userId", ConstructorParameterDescription(_data.userId))])
-            case .messageEntityPhone(let _data):
-                return ("messageEntityPhone", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityPre(let _data):
-                return ("messageEntityPre", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("language", ConstructorParameterDescription(_data.language))])
-            case .messageEntitySpoiler(let _data):
-                return ("messageEntitySpoiler", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityStrike(let _data):
-                return ("messageEntityStrike", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityTextUrl(let _data):
-                return ("messageEntityTextUrl", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length)), ("url", ConstructorParameterDescription(_data.url))])
-            case .messageEntityUnderline(let _data):
-                return ("messageEntityUnderline", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityUnknown(let _data):
-                return ("messageEntityUnknown", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
-            case .messageEntityUrl(let _data):
-                return ("messageEntityUrl", [("offset", ConstructorParameterDescription(_data.offset)), ("length", ConstructorParameterDescription(_data.length))])
+            case .profileTabFiles:
+                if boxed {
+                    buffer.appendInt32(-1422681088)
+                }
+                break
+            case .profileTabGifs:
+                if boxed {
+                    buffer.appendInt32(-1564412267)
+                }
+                break
+            case .profileTabGifts:
+                if boxed {
+                    buffer.appendInt32(1296815210)
+                }
+                break
+            case .profileTabLinks:
+                if boxed {
+                    buffer.appendInt32(-748329831)
+                }
+                break
+            case .profileTabMedia:
+                if boxed {
+                    buffer.appendInt32(1925597525)
+                }
+                break
+            case .profileTabMusic:
+                if boxed {
+                    buffer.appendInt32(-1624780178)
+                }
+                break
+            case .profileTabPosts:
+                if boxed {
+                    buffer.appendInt32(-1181952362)
+                }
+                break
+            case .profileTabVoice:
+                if boxed {
+                    buffer.appendInt32(-461960914)
+                }
+                break
             }
         }
 
-        public static func parse_inputMessageEntityMentionName(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: Api.InputUser?
+        static func parse_profileTabFiles(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabFiles
+        }
+        static func parse_profileTabGifs(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabGifs
+        }
+        static func parse_profileTabGifts(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabGifts
+        }
+        static func parse_profileTabLinks(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabLinks
+        }
+        static func parse_profileTabMedia(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabMedia
+        }
+        static func parse_profileTabMusic(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabMusic
+        }
+        static func parse_profileTabPosts(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabPosts
+        }
+        static func parse_profileTabVoice(_ reader: BufferReader) -> ProfileTab? {
+            return Api.ProfileTab.profileTabVoice
+        }
+    }
+}
+extension Api {
+    enum PublicForward: TypeConstructorDescription {
+        class Cons_publicForwardMessage: TypeConstructorDescription {
+            var message: Api.Message
+            init(message: Api.Message) {
+                self.message = message
+            }
+        }
+        class Cons_publicForwardStory: TypeConstructorDescription {
+            var peer: Api.Peer
+            var story: Api.StoryItem
+            init(peer: Api.Peer, story: Api.StoryItem) {
+                self.peer = peer
+                self.story = story
+            }
+        }
+        case publicForwardMessage(Cons_publicForwardMessage)
+        case publicForwardStory(Cons_publicForwardStory)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .publicForwardMessage(let _data):
+                if boxed {
+                    buffer.appendInt32(32685898)
+                }
+                _data.message.serialize(buffer, true)
+                break
+            case .publicForwardStory(let _data):
+                if boxed {
+                    buffer.appendInt32(-302797360)
+                }
+                _data.peer.serialize(buffer, true)
+                _data.story.serialize(buffer, true)
+                break
+            }
+        }
+
+        static func parse_publicForwardMessage(_ reader: BufferReader) -> PublicForward? {
+            var _1: Api.Message?
             if let signature = reader.readInt32() {
-                _3 = Api.parse(reader, signature: signature) as? Api.InputUser
+                _1 = Api.parse(reader, signature: signature) as? Api.Message
             }
             let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.inputMessageEntityMentionName(Cons_inputMessageEntityMentionName(offset: _1!, length: _2!, userId: _3!))
+            if _c1 {
+                return Api.PublicForward.publicForwardMessage(Cons_publicForwardMessage(message: _1!))
             }
             else {
                 return nil
             }
         }
-        public static func parse_messageEntityBankCard(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityBankCard(Cons_messageEntityBankCard(offset: _1!, length: _2!))
+        static func parse_publicForwardStory(_ reader: BufferReader) -> PublicForward? {
+            var _1: Api.Peer?
+            if let signature = reader.readInt32() {
+                _1 = Api.parse(reader, signature: signature) as? Api.Peer
             }
-            else {
-                return nil
+            var _2: Api.StoryItem?
+            if let signature = reader.readInt32() {
+                _2 = Api.parse(reader, signature: signature) as? Api.StoryItem
             }
-        }
-        public static func parse_messageEntityBlockquote(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: Int32?
-            _3 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.messageEntityBlockquote(Cons_messageEntityBlockquote(flags: _1!, offset: _2!, length: _3!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityBold(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
             let _c1 = _1 != nil
             let _c2 = _2 != nil
             if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityBold(Cons_messageEntityBold(offset: _1!, length: _2!))
+                return Api.PublicForward.publicForwardStory(Cons_publicForwardStory(peer: _1!, story: _2!))
             }
             else {
                 return nil
             }
         }
-        public static func parse_messageEntityBotCommand(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityBotCommand(Cons_messageEntityBotCommand(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityCashtag(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityCashtag(Cons_messageEntityCashtag(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
+    }
+}
+extension Api {
+    enum QuickReply: TypeConstructorDescription {
+        class Cons_quickReply: TypeConstructorDescription {
+            var shortcutId: Int32
+            var shortcut: String
+            var topMessage: Int32
+            var count: Int32
+            init(shortcutId: Int32, shortcut: String, topMessage: Int32, count: Int32) {
+                self.shortcutId = shortcutId
+                self.shortcut = shortcut
+                self.topMessage = topMessage
+                self.count = count
             }
         }
-        public static func parse_messageEntityCode(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityCode(Cons_messageEntityCode(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityCustomEmoji(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: Int64?
-            _3 = reader.readInt64()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.messageEntityCustomEmoji(Cons_messageEntityCustomEmoji(offset: _1!, length: _2!, documentId: _3!))
-            }
-            else {
-                return nil
+        case quickReply(Cons_quickReply)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .quickReply(let _data):
+                if boxed {
+                    buffer.appendInt32(110563371)
+                }
+                serializeInt32(_data.shortcutId, buffer: buffer, boxed: false)
+                serializeString(_data.shortcut, buffer: buffer, boxed: false)
+                serializeInt32(_data.topMessage, buffer: buffer, boxed: false)
+                serializeInt32(_data.count, buffer: buffer, boxed: false)
+                break
             }
         }
-        public static func parse_messageEntityDiffDelete(_ reader: BufferReader) -> MessageEntity? {
+
+        static func parse_quickReply(_ reader: BufferReader) -> QuickReply? {
             var _1: Int32?
             _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityDiffDelete(Cons_messageEntityDiffDelete(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityDiffInsert(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityDiffInsert(Cons_messageEntityDiffInsert(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityDiffReplace(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: String?
-            _3 = parseString(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.messageEntityDiffReplace(Cons_messageEntityDiffReplace(offset: _1!, length: _2!, oldText: _3!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityEmail(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityEmail(Cons_messageEntityEmail(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityFormattedDate(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
+            var _2: String?
+            _2 = parseString(reader)
             var _3: Int32?
             _3 = reader.readInt32()
             var _4: Int32?
@@ -759,184 +396,7 @@ public extension Api {
             let _c3 = _3 != nil
             let _c4 = _4 != nil
             if _c1 && _c2 && _c3 && _c4 {
-                return Api.MessageEntity.messageEntityFormattedDate(Cons_messageEntityFormattedDate(flags: _1!, offset: _2!, length: _3!, date: _4!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityHashtag(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityHashtag(Cons_messageEntityHashtag(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityItalic(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityItalic(Cons_messageEntityItalic(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityMention(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityMention(Cons_messageEntityMention(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityMentionName(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: Int64?
-            _3 = reader.readInt64()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.messageEntityMentionName(Cons_messageEntityMentionName(offset: _1!, length: _2!, userId: _3!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityPhone(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityPhone(Cons_messageEntityPhone(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityPre(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: String?
-            _3 = parseString(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.messageEntityPre(Cons_messageEntityPre(offset: _1!, length: _2!, language: _3!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntitySpoiler(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntitySpoiler(Cons_messageEntitySpoiler(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityStrike(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityStrike(Cons_messageEntityStrike(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityTextUrl(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: String?
-            _3 = parseString(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.MessageEntity.messageEntityTextUrl(Cons_messageEntityTextUrl(offset: _1!, length: _2!, url: _3!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityUnderline(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityUnderline(Cons_messageEntityUnderline(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityUnknown(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityUnknown(Cons_messageEntityUnknown(offset: _1!, length: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageEntityUrl(_ reader: BufferReader) -> MessageEntity? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageEntity.messageEntityUrl(Cons_messageEntityUrl(offset: _1!, length: _2!))
+                return Api.QuickReply.quickReply(Cons_quickReply(shortcutId: _1!, shortcut: _2!, topMessage: _3!, count: _4!))
             }
             else {
                 return nil
@@ -944,272 +404,915 @@ public extension Api {
         }
     }
 }
-public extension Api {
-    indirect enum MessageExtendedMedia: TypeConstructorDescription {
-        public class Cons_messageExtendedMedia: TypeConstructorDescription {
-            public var media: Api.MessageMedia
-            public init(media: Api.MessageMedia) {
-                self.media = media
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageExtendedMedia", [("media", ConstructorParameterDescription(self.media))])
+extension Api {
+    enum Reaction: TypeConstructorDescription {
+        class Cons_reactionCustomEmoji: TypeConstructorDescription {
+            var documentId: Int64
+            init(documentId: Int64) {
+                self.documentId = documentId
             }
         }
-        public class Cons_messageExtendedMediaPreview: TypeConstructorDescription {
-            public var flags: Int32
-            public var w: Int32?
-            public var h: Int32?
-            public var thumb: Api.PhotoSize?
-            public var videoDuration: Int32?
-            public init(flags: Int32, w: Int32?, h: Int32?, thumb: Api.PhotoSize?, videoDuration: Int32?) {
-                self.flags = flags
-                self.w = w
-                self.h = h
-                self.thumb = thumb
-                self.videoDuration = videoDuration
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageExtendedMediaPreview", [("flags", ConstructorParameterDescription(self.flags)), ("w", ConstructorParameterDescription(self.w)), ("h", ConstructorParameterDescription(self.h)), ("thumb", ConstructorParameterDescription(self.thumb)), ("videoDuration", ConstructorParameterDescription(self.videoDuration))])
+        class Cons_reactionEmoji: TypeConstructorDescription {
+            var emoticon: String
+            init(emoticon: String) {
+                self.emoticon = emoticon
             }
         }
-        case messageExtendedMedia(Cons_messageExtendedMedia)
-        case messageExtendedMediaPreview(Cons_messageExtendedMediaPreview)
+        case reactionCustomEmoji(Cons_reactionCustomEmoji)
+        case reactionEmoji(Cons_reactionEmoji)
+        case reactionEmpty
+        case reactionPaid
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .messageExtendedMedia(let _data):
+            case .reactionCustomEmoji(let _data):
                 if boxed {
-                    buffer.appendInt32(-297296796)
+                    buffer.appendInt32(-1992950669)
                 }
-                _data.media.serialize(buffer, true)
+                serializeInt64(_data.documentId, buffer: buffer, boxed: false)
                 break
-            case .messageExtendedMediaPreview(let _data):
+            case .reactionEmoji(let _data):
                 if boxed {
-                    buffer.appendInt32(-1386050360)
+                    buffer.appendInt32(455247544)
                 }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt32(_data.w!, buffer: buffer, boxed: false)
+                serializeString(_data.emoticon, buffer: buffer, boxed: false)
+                break
+            case .reactionEmpty:
+                if boxed {
+                    buffer.appendInt32(2046153753)
                 }
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt32(_data.h!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    _data.thumb!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.videoDuration!, buffer: buffer, boxed: false)
+                break
+            case .reactionPaid:
+                if boxed {
+                    buffer.appendInt32(1379771627)
                 }
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .messageExtendedMedia(let _data):
-                return ("messageExtendedMedia", [("media", ConstructorParameterDescription(_data.media))])
-            case .messageExtendedMediaPreview(let _data):
-                return ("messageExtendedMediaPreview", [("flags", ConstructorParameterDescription(_data.flags)), ("w", ConstructorParameterDescription(_data.w)), ("h", ConstructorParameterDescription(_data.h)), ("thumb", ConstructorParameterDescription(_data.thumb)), ("videoDuration", ConstructorParameterDescription(_data.videoDuration))])
-            }
-        }
-
-        public static func parse_messageExtendedMedia(_ reader: BufferReader) -> MessageExtendedMedia? {
-            var _1: Api.MessageMedia?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.MessageMedia
-            }
+        static func parse_reactionCustomEmoji(_ reader: BufferReader) -> Reaction? {
+            var _1: Int64?
+            _1 = reader.readInt64()
             let _c1 = _1 != nil
             if _c1 {
-                return Api.MessageExtendedMedia.messageExtendedMedia(Cons_messageExtendedMedia(media: _1!))
+                return Api.Reaction.reactionCustomEmoji(Cons_reactionCustomEmoji(documentId: _1!))
             }
             else {
                 return nil
             }
         }
-        public static func parse_messageExtendedMediaPreview(_ reader: BufferReader) -> MessageExtendedMedia? {
+        static func parse_reactionEmoji(_ reader: BufferReader) -> Reaction? {
+            var _1: String?
+            _1 = parseString(reader)
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.Reaction.reactionEmoji(Cons_reactionEmoji(emoticon: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_reactionEmpty(_ reader: BufferReader) -> Reaction? {
+            return Api.Reaction.reactionEmpty
+        }
+        static func parse_reactionPaid(_ reader: BufferReader) -> Reaction? {
+            return Api.Reaction.reactionPaid
+        }
+    }
+}
+extension Api {
+    enum ReactionCount: TypeConstructorDescription {
+        class Cons_reactionCount: TypeConstructorDescription {
+            var flags: Int32
+            var chosenOrder: Int32?
+            var reaction: Api.Reaction
+            var count: Int32
+            init(flags: Int32, chosenOrder: Int32?, reaction: Api.Reaction, count: Int32) {
+                self.flags = flags
+                self.chosenOrder = chosenOrder
+                self.reaction = reaction
+                self.count = count
+            }
+        }
+        case reactionCount(Cons_reactionCount)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .reactionCount(let _data):
+                if boxed {
+                    buffer.appendInt32(-1546531968)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeInt32(_data.chosenOrder!, buffer: buffer, boxed: false)
+                }
+                _data.reaction.serialize(buffer, true)
+                serializeInt32(_data.count, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_reactionCount(_ reader: BufferReader) -> ReactionCount? {
             var _1: Int32?
             _1 = reader.readInt32()
             var _2: Int32?
             if Int(_1 ?? 0) & Int(1 << 0) != 0 {
                 _2 = reader.readInt32()
             }
-            var _3: Int32?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _3 = reader.readInt32()
+            var _3: Api.Reaction?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.Reaction
             }
-            var _4: Api.PhotoSize?
+            var _4: Int32?
+            _4 = reader.readInt32()
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            if _c1 && _c2 && _c3 && _c4 {
+                return Api.ReactionCount.reactionCount(Cons_reactionCount(flags: _1!, chosenOrder: _2, reaction: _3!, count: _4!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum RecentMeUrl: TypeConstructorDescription {
+        class Cons_recentMeUrlChat: TypeConstructorDescription {
+            var url: String
+            var chatId: Int64
+            init(url: String, chatId: Int64) {
+                self.url = url
+                self.chatId = chatId
+            }
+        }
+        class Cons_recentMeUrlChatInvite: TypeConstructorDescription {
+            var url: String
+            var chatInvite: Api.ChatInvite
+            init(url: String, chatInvite: Api.ChatInvite) {
+                self.url = url
+                self.chatInvite = chatInvite
+            }
+        }
+        class Cons_recentMeUrlStickerSet: TypeConstructorDescription {
+            var url: String
+            var set: Api.StickerSetCovered
+            init(url: String, set: Api.StickerSetCovered) {
+                self.url = url
+                self.set = set
+            }
+        }
+        class Cons_recentMeUrlUnknown: TypeConstructorDescription {
+            var url: String
+            init(url: String) {
+                self.url = url
+            }
+        }
+        class Cons_recentMeUrlUser: TypeConstructorDescription {
+            var url: String
+            var userId: Int64
+            init(url: String, userId: Int64) {
+                self.url = url
+                self.userId = userId
+            }
+        }
+        case recentMeUrlChat(Cons_recentMeUrlChat)
+        case recentMeUrlChatInvite(Cons_recentMeUrlChatInvite)
+        case recentMeUrlStickerSet(Cons_recentMeUrlStickerSet)
+        case recentMeUrlUnknown(Cons_recentMeUrlUnknown)
+        case recentMeUrlUser(Cons_recentMeUrlUser)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .recentMeUrlChat(let _data):
+                if boxed {
+                    buffer.appendInt32(-1294306862)
+                }
+                serializeString(_data.url, buffer: buffer, boxed: false)
+                serializeInt64(_data.chatId, buffer: buffer, boxed: false)
+                break
+            case .recentMeUrlChatInvite(let _data):
+                if boxed {
+                    buffer.appendInt32(-347535331)
+                }
+                serializeString(_data.url, buffer: buffer, boxed: false)
+                _data.chatInvite.serialize(buffer, true)
+                break
+            case .recentMeUrlStickerSet(let _data):
+                if boxed {
+                    buffer.appendInt32(-1140172836)
+                }
+                serializeString(_data.url, buffer: buffer, boxed: false)
+                _data.set.serialize(buffer, true)
+                break
+            case .recentMeUrlUnknown(let _data):
+                if boxed {
+                    buffer.appendInt32(1189204285)
+                }
+                serializeString(_data.url, buffer: buffer, boxed: false)
+                break
+            case .recentMeUrlUser(let _data):
+                if boxed {
+                    buffer.appendInt32(-1188296222)
+                }
+                serializeString(_data.url, buffer: buffer, boxed: false)
+                serializeInt64(_data.userId, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_recentMeUrlChat(_ reader: BufferReader) -> RecentMeUrl? {
+            var _1: String?
+            _1 = parseString(reader)
+            var _2: Int64?
+            _2 = reader.readInt64()
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.RecentMeUrl.recentMeUrlChat(Cons_recentMeUrlChat(url: _1!, chatId: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_recentMeUrlChatInvite(_ reader: BufferReader) -> RecentMeUrl? {
+            var _1: String?
+            _1 = parseString(reader)
+            var _2: Api.ChatInvite?
+            if let signature = reader.readInt32() {
+                _2 = Api.parse(reader, signature: signature) as? Api.ChatInvite
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.RecentMeUrl.recentMeUrlChatInvite(Cons_recentMeUrlChatInvite(url: _1!, chatInvite: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_recentMeUrlStickerSet(_ reader: BufferReader) -> RecentMeUrl? {
+            var _1: String?
+            _1 = parseString(reader)
+            var _2: Api.StickerSetCovered?
+            if let signature = reader.readInt32() {
+                _2 = Api.parse(reader, signature: signature) as? Api.StickerSetCovered
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.RecentMeUrl.recentMeUrlStickerSet(Cons_recentMeUrlStickerSet(url: _1!, set: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_recentMeUrlUnknown(_ reader: BufferReader) -> RecentMeUrl? {
+            var _1: String?
+            _1 = parseString(reader)
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.RecentMeUrl.recentMeUrlUnknown(Cons_recentMeUrlUnknown(url: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_recentMeUrlUser(_ reader: BufferReader) -> RecentMeUrl? {
+            var _1: String?
+            _1 = parseString(reader)
+            var _2: Int64?
+            _2 = reader.readInt64()
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.RecentMeUrl.recentMeUrlUser(Cons_recentMeUrlUser(url: _1!, userId: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum RecentStory: TypeConstructorDescription {
+        class Cons_recentStory: TypeConstructorDescription {
+            var flags: Int32
+            var maxId: Int32?
+            init(flags: Int32, maxId: Int32?) {
+                self.flags = flags
+                self.maxId = maxId
+            }
+        }
+        case recentStory(Cons_recentStory)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .recentStory(let _data):
+                if boxed {
+                    buffer.appendInt32(1897752877)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeInt32(_data.maxId!, buffer: buffer, boxed: false)
+                }
+                break
+            }
+        }
+
+        static func parse_recentStory(_ reader: BufferReader) -> RecentStory? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int32?
             if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _2 = reader.readInt32()
+            }
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _2 != nil
+            if _c1 && _c2 {
+                return Api.RecentStory.recentStory(Cons_recentStory(flags: _1!, maxId: _2))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum ReplyMarkup: TypeConstructorDescription {
+        class Cons_replyInlineMarkup: TypeConstructorDescription {
+            var flags: Int32
+            var rows: [Api.KeyboardInlineButtonRow]
+            init(flags: Int32, rows: [Api.KeyboardInlineButtonRow]) {
+                self.flags = flags
+                self.rows = rows
+            }
+        }
+        class Cons_replyKeyboardForceReply: TypeConstructorDescription {
+            var flags: Int32
+            var placeholder: String?
+            init(flags: Int32, placeholder: String?) {
+                self.flags = flags
+                self.placeholder = placeholder
+            }
+        }
+        class Cons_replyKeyboardHide: TypeConstructorDescription {
+            var flags: Int32
+            init(flags: Int32) {
+                self.flags = flags
+            }
+        }
+        class Cons_replyKeyboardMarkup: TypeConstructorDescription {
+            var flags: Int32
+            var rows: [Api.KeyboardButtonRow]
+            var placeholder: String?
+            init(flags: Int32, rows: [Api.KeyboardButtonRow], placeholder: String?) {
+                self.flags = flags
+                self.rows = rows
+                self.placeholder = placeholder
+            }
+        }
+        case replyInlineMarkup(Cons_replyInlineMarkup)
+        case replyKeyboardForceReply(Cons_replyKeyboardForceReply)
+        case replyKeyboardHide(Cons_replyKeyboardHide)
+        case replyKeyboardMarkup(Cons_replyKeyboardMarkup)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .replyInlineMarkup(let _data):
+                if boxed {
+                    buffer.appendInt32(-1297000592)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.rows.count))
+                for item in _data.rows {
+                    item.serialize(buffer, true)
+                }
+                break
+            case .replyKeyboardForceReply(let _data):
+                if boxed {
+                    buffer.appendInt32(-2035021048)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 3) != 0 {
+                    serializeString(_data.placeholder!, buffer: buffer, boxed: false)
+                }
+                break
+            case .replyKeyboardHide(let _data):
+                if boxed {
+                    buffer.appendInt32(-1606526075)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                break
+            case .replyKeyboardMarkup(let _data):
+                if boxed {
+                    buffer.appendInt32(-2049074735)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.rows.count))
+                for item in _data.rows {
+                    item.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 3) != 0 {
+                    serializeString(_data.placeholder!, buffer: buffer, boxed: false)
+                }
+                break
+            }
+        }
+
+        static func parse_replyInlineMarkup(_ reader: BufferReader) -> ReplyMarkup? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: [Api.KeyboardInlineButtonRow]?
+            if let _ = reader.readInt32() {
+                _2 = Api.parseVector(reader, elementSignature: 0, elementType: Api.KeyboardInlineButtonRow.self)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.ReplyMarkup.replyInlineMarkup(Cons_replyInlineMarkup(flags: _1!, rows: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_replyKeyboardForceReply(_ reader: BufferReader) -> ReplyMarkup? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: String?
+            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
+                _2 = parseString(reader)
+            }
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _2 != nil
+            if _c1 && _c2 {
+                return Api.ReplyMarkup.replyKeyboardForceReply(Cons_replyKeyboardForceReply(flags: _1!, placeholder: _2))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_replyKeyboardHide(_ reader: BufferReader) -> ReplyMarkup? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.ReplyMarkup.replyKeyboardHide(Cons_replyKeyboardHide(flags: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_replyKeyboardMarkup(_ reader: BufferReader) -> ReplyMarkup? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: [Api.KeyboardButtonRow]?
+            if let _ = reader.readInt32() {
+                _2 = Api.parseVector(reader, elementSignature: 0, elementType: Api.KeyboardButtonRow.self)
+            }
+            var _3: String?
+            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
+                _3 = parseString(reader)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _3 != nil
+            if _c1 && _c2 && _c3 {
+                return Api.ReplyMarkup.replyKeyboardMarkup(Cons_replyKeyboardMarkup(flags: _1!, rows: _2!, placeholder: _3))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum RequestPeerType: TypeConstructorDescription {
+        class Cons_requestPeerTypeBroadcast: TypeConstructorDescription {
+            var flags: Int32
+            var hasUsername: Api.Bool?
+            var userAdminRights: Api.ChatAdminRights?
+            var botAdminRights: Api.ChatAdminRights?
+            init(flags: Int32, hasUsername: Api.Bool?, userAdminRights: Api.ChatAdminRights?, botAdminRights: Api.ChatAdminRights?) {
+                self.flags = flags
+                self.hasUsername = hasUsername
+                self.userAdminRights = userAdminRights
+                self.botAdminRights = botAdminRights
+            }
+        }
+        class Cons_requestPeerTypeChat: TypeConstructorDescription {
+            var flags: Int32
+            var hasUsername: Api.Bool?
+            var forum: Api.Bool?
+            var userAdminRights: Api.ChatAdminRights?
+            var botAdminRights: Api.ChatAdminRights?
+            init(flags: Int32, hasUsername: Api.Bool?, forum: Api.Bool?, userAdminRights: Api.ChatAdminRights?, botAdminRights: Api.ChatAdminRights?) {
+                self.flags = flags
+                self.hasUsername = hasUsername
+                self.forum = forum
+                self.userAdminRights = userAdminRights
+                self.botAdminRights = botAdminRights
+            }
+        }
+        class Cons_requestPeerTypeCreateBot: TypeConstructorDescription {
+            var flags: Int32
+            var suggestedName: String?
+            var suggestedUsername: String?
+            init(flags: Int32, suggestedName: String?, suggestedUsername: String?) {
+                self.flags = flags
+                self.suggestedName = suggestedName
+                self.suggestedUsername = suggestedUsername
+            }
+        }
+        class Cons_requestPeerTypeUser: TypeConstructorDescription {
+            var flags: Int32
+            var bot: Api.Bool?
+            var premium: Api.Bool?
+            init(flags: Int32, bot: Api.Bool?, premium: Api.Bool?) {
+                self.flags = flags
+                self.bot = bot
+                self.premium = premium
+            }
+        }
+        case requestPeerTypeBroadcast(Cons_requestPeerTypeBroadcast)
+        case requestPeerTypeChat(Cons_requestPeerTypeChat)
+        case requestPeerTypeCreateBot(Cons_requestPeerTypeCreateBot)
+        case requestPeerTypeUser(Cons_requestPeerTypeUser)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .requestPeerTypeBroadcast(let _data):
+                if boxed {
+                    buffer.appendInt32(865857388)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 3) != 0 {
+                    _data.hasUsername!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    _data.userAdminRights!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    _data.botAdminRights!.serialize(buffer, true)
+                }
+                break
+            case .requestPeerTypeChat(let _data):
+                if boxed {
+                    buffer.appendInt32(-906990053)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 3) != 0 {
+                    _data.hasUsername!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 4) != 0 {
+                    _data.forum!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    _data.userAdminRights!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    _data.botAdminRights!.serialize(buffer, true)
+                }
+                break
+            case .requestPeerTypeCreateBot(let _data):
+                if boxed {
+                    buffer.appendInt32(1048699000)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeString(_data.suggestedName!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    serializeString(_data.suggestedUsername!, buffer: buffer, boxed: false)
+                }
+                break
+            case .requestPeerTypeUser(let _data):
+                if boxed {
+                    buffer.appendInt32(1597737472)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    _data.bot!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    _data.premium!.serialize(buffer, true)
+                }
+                break
+            }
+        }
+
+        static func parse_requestPeerTypeBroadcast(_ reader: BufferReader) -> RequestPeerType? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Api.Bool?
+            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
                 if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.PhotoSize
+                    _2 = Api.parse(reader, signature: signature) as? Api.Bool
                 }
             }
-            var _5: Int32?
+            var _3: Api.ChatAdminRights?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                if let signature = reader.readInt32() {
+                    _3 = Api.parse(reader, signature: signature) as? Api.ChatAdminRights
+                }
+            }
+            var _4: Api.ChatAdminRights?
             if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _5 = reader.readInt32()
+                if let signature = reader.readInt32() {
+                    _4 = Api.parse(reader, signature: signature) as? Api.ChatAdminRights
+                }
+            }
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
+            let _c4 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _4 != nil
+            if _c1 && _c2 && _c3 && _c4 {
+                return Api.RequestPeerType.requestPeerTypeBroadcast(Cons_requestPeerTypeBroadcast(flags: _1!, hasUsername: _2, userAdminRights: _3, botAdminRights: _4))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_requestPeerTypeChat(_ reader: BufferReader) -> RequestPeerType? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Api.Bool?
+            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
+                if let signature = reader.readInt32() {
+                    _2 = Api.parse(reader, signature: signature) as? Api.Bool
+                }
+            }
+            var _3: Api.Bool?
+            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
+                if let signature = reader.readInt32() {
+                    _3 = Api.parse(reader, signature: signature) as? Api.Bool
+                }
+            }
+            var _4: Api.ChatAdminRights?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                if let signature = reader.readInt32() {
+                    _4 = Api.parse(reader, signature: signature) as? Api.ChatAdminRights
+                }
+            }
+            var _5: Api.ChatAdminRights?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                if let signature = reader.readInt32() {
+                    _5 = Api.parse(reader, signature: signature) as? Api.ChatAdminRights
+                }
+            }
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _3 != nil
+            let _c4 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _5 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 {
+                return Api.RequestPeerType.requestPeerTypeChat(Cons_requestPeerTypeChat(flags: _1!, hasUsername: _2, forum: _3, userAdminRights: _4, botAdminRights: _5))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_requestPeerTypeCreateBot(_ reader: BufferReader) -> RequestPeerType? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: String?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _2 = parseString(reader)
+            }
+            var _3: String?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                _3 = parseString(reader)
+            }
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _3 != nil
+            if _c1 && _c2 && _c3 {
+                return Api.RequestPeerType.requestPeerTypeCreateBot(Cons_requestPeerTypeCreateBot(flags: _1!, suggestedName: _2, suggestedUsername: _3))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_requestPeerTypeUser(_ reader: BufferReader) -> RequestPeerType? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Api.Bool?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                if let signature = reader.readInt32() {
+                    _2 = Api.parse(reader, signature: signature) as? Api.Bool
+                }
+            }
+            var _3: Api.Bool?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                if let signature = reader.readInt32() {
+                    _3 = Api.parse(reader, signature: signature) as? Api.Bool
+                }
             }
             let _c1 = _1 != nil
             let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
+            if _c1 && _c2 && _c3 {
+                return Api.RequestPeerType.requestPeerTypeUser(Cons_requestPeerTypeUser(flags: _1!, bot: _2, premium: _3))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum RequestedPeer: TypeConstructorDescription {
+        class Cons_requestedPeerChannel: TypeConstructorDescription {
+            var flags: Int32
+            var channelId: Int64
+            var title: String?
+            var username: String?
+            var photo: Api.Photo?
+            init(flags: Int32, channelId: Int64, title: String?, username: String?, photo: Api.Photo?) {
+                self.flags = flags
+                self.channelId = channelId
+                self.title = title
+                self.username = username
+                self.photo = photo
+            }
+        }
+        class Cons_requestedPeerChat: TypeConstructorDescription {
+            var flags: Int32
+            var chatId: Int64
+            var title: String?
+            var photo: Api.Photo?
+            init(flags: Int32, chatId: Int64, title: String?, photo: Api.Photo?) {
+                self.flags = flags
+                self.chatId = chatId
+                self.title = title
+                self.photo = photo
+            }
+        }
+        class Cons_requestedPeerUser: TypeConstructorDescription {
+            var flags: Int32
+            var userId: Int64
+            var firstName: String?
+            var lastName: String?
+            var username: String?
+            var photo: Api.Photo?
+            init(flags: Int32, userId: Int64, firstName: String?, lastName: String?, username: String?, photo: Api.Photo?) {
+                self.flags = flags
+                self.userId = userId
+                self.firstName = firstName
+                self.lastName = lastName
+                self.username = username
+                self.photo = photo
+            }
+        }
+        case requestedPeerChannel(Cons_requestedPeerChannel)
+        case requestedPeerChat(Cons_requestedPeerChat)
+        case requestedPeerUser(Cons_requestedPeerUser)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .requestedPeerChannel(let _data):
+                if boxed {
+                    buffer.appendInt32(-1952185372)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeInt64(_data.channelId, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeString(_data.title!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeString(_data.username!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    _data.photo!.serialize(buffer, true)
+                }
+                break
+            case .requestedPeerChat(let _data):
+                if boxed {
+                    buffer.appendInt32(1929860175)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeInt64(_data.chatId, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeString(_data.title!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    _data.photo!.serialize(buffer, true)
+                }
+                break
+            case .requestedPeerUser(let _data):
+                if boxed {
+                    buffer.appendInt32(-701500310)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeInt64(_data.userId, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeString(_data.firstName!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeString(_data.lastName!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeString(_data.username!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    _data.photo!.serialize(buffer, true)
+                }
+                break
+            }
+        }
+
+        static func parse_requestedPeerChannel(_ reader: BufferReader) -> RequestedPeer? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int64?
+            _2 = reader.readInt64()
+            var _3: String?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _3 = parseString(reader)
+            }
+            var _4: String?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _4 = parseString(reader)
+            }
+            var _5: Api.Photo?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                if let signature = reader.readInt32() {
+                    _5 = Api.parse(reader, signature: signature) as? Api.Photo
+                }
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
             let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
             let _c4 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _4 != nil
             let _c5 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _5 != nil
             if _c1 && _c2 && _c3 && _c4 && _c5 {
-                return Api.MessageExtendedMedia.messageExtendedMediaPreview(Cons_messageExtendedMediaPreview(flags: _1!, w: _2, h: _3, thumb: _4, videoDuration: _5))
+                return Api.RequestedPeer.requestedPeerChannel(Cons_requestedPeerChannel(flags: _1!, channelId: _2!, title: _3, username: _4, photo: _5))
             }
             else {
                 return nil
             }
         }
-    }
-}
-public extension Api {
-    enum MessageFwdHeader: TypeConstructorDescription {
-        public class Cons_messageFwdHeader: TypeConstructorDescription {
-            public var flags: Int32
-            public var fromId: Api.Peer?
-            public var fromName: String?
-            public var date: Int32
-            public var channelPost: Int32?
-            public var postAuthor: String?
-            public var savedFromPeer: Api.Peer?
-            public var savedFromMsgId: Int32?
-            public var savedFromId: Api.Peer?
-            public var savedFromName: String?
-            public var savedDate: Int32?
-            public var psaType: String?
-            public init(flags: Int32, fromId: Api.Peer?, fromName: String?, date: Int32, channelPost: Int32?, postAuthor: String?, savedFromPeer: Api.Peer?, savedFromMsgId: Int32?, savedFromId: Api.Peer?, savedFromName: String?, savedDate: Int32?, psaType: String?) {
-                self.flags = flags
-                self.fromId = fromId
-                self.fromName = fromName
-                self.date = date
-                self.channelPost = channelPost
-                self.postAuthor = postAuthor
-                self.savedFromPeer = savedFromPeer
-                self.savedFromMsgId = savedFromMsgId
-                self.savedFromId = savedFromId
-                self.savedFromName = savedFromName
-                self.savedDate = savedDate
-                self.psaType = psaType
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageFwdHeader", [("flags", ConstructorParameterDescription(self.flags)), ("fromId", ConstructorParameterDescription(self.fromId)), ("fromName", ConstructorParameterDescription(self.fromName)), ("date", ConstructorParameterDescription(self.date)), ("channelPost", ConstructorParameterDescription(self.channelPost)), ("postAuthor", ConstructorParameterDescription(self.postAuthor)), ("savedFromPeer", ConstructorParameterDescription(self.savedFromPeer)), ("savedFromMsgId", ConstructorParameterDescription(self.savedFromMsgId)), ("savedFromId", ConstructorParameterDescription(self.savedFromId)), ("savedFromName", ConstructorParameterDescription(self.savedFromName)), ("savedDate", ConstructorParameterDescription(self.savedDate)), ("psaType", ConstructorParameterDescription(self.psaType))])
-            }
-        }
-        case messageFwdHeader(Cons_messageFwdHeader)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .messageFwdHeader(let _data):
-                if boxed {
-                    buffer.appendInt32(1313731771)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.fromId!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 5) != 0 {
-                    serializeString(_data.fromName!, buffer: buffer, boxed: false)
-                }
-                serializeInt32(_data.date, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.channelPost!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    serializeString(_data.postAuthor!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    _data.savedFromPeer!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    serializeInt32(_data.savedFromMsgId!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 8) != 0 {
-                    _data.savedFromId!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 9) != 0 {
-                    serializeString(_data.savedFromName!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 10) != 0 {
-                    serializeInt32(_data.savedDate!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 6) != 0 {
-                    serializeString(_data.psaType!, buffer: buffer, boxed: false)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .messageFwdHeader(let _data):
-                return ("messageFwdHeader", [("flags", ConstructorParameterDescription(_data.flags)), ("fromId", ConstructorParameterDescription(_data.fromId)), ("fromName", ConstructorParameterDescription(_data.fromName)), ("date", ConstructorParameterDescription(_data.date)), ("channelPost", ConstructorParameterDescription(_data.channelPost)), ("postAuthor", ConstructorParameterDescription(_data.postAuthor)), ("savedFromPeer", ConstructorParameterDescription(_data.savedFromPeer)), ("savedFromMsgId", ConstructorParameterDescription(_data.savedFromMsgId)), ("savedFromId", ConstructorParameterDescription(_data.savedFromId)), ("savedFromName", ConstructorParameterDescription(_data.savedFromName)), ("savedDate", ConstructorParameterDescription(_data.savedDate)), ("psaType", ConstructorParameterDescription(_data.psaType))])
-            }
-        }
-
-        public static func parse_messageFwdHeader(_ reader: BufferReader) -> MessageFwdHeader? {
+        static func parse_requestedPeerChat(_ reader: BufferReader) -> RequestedPeer? {
             var _1: Int32?
             _1 = reader.readInt32()
-            var _2: Api.Peer?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _2 = Api.parse(reader, signature: signature) as? Api.Peer
-                }
-            }
+            var _2: Int64?
+            _2 = reader.readInt64()
             var _3: String?
-            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
                 _3 = parseString(reader)
             }
-            var _4: Int32?
-            _4 = reader.readInt32()
-            var _5: Int32?
+            var _4: Api.Photo?
             if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _5 = reader.readInt32()
-            }
-            var _6: String?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                _6 = parseString(reader)
-            }
-            var _7: Api.Peer?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
                 if let signature = reader.readInt32() {
-                    _7 = Api.parse(reader, signature: signature) as? Api.Peer
+                    _4 = Api.parse(reader, signature: signature) as? Api.Photo
                 }
-            }
-            var _8: Int32?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                _8 = reader.readInt32()
-            }
-            var _9: Api.Peer?
-            if Int(_1 ?? 0) & Int(1 << 8) != 0 {
-                if let signature = reader.readInt32() {
-                    _9 = Api.parse(reader, signature: signature) as? Api.Peer
-                }
-            }
-            var _10: String?
-            if Int(_1 ?? 0) & Int(1 << 9) != 0 {
-                _10 = parseString(reader)
-            }
-            var _11: Int32?
-            if Int(_1 ?? 0) & Int(1 << 10) != 0 {
-                _11 = reader.readInt32()
-            }
-            var _12: String?
-            if Int(_1 ?? 0) & Int(1 << 6) != 0 {
-                _12 = parseString(reader)
             }
             let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _3 != nil
-            let _c4 = _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _6 != nil
-            let _c7 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _7 != nil
-            let _c8 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _8 != nil
-            let _c9 = (Int(_1 ?? 0) & Int(1 << 8) == 0) || _9 != nil
-            let _c10 = (Int(_1 ?? 0) & Int(1 << 9) == 0) || _10 != nil
-            let _c11 = (Int(_1 ?? 0) & Int(1 << 10) == 0) || _11 != nil
-            let _c12 = (Int(_1 ?? 0) & Int(1 << 6) == 0) || _12 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 && _c10 && _c11 && _c12 {
-                return Api.MessageFwdHeader.messageFwdHeader(Cons_messageFwdHeader(flags: _1!, fromId: _2, fromName: _3, date: _4!, channelPost: _5, postAuthor: _6, savedFromPeer: _7, savedFromMsgId: _8, savedFromId: _9, savedFromName: _10, savedDate: _11, psaType: _12))
+            let _c2 = _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
+            let _c4 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _4 != nil
+            if _c1 && _c2 && _c3 && _c4 {
+                return Api.RequestedPeer.requestedPeerChat(Cons_requestedPeerChat(flags: _1!, chatId: _2!, title: _3, photo: _4))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_requestedPeerUser(_ reader: BufferReader) -> RequestedPeer? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int64?
+            _2 = reader.readInt64()
+            var _3: String?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _3 = parseString(reader)
+            }
+            var _4: String?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _4 = parseString(reader)
+            }
+            var _5: String?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _5 = parseString(reader)
+            }
+            var _6: Api.Photo?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                if let signature = reader.readInt32() {
+                    _6 = Api.parse(reader, signature: signature) as? Api.Photo
+                }
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
+            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _5 != nil
+            let _c6 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _6 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 {
+                return Api.RequestedPeer.requestedPeerUser(Cons_requestedPeerUser(flags: _1!, userId: _2!, firstName: _3, lastName: _4, username: _5, photo: _6))
             }
             else {
                 return nil
@@ -1217,1063 +1320,149 @@ public extension Api {
         }
     }
 }
-public extension Api {
-    indirect enum MessageMedia: TypeConstructorDescription {
-        public class Cons_messageMediaContact: TypeConstructorDescription {
-            public var phoneNumber: String
-            public var firstName: String
-            public var lastName: String
-            public var vcard: String
-            public var userId: Int64
-            public init(phoneNumber: String, firstName: String, lastName: String, vcard: String, userId: Int64) {
-                self.phoneNumber = phoneNumber
-                self.firstName = firstName
-                self.lastName = lastName
-                self.vcard = vcard
-                self.userId = userId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaContact", [("phoneNumber", ConstructorParameterDescription(self.phoneNumber)), ("firstName", ConstructorParameterDescription(self.firstName)), ("lastName", ConstructorParameterDescription(self.lastName)), ("vcard", ConstructorParameterDescription(self.vcard)), ("userId", ConstructorParameterDescription(self.userId))])
+extension Api {
+    enum RestrictionReason: TypeConstructorDescription {
+        class Cons_restrictionReason: TypeConstructorDescription {
+            var platform: String
+            var reason: String
+            var text: String
+            init(platform: String, reason: String, text: String) {
+                self.platform = platform
+                self.reason = reason
+                self.text = text
             }
         }
-        public class Cons_messageMediaDice: TypeConstructorDescription {
-            public var flags: Int32
-            public var value: Int32
-            public var emoticon: String
-            public var gameOutcome: Api.messages.EmojiGameOutcome?
-            public init(flags: Int32, value: Int32, emoticon: String, gameOutcome: Api.messages.EmojiGameOutcome?) {
-                self.flags = flags
-                self.value = value
-                self.emoticon = emoticon
-                self.gameOutcome = gameOutcome
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaDice", [("flags", ConstructorParameterDescription(self.flags)), ("value", ConstructorParameterDescription(self.value)), ("emoticon", ConstructorParameterDescription(self.emoticon)), ("gameOutcome", ConstructorParameterDescription(self.gameOutcome))])
-            }
-        }
-        public class Cons_messageMediaDocument: TypeConstructorDescription {
-            public var flags: Int32
-            public var document: Api.Document?
-            public var altDocuments: [Api.Document]?
-            public var videoCover: Api.Photo?
-            public var videoTimestamp: Int32?
-            public var ttlSeconds: Int32?
-            public init(flags: Int32, document: Api.Document?, altDocuments: [Api.Document]?, videoCover: Api.Photo?, videoTimestamp: Int32?, ttlSeconds: Int32?) {
-                self.flags = flags
-                self.document = document
-                self.altDocuments = altDocuments
-                self.videoCover = videoCover
-                self.videoTimestamp = videoTimestamp
-                self.ttlSeconds = ttlSeconds
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaDocument", [("flags", ConstructorParameterDescription(self.flags)), ("document", ConstructorParameterDescription(self.document)), ("altDocuments", ConstructorParameterDescription(self.altDocuments)), ("videoCover", ConstructorParameterDescription(self.videoCover)), ("videoTimestamp", ConstructorParameterDescription(self.videoTimestamp)), ("ttlSeconds", ConstructorParameterDescription(self.ttlSeconds))])
-            }
-        }
-        public class Cons_messageMediaGame: TypeConstructorDescription {
-            public var game: Api.Game
-            public init(game: Api.Game) {
-                self.game = game
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaGame", [("game", ConstructorParameterDescription(self.game))])
-            }
-        }
-        public class Cons_messageMediaGeo: TypeConstructorDescription {
-            public var geo: Api.GeoPoint
-            public init(geo: Api.GeoPoint) {
-                self.geo = geo
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaGeo", [("geo", ConstructorParameterDescription(self.geo))])
-            }
-        }
-        public class Cons_messageMediaGeoLive: TypeConstructorDescription {
-            public var flags: Int32
-            public var geo: Api.GeoPoint
-            public var heading: Int32?
-            public var period: Int32
-            public var proximityNotificationRadius: Int32?
-            public init(flags: Int32, geo: Api.GeoPoint, heading: Int32?, period: Int32, proximityNotificationRadius: Int32?) {
-                self.flags = flags
-                self.geo = geo
-                self.heading = heading
-                self.period = period
-                self.proximityNotificationRadius = proximityNotificationRadius
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaGeoLive", [("flags", ConstructorParameterDescription(self.flags)), ("geo", ConstructorParameterDescription(self.geo)), ("heading", ConstructorParameterDescription(self.heading)), ("period", ConstructorParameterDescription(self.period)), ("proximityNotificationRadius", ConstructorParameterDescription(self.proximityNotificationRadius))])
-            }
-        }
-        public class Cons_messageMediaGiveaway: TypeConstructorDescription {
-            public var flags: Int32
-            public var channels: [Int64]
-            public var countriesIso2: [String]?
-            public var prizeDescription: String?
-            public var quantity: Int32
-            public var months: Int32?
-            public var stars: Int64?
-            public var untilDate: Int32
-            public init(flags: Int32, channels: [Int64], countriesIso2: [String]?, prizeDescription: String?, quantity: Int32, months: Int32?, stars: Int64?, untilDate: Int32) {
-                self.flags = flags
-                self.channels = channels
-                self.countriesIso2 = countriesIso2
-                self.prizeDescription = prizeDescription
-                self.quantity = quantity
-                self.months = months
-                self.stars = stars
-                self.untilDate = untilDate
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaGiveaway", [("flags", ConstructorParameterDescription(self.flags)), ("channels", ConstructorParameterDescription(self.channels)), ("countriesIso2", ConstructorParameterDescription(self.countriesIso2)), ("prizeDescription", ConstructorParameterDescription(self.prizeDescription)), ("quantity", ConstructorParameterDescription(self.quantity)), ("months", ConstructorParameterDescription(self.months)), ("stars", ConstructorParameterDescription(self.stars)), ("untilDate", ConstructorParameterDescription(self.untilDate))])
-            }
-        }
-        public class Cons_messageMediaGiveawayResults: TypeConstructorDescription {
-            public var flags: Int32
-            public var channelId: Int64
-            public var additionalPeersCount: Int32?
-            public var launchMsgId: Int32
-            public var winnersCount: Int32
-            public var unclaimedCount: Int32
-            public var winners: [Int64]
-            public var months: Int32?
-            public var stars: Int64?
-            public var prizeDescription: String?
-            public var untilDate: Int32
-            public init(flags: Int32, channelId: Int64, additionalPeersCount: Int32?, launchMsgId: Int32, winnersCount: Int32, unclaimedCount: Int32, winners: [Int64], months: Int32?, stars: Int64?, prizeDescription: String?, untilDate: Int32) {
-                self.flags = flags
-                self.channelId = channelId
-                self.additionalPeersCount = additionalPeersCount
-                self.launchMsgId = launchMsgId
-                self.winnersCount = winnersCount
-                self.unclaimedCount = unclaimedCount
-                self.winners = winners
-                self.months = months
-                self.stars = stars
-                self.prizeDescription = prizeDescription
-                self.untilDate = untilDate
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaGiveawayResults", [("flags", ConstructorParameterDescription(self.flags)), ("channelId", ConstructorParameterDescription(self.channelId)), ("additionalPeersCount", ConstructorParameterDescription(self.additionalPeersCount)), ("launchMsgId", ConstructorParameterDescription(self.launchMsgId)), ("winnersCount", ConstructorParameterDescription(self.winnersCount)), ("unclaimedCount", ConstructorParameterDescription(self.unclaimedCount)), ("winners", ConstructorParameterDescription(self.winners)), ("months", ConstructorParameterDescription(self.months)), ("stars", ConstructorParameterDescription(self.stars)), ("prizeDescription", ConstructorParameterDescription(self.prizeDescription)), ("untilDate", ConstructorParameterDescription(self.untilDate))])
-            }
-        }
-        public class Cons_messageMediaInvoice: TypeConstructorDescription {
-            public var flags: Int32
-            public var title: String
-            public var description: String
-            public var photo: Api.WebDocument?
-            public var receiptMsgId: Int32?
-            public var currency: String
-            public var totalAmount: Int64
-            public var startParam: String
-            public var extendedMedia: Api.MessageExtendedMedia?
-            public init(flags: Int32, title: String, description: String, photo: Api.WebDocument?, receiptMsgId: Int32?, currency: String, totalAmount: Int64, startParam: String, extendedMedia: Api.MessageExtendedMedia?) {
-                self.flags = flags
-                self.title = title
-                self.description = description
-                self.photo = photo
-                self.receiptMsgId = receiptMsgId
-                self.currency = currency
-                self.totalAmount = totalAmount
-                self.startParam = startParam
-                self.extendedMedia = extendedMedia
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaInvoice", [("flags", ConstructorParameterDescription(self.flags)), ("title", ConstructorParameterDescription(self.title)), ("description", ConstructorParameterDescription(self.description)), ("photo", ConstructorParameterDescription(self.photo)), ("receiptMsgId", ConstructorParameterDescription(self.receiptMsgId)), ("currency", ConstructorParameterDescription(self.currency)), ("totalAmount", ConstructorParameterDescription(self.totalAmount)), ("startParam", ConstructorParameterDescription(self.startParam)), ("extendedMedia", ConstructorParameterDescription(self.extendedMedia))])
-            }
-        }
-        public class Cons_messageMediaPaidMedia: TypeConstructorDescription {
-            public var starsAmount: Int64
-            public var extendedMedia: [Api.MessageExtendedMedia]
-            public init(starsAmount: Int64, extendedMedia: [Api.MessageExtendedMedia]) {
-                self.starsAmount = starsAmount
-                self.extendedMedia = extendedMedia
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaPaidMedia", [("starsAmount", ConstructorParameterDescription(self.starsAmount)), ("extendedMedia", ConstructorParameterDescription(self.extendedMedia))])
-            }
-        }
-        public class Cons_messageMediaPhoto: TypeConstructorDescription {
-            public var flags: Int32
-            public var photo: Api.Photo?
-            public var ttlSeconds: Int32?
-            public var video: Api.Document?
-            public init(flags: Int32, photo: Api.Photo?, ttlSeconds: Int32?, video: Api.Document?) {
-                self.flags = flags
-                self.photo = photo
-                self.ttlSeconds = ttlSeconds
-                self.video = video
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaPhoto", [("flags", ConstructorParameterDescription(self.flags)), ("photo", ConstructorParameterDescription(self.photo)), ("ttlSeconds", ConstructorParameterDescription(self.ttlSeconds)), ("video", ConstructorParameterDescription(self.video))])
-            }
-        }
-        public class Cons_messageMediaPoll: TypeConstructorDescription {
-            public var flags: Int32
-            public var poll: Api.Poll
-            public var results: Api.PollResults
-            public var attachedMedia: Api.MessageMedia?
-            public init(flags: Int32, poll: Api.Poll, results: Api.PollResults, attachedMedia: Api.MessageMedia?) {
-                self.flags = flags
-                self.poll = poll
-                self.results = results
-                self.attachedMedia = attachedMedia
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaPoll", [("flags", ConstructorParameterDescription(self.flags)), ("poll", ConstructorParameterDescription(self.poll)), ("results", ConstructorParameterDescription(self.results)), ("attachedMedia", ConstructorParameterDescription(self.attachedMedia))])
-            }
-        }
-        public class Cons_messageMediaStory: TypeConstructorDescription {
-            public var flags: Int32
-            public var peer: Api.Peer
-            public var id: Int32
-            public var story: Api.StoryItem?
-            public init(flags: Int32, peer: Api.Peer, id: Int32, story: Api.StoryItem?) {
-                self.flags = flags
-                self.peer = peer
-                self.id = id
-                self.story = story
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaStory", [("flags", ConstructorParameterDescription(self.flags)), ("peer", ConstructorParameterDescription(self.peer)), ("id", ConstructorParameterDescription(self.id)), ("story", ConstructorParameterDescription(self.story))])
-            }
-        }
-        public class Cons_messageMediaToDo: TypeConstructorDescription {
-            public var flags: Int32
-            public var todo: Api.TodoList
-            public var completions: [Api.TodoCompletion]?
-            public init(flags: Int32, todo: Api.TodoList, completions: [Api.TodoCompletion]?) {
-                self.flags = flags
-                self.todo = todo
-                self.completions = completions
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaToDo", [("flags", ConstructorParameterDescription(self.flags)), ("todo", ConstructorParameterDescription(self.todo)), ("completions", ConstructorParameterDescription(self.completions))])
-            }
-        }
-        public class Cons_messageMediaVenue: TypeConstructorDescription {
-            public var geo: Api.GeoPoint
-            public var title: String
-            public var address: String
-            public var provider: String
-            public var venueId: String
-            public var venueType: String
-            public init(geo: Api.GeoPoint, title: String, address: String, provider: String, venueId: String, venueType: String) {
-                self.geo = geo
-                self.title = title
-                self.address = address
-                self.provider = provider
-                self.venueId = venueId
-                self.venueType = venueType
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaVenue", [("geo", ConstructorParameterDescription(self.geo)), ("title", ConstructorParameterDescription(self.title)), ("address", ConstructorParameterDescription(self.address)), ("provider", ConstructorParameterDescription(self.provider)), ("venueId", ConstructorParameterDescription(self.venueId)), ("venueType", ConstructorParameterDescription(self.venueType))])
-            }
-        }
-        public class Cons_messageMediaVideoStream: TypeConstructorDescription {
-            public var flags: Int32
-            public var call: Api.InputGroupCall
-            public init(flags: Int32, call: Api.InputGroupCall) {
-                self.flags = flags
-                self.call = call
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaVideoStream", [("flags", ConstructorParameterDescription(self.flags)), ("call", ConstructorParameterDescription(self.call))])
-            }
-        }
-        public class Cons_messageMediaWebPage: TypeConstructorDescription {
-            public var flags: Int32
-            public var webpage: Api.WebPage
-            public init(flags: Int32, webpage: Api.WebPage) {
-                self.flags = flags
-                self.webpage = webpage
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("messageMediaWebPage", [("flags", ConstructorParameterDescription(self.flags)), ("webpage", ConstructorParameterDescription(self.webpage))])
-            }
-        }
-        case messageMediaContact(Cons_messageMediaContact)
-        case messageMediaDice(Cons_messageMediaDice)
-        case messageMediaDocument(Cons_messageMediaDocument)
-        case messageMediaEmpty
-        case messageMediaGame(Cons_messageMediaGame)
-        case messageMediaGeo(Cons_messageMediaGeo)
-        case messageMediaGeoLive(Cons_messageMediaGeoLive)
-        case messageMediaGiveaway(Cons_messageMediaGiveaway)
-        case messageMediaGiveawayResults(Cons_messageMediaGiveawayResults)
-        case messageMediaInvoice(Cons_messageMediaInvoice)
-        case messageMediaPaidMedia(Cons_messageMediaPaidMedia)
-        case messageMediaPhoto(Cons_messageMediaPhoto)
-        case messageMediaPoll(Cons_messageMediaPoll)
-        case messageMediaStory(Cons_messageMediaStory)
-        case messageMediaToDo(Cons_messageMediaToDo)
-        case messageMediaUnsupported
-        case messageMediaVenue(Cons_messageMediaVenue)
-        case messageMediaVideoStream(Cons_messageMediaVideoStream)
-        case messageMediaWebPage(Cons_messageMediaWebPage)
+        case restrictionReason(Cons_restrictionReason)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .messageMediaContact(let _data):
+            case .restrictionReason(let _data):
                 if boxed {
-                    buffer.appendInt32(1882335561)
+                    buffer.appendInt32(-797791052)
                 }
-                serializeString(_data.phoneNumber, buffer: buffer, boxed: false)
-                serializeString(_data.firstName, buffer: buffer, boxed: false)
-                serializeString(_data.lastName, buffer: buffer, boxed: false)
-                serializeString(_data.vcard, buffer: buffer, boxed: false)
-                serializeInt64(_data.userId, buffer: buffer, boxed: false)
-                break
-            case .messageMediaDice(let _data):
-                if boxed {
-                    buffer.appendInt32(147581959)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeInt32(_data.value, buffer: buffer, boxed: false)
-                serializeString(_data.emoticon, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.gameOutcome!.serialize(buffer, true)
-                }
-                break
-            case .messageMediaDocument(let _data):
-                if boxed {
-                    buffer.appendInt32(1389939929)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.document!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 5) != 0 {
-                    buffer.appendInt32(481674261)
-                    buffer.appendInt32(Int32(_data.altDocuments!.count))
-                    for item in _data.altDocuments! {
-                        item.serialize(buffer, true)
-                    }
-                }
-                if Int(_data.flags) & Int(1 << 9) != 0 {
-                    _data.videoCover!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 10) != 0 {
-                    serializeInt32(_data.videoTimestamp!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.ttlSeconds!, buffer: buffer, boxed: false)
-                }
-                break
-            case .messageMediaEmpty:
-                if boxed {
-                    buffer.appendInt32(1038967584)
-                }
-                break
-            case .messageMediaGame(let _data):
-                if boxed {
-                    buffer.appendInt32(-38694904)
-                }
-                _data.game.serialize(buffer, true)
-                break
-            case .messageMediaGeo(let _data):
-                if boxed {
-                    buffer.appendInt32(1457575028)
-                }
-                _data.geo.serialize(buffer, true)
-                break
-            case .messageMediaGeoLive(let _data):
-                if boxed {
-                    buffer.appendInt32(-1186937242)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.geo.serialize(buffer, true)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt32(_data.heading!, buffer: buffer, boxed: false)
-                }
-                serializeInt32(_data.period, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeInt32(_data.proximityNotificationRadius!, buffer: buffer, boxed: false)
-                }
-                break
-            case .messageMediaGiveaway(let _data):
-                if boxed {
-                    buffer.appendInt32(-1442366485)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.channels.count))
-                for item in _data.channels {
-                    serializeInt64(item, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    buffer.appendInt32(481674261)
-                    buffer.appendInt32(Int32(_data.countriesIso2!.count))
-                    for item in _data.countriesIso2! {
-                        serializeString(item, buffer: buffer, boxed: false)
-                    }
-                }
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    serializeString(_data.prizeDescription!, buffer: buffer, boxed: false)
-                }
-                serializeInt32(_data.quantity, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    serializeInt32(_data.months!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 5) != 0 {
-                    serializeInt64(_data.stars!, buffer: buffer, boxed: false)
-                }
-                serializeInt32(_data.untilDate, buffer: buffer, boxed: false)
-                break
-            case .messageMediaGiveawayResults(let _data):
-                if boxed {
-                    buffer.appendInt32(-827703647)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeInt64(_data.channelId, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    serializeInt32(_data.additionalPeersCount!, buffer: buffer, boxed: false)
-                }
-                serializeInt32(_data.launchMsgId, buffer: buffer, boxed: false)
-                serializeInt32(_data.winnersCount, buffer: buffer, boxed: false)
-                serializeInt32(_data.unclaimedCount, buffer: buffer, boxed: false)
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.winners.count))
-                for item in _data.winners {
-                    serializeInt64(item, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    serializeInt32(_data.months!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 5) != 0 {
-                    serializeInt64(_data.stars!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeString(_data.prizeDescription!, buffer: buffer, boxed: false)
-                }
-                serializeInt32(_data.untilDate, buffer: buffer, boxed: false)
-                break
-            case .messageMediaInvoice(let _data):
-                if boxed {
-                    buffer.appendInt32(-156940077)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeString(_data.title, buffer: buffer, boxed: false)
-                serializeString(_data.description, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.photo!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.receiptMsgId!, buffer: buffer, boxed: false)
-                }
-                serializeString(_data.currency, buffer: buffer, boxed: false)
-                serializeInt64(_data.totalAmount, buffer: buffer, boxed: false)
-                serializeString(_data.startParam, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    _data.extendedMedia!.serialize(buffer, true)
-                }
-                break
-            case .messageMediaPaidMedia(let _data):
-                if boxed {
-                    buffer.appendInt32(-1467669359)
-                }
-                serializeInt64(_data.starsAmount, buffer: buffer, boxed: false)
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.extendedMedia.count))
-                for item in _data.extendedMedia {
-                    item.serialize(buffer, true)
-                }
-                break
-            case .messageMediaPhoto(let _data):
-                if boxed {
-                    buffer.appendInt32(-501814429)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.photo!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.ttlSeconds!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    _data.video!.serialize(buffer, true)
-                }
-                break
-            case .messageMediaPoll(let _data):
-                if boxed {
-                    buffer.appendInt32(2000637542)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.poll.serialize(buffer, true)
-                _data.results.serialize(buffer, true)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.attachedMedia!.serialize(buffer, true)
-                }
-                break
-            case .messageMediaStory(let _data):
-                if boxed {
-                    buffer.appendInt32(1758159491)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.peer.serialize(buffer, true)
-                serializeInt32(_data.id, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.story!.serialize(buffer, true)
-                }
-                break
-            case .messageMediaToDo(let _data):
-                if boxed {
-                    buffer.appendInt32(-1974226924)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.todo.serialize(buffer, true)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    buffer.appendInt32(481674261)
-                    buffer.appendInt32(Int32(_data.completions!.count))
-                    for item in _data.completions! {
-                        item.serialize(buffer, true)
-                    }
-                }
-                break
-            case .messageMediaUnsupported:
-                if boxed {
-                    buffer.appendInt32(-1618676578)
-                }
-                break
-            case .messageMediaVenue(let _data):
-                if boxed {
-                    buffer.appendInt32(784356159)
-                }
-                _data.geo.serialize(buffer, true)
-                serializeString(_data.title, buffer: buffer, boxed: false)
-                serializeString(_data.address, buffer: buffer, boxed: false)
-                serializeString(_data.provider, buffer: buffer, boxed: false)
-                serializeString(_data.venueId, buffer: buffer, boxed: false)
-                serializeString(_data.venueType, buffer: buffer, boxed: false)
-                break
-            case .messageMediaVideoStream(let _data):
-                if boxed {
-                    buffer.appendInt32(-899896439)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.call.serialize(buffer, true)
-                break
-            case .messageMediaWebPage(let _data):
-                if boxed {
-                    buffer.appendInt32(-571405253)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.webpage.serialize(buffer, true)
+                serializeString(_data.platform, buffer: buffer, boxed: false)
+                serializeString(_data.reason, buffer: buffer, boxed: false)
+                serializeString(_data.text, buffer: buffer, boxed: false)
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .messageMediaContact(let _data):
-                return ("messageMediaContact", [("phoneNumber", ConstructorParameterDescription(_data.phoneNumber)), ("firstName", ConstructorParameterDescription(_data.firstName)), ("lastName", ConstructorParameterDescription(_data.lastName)), ("vcard", ConstructorParameterDescription(_data.vcard)), ("userId", ConstructorParameterDescription(_data.userId))])
-            case .messageMediaDice(let _data):
-                return ("messageMediaDice", [("flags", ConstructorParameterDescription(_data.flags)), ("value", ConstructorParameterDescription(_data.value)), ("emoticon", ConstructorParameterDescription(_data.emoticon)), ("gameOutcome", ConstructorParameterDescription(_data.gameOutcome))])
-            case .messageMediaDocument(let _data):
-                return ("messageMediaDocument", [("flags", ConstructorParameterDescription(_data.flags)), ("document", ConstructorParameterDescription(_data.document)), ("altDocuments", ConstructorParameterDescription(_data.altDocuments)), ("videoCover", ConstructorParameterDescription(_data.videoCover)), ("videoTimestamp", ConstructorParameterDescription(_data.videoTimestamp)), ("ttlSeconds", ConstructorParameterDescription(_data.ttlSeconds))])
-            case .messageMediaEmpty:
-                return ("messageMediaEmpty", [])
-            case .messageMediaGame(let _data):
-                return ("messageMediaGame", [("game", ConstructorParameterDescription(_data.game))])
-            case .messageMediaGeo(let _data):
-                return ("messageMediaGeo", [("geo", ConstructorParameterDescription(_data.geo))])
-            case .messageMediaGeoLive(let _data):
-                return ("messageMediaGeoLive", [("flags", ConstructorParameterDescription(_data.flags)), ("geo", ConstructorParameterDescription(_data.geo)), ("heading", ConstructorParameterDescription(_data.heading)), ("period", ConstructorParameterDescription(_data.period)), ("proximityNotificationRadius", ConstructorParameterDescription(_data.proximityNotificationRadius))])
-            case .messageMediaGiveaway(let _data):
-                return ("messageMediaGiveaway", [("flags", ConstructorParameterDescription(_data.flags)), ("channels", ConstructorParameterDescription(_data.channels)), ("countriesIso2", ConstructorParameterDescription(_data.countriesIso2)), ("prizeDescription", ConstructorParameterDescription(_data.prizeDescription)), ("quantity", ConstructorParameterDescription(_data.quantity)), ("months", ConstructorParameterDescription(_data.months)), ("stars", ConstructorParameterDescription(_data.stars)), ("untilDate", ConstructorParameterDescription(_data.untilDate))])
-            case .messageMediaGiveawayResults(let _data):
-                return ("messageMediaGiveawayResults", [("flags", ConstructorParameterDescription(_data.flags)), ("channelId", ConstructorParameterDescription(_data.channelId)), ("additionalPeersCount", ConstructorParameterDescription(_data.additionalPeersCount)), ("launchMsgId", ConstructorParameterDescription(_data.launchMsgId)), ("winnersCount", ConstructorParameterDescription(_data.winnersCount)), ("unclaimedCount", ConstructorParameterDescription(_data.unclaimedCount)), ("winners", ConstructorParameterDescription(_data.winners)), ("months", ConstructorParameterDescription(_data.months)), ("stars", ConstructorParameterDescription(_data.stars)), ("prizeDescription", ConstructorParameterDescription(_data.prizeDescription)), ("untilDate", ConstructorParameterDescription(_data.untilDate))])
-            case .messageMediaInvoice(let _data):
-                return ("messageMediaInvoice", [("flags", ConstructorParameterDescription(_data.flags)), ("title", ConstructorParameterDescription(_data.title)), ("description", ConstructorParameterDescription(_data.description)), ("photo", ConstructorParameterDescription(_data.photo)), ("receiptMsgId", ConstructorParameterDescription(_data.receiptMsgId)), ("currency", ConstructorParameterDescription(_data.currency)), ("totalAmount", ConstructorParameterDescription(_data.totalAmount)), ("startParam", ConstructorParameterDescription(_data.startParam)), ("extendedMedia", ConstructorParameterDescription(_data.extendedMedia))])
-            case .messageMediaPaidMedia(let _data):
-                return ("messageMediaPaidMedia", [("starsAmount", ConstructorParameterDescription(_data.starsAmount)), ("extendedMedia", ConstructorParameterDescription(_data.extendedMedia))])
-            case .messageMediaPhoto(let _data):
-                return ("messageMediaPhoto", [("flags", ConstructorParameterDescription(_data.flags)), ("photo", ConstructorParameterDescription(_data.photo)), ("ttlSeconds", ConstructorParameterDescription(_data.ttlSeconds)), ("video", ConstructorParameterDescription(_data.video))])
-            case .messageMediaPoll(let _data):
-                return ("messageMediaPoll", [("flags", ConstructorParameterDescription(_data.flags)), ("poll", ConstructorParameterDescription(_data.poll)), ("results", ConstructorParameterDescription(_data.results)), ("attachedMedia", ConstructorParameterDescription(_data.attachedMedia))])
-            case .messageMediaStory(let _data):
-                return ("messageMediaStory", [("flags", ConstructorParameterDescription(_data.flags)), ("peer", ConstructorParameterDescription(_data.peer)), ("id", ConstructorParameterDescription(_data.id)), ("story", ConstructorParameterDescription(_data.story))])
-            case .messageMediaToDo(let _data):
-                return ("messageMediaToDo", [("flags", ConstructorParameterDescription(_data.flags)), ("todo", ConstructorParameterDescription(_data.todo)), ("completions", ConstructorParameterDescription(_data.completions))])
-            case .messageMediaUnsupported:
-                return ("messageMediaUnsupported", [])
-            case .messageMediaVenue(let _data):
-                return ("messageMediaVenue", [("geo", ConstructorParameterDescription(_data.geo)), ("title", ConstructorParameterDescription(_data.title)), ("address", ConstructorParameterDescription(_data.address)), ("provider", ConstructorParameterDescription(_data.provider)), ("venueId", ConstructorParameterDescription(_data.venueId)), ("venueType", ConstructorParameterDescription(_data.venueType))])
-            case .messageMediaVideoStream(let _data):
-                return ("messageMediaVideoStream", [("flags", ConstructorParameterDescription(_data.flags)), ("call", ConstructorParameterDescription(_data.call))])
-            case .messageMediaWebPage(let _data):
-                return ("messageMediaWebPage", [("flags", ConstructorParameterDescription(_data.flags)), ("webpage", ConstructorParameterDescription(_data.webpage))])
-            }
-        }
-
-        public static func parse_messageMediaContact(_ reader: BufferReader) -> MessageMedia? {
+        static func parse_restrictionReason(_ reader: BufferReader) -> RestrictionReason? {
             var _1: String?
             _1 = parseString(reader)
             var _2: String?
             _2 = parseString(reader)
             var _3: String?
             _3 = parseString(reader)
-            var _4: String?
-            _4 = parseString(reader)
-            var _5: Int64?
-            _5 = reader.readInt64()
             let _c1 = _1 != nil
             let _c2 = _2 != nil
             let _c3 = _3 != nil
-            let _c4 = _4 != nil
-            let _c5 = _5 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 {
-                return Api.MessageMedia.messageMediaContact(Cons_messageMediaContact(phoneNumber: _1!, firstName: _2!, lastName: _3!, vcard: _4!, userId: _5!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaDice(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            _2 = reader.readInt32()
-            var _3: String?
-            _3 = parseString(reader)
-            var _4: Api.messages.EmojiGameOutcome?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.messages.EmojiGameOutcome
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.MessageMedia.messageMediaDice(Cons_messageMediaDice(flags: _1!, value: _2!, emoticon: _3!, gameOutcome: _4))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaDocument(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.Document?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _2 = Api.parse(reader, signature: signature) as? Api.Document
-                }
-            }
-            var _3: [Api.Document]?
-            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
-                if let _ = reader.readInt32() {
-                    _3 = Api.parseVector(reader, elementSignature: 0, elementType: Api.Document.self)
-                }
-            }
-            var _4: Api.Photo?
-            if Int(_1 ?? 0) & Int(1 << 9) != 0 {
-                if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.Photo
-                }
-            }
-            var _5: Int32?
-            if Int(_1 ?? 0) & Int(1 << 10) != 0 {
-                _5 = reader.readInt32()
-            }
-            var _6: Int32?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _6 = reader.readInt32()
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 9) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 10) == 0) || _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _6 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 {
-                return Api.MessageMedia.messageMediaDocument(Cons_messageMediaDocument(flags: _1!, document: _2, altDocuments: _3, videoCover: _4, videoTimestamp: _5, ttlSeconds: _6))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaEmpty(_ reader: BufferReader) -> MessageMedia? {
-            return Api.MessageMedia.messageMediaEmpty
-        }
-        public static func parse_messageMediaGame(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Api.Game?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.Game
-            }
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.MessageMedia.messageMediaGame(Cons_messageMediaGame(game: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaGeo(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Api.GeoPoint?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.GeoPoint
-            }
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.MessageMedia.messageMediaGeo(Cons_messageMediaGeo(geo: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaGeoLive(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.GeoPoint?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.GeoPoint
-            }
-            var _3: Int32?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _3 = reader.readInt32()
-            }
-            var _4: Int32?
-            _4 = reader.readInt32()
-            var _5: Int32?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _5 = reader.readInt32()
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
-            let _c4 = _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _5 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 {
-                return Api.MessageMedia.messageMediaGeoLive(Cons_messageMediaGeoLive(flags: _1!, geo: _2!, heading: _3, period: _4!, proximityNotificationRadius: _5))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaGiveaway(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: [Int64]?
-            if let _ = reader.readInt32() {
-                _2 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
-            }
-            var _3: [String]?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                if let _ = reader.readInt32() {
-                    _3 = Api.parseVector(reader, elementSignature: -1255641564, elementType: String.self)
-                }
-            }
-            var _4: String?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                _4 = parseString(reader)
-            }
-            var _5: Int32?
-            _5 = reader.readInt32()
-            var _6: Int32?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                _6 = reader.readInt32()
-            }
-            var _7: Int64?
-            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
-                _7 = reader.readInt64()
-            }
-            var _8: Int32?
-            _8 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _4 != nil
-            let _c5 = _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _6 != nil
-            let _c7 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _7 != nil
-            let _c8 = _8 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 {
-                return Api.MessageMedia.messageMediaGiveaway(Cons_messageMediaGiveaway(flags: _1!, channels: _2!, countriesIso2: _3, prizeDescription: _4, quantity: _5!, months: _6, stars: _7, untilDate: _8!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaGiveawayResults(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int64?
-            _2 = reader.readInt64()
-            var _3: Int32?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                _3 = reader.readInt32()
-            }
-            var _4: Int32?
-            _4 = reader.readInt32()
-            var _5: Int32?
-            _5 = reader.readInt32()
-            var _6: Int32?
-            _6 = reader.readInt32()
-            var _7: [Int64]?
-            if let _ = reader.readInt32() {
-                _7 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
-            }
-            var _8: Int32?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                _8 = reader.readInt32()
-            }
-            var _9: Int64?
-            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
-                _9 = reader.readInt64()
-            }
-            var _10: String?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _10 = parseString(reader)
-            }
-            var _11: Int32?
-            _11 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _3 != nil
-            let _c4 = _4 != nil
-            let _c5 = _5 != nil
-            let _c6 = _6 != nil
-            let _c7 = _7 != nil
-            let _c8 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _8 != nil
-            let _c9 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _9 != nil
-            let _c10 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _10 != nil
-            let _c11 = _11 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 && _c10 && _c11 {
-                return Api.MessageMedia.messageMediaGiveawayResults(Cons_messageMediaGiveawayResults(flags: _1!, channelId: _2!, additionalPeersCount: _3, launchMsgId: _4!, winnersCount: _5!, unclaimedCount: _6!, winners: _7!, months: _8, stars: _9, prizeDescription: _10, untilDate: _11!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaInvoice(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: String?
-            _2 = parseString(reader)
-            var _3: String?
-            _3 = parseString(reader)
-            var _4: Api.WebDocument?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.WebDocument
-                }
-            }
-            var _5: Int32?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _5 = reader.readInt32()
-            }
-            var _6: String?
-            _6 = parseString(reader)
-            var _7: Int64?
-            _7 = reader.readInt64()
-            var _8: String?
-            _8 = parseString(reader)
-            var _9: Api.MessageExtendedMedia?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                if let signature = reader.readInt32() {
-                    _9 = Api.parse(reader, signature: signature) as? Api.MessageExtendedMedia
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _5 != nil
-            let _c6 = _6 != nil
-            let _c7 = _7 != nil
-            let _c8 = _8 != nil
-            let _c9 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _9 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 {
-                return Api.MessageMedia.messageMediaInvoice(Cons_messageMediaInvoice(flags: _1!, title: _2!, description: _3!, photo: _4, receiptMsgId: _5, currency: _6!, totalAmount: _7!, startParam: _8!, extendedMedia: _9))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaPaidMedia(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int64?
-            _1 = reader.readInt64()
-            var _2: [Api.MessageExtendedMedia]?
-            if let _ = reader.readInt32() {
-                _2 = Api.parseVector(reader, elementSignature: 0, elementType: Api.MessageExtendedMedia.self)
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageMedia.messageMediaPaidMedia(Cons_messageMediaPaidMedia(starsAmount: _1!, extendedMedia: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaPhoto(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.Photo?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _2 = Api.parse(reader, signature: signature) as? Api.Photo
-                }
-            }
-            var _3: Int32?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _3 = reader.readInt32()
-            }
-            var _4: Api.Document?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.Document
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.MessageMedia.messageMediaPhoto(Cons_messageMediaPhoto(flags: _1!, photo: _2, ttlSeconds: _3, video: _4))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaPoll(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.Poll?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.Poll
-            }
-            var _3: Api.PollResults?
-            if let signature = reader.readInt32() {
-                _3 = Api.parse(reader, signature: signature) as? Api.PollResults
-            }
-            var _4: Api.MessageMedia?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.MessageMedia
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.MessageMedia.messageMediaPoll(Cons_messageMediaPoll(flags: _1!, poll: _2!, results: _3!, attachedMedia: _4))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaStory(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.Peer?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.Peer
-            }
-            var _3: Int32?
-            _3 = reader.readInt32()
-            var _4: Api.StoryItem?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _4 = Api.parse(reader, signature: signature) as? Api.StoryItem
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.MessageMedia.messageMediaStory(Cons_messageMediaStory(flags: _1!, peer: _2!, id: _3!, story: _4))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaToDo(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.TodoList?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.TodoList
-            }
-            var _3: [Api.TodoCompletion]?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let _ = reader.readInt32() {
-                    _3 = Api.parseVector(reader, elementSignature: 0, elementType: Api.TodoCompletion.self)
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
             if _c1 && _c2 && _c3 {
-                return Api.MessageMedia.messageMediaToDo(Cons_messageMediaToDo(flags: _1!, todo: _2!, completions: _3))
+                return Api.RestrictionReason.restrictionReason(Cons_restrictionReason(platform: _1!, reason: _2!, text: _3!))
             }
             else {
                 return nil
             }
         }
-        public static func parse_messageMediaUnsupported(_ reader: BufferReader) -> MessageMedia? {
-            return Api.MessageMedia.messageMediaUnsupported
-        }
-        public static func parse_messageMediaVenue(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Api.GeoPoint?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.GeoPoint
+    }
+}
+extension Api {
+    enum RichButtonStyle: TypeConstructorDescription {
+        class Cons_richButtonStyle: TypeConstructorDescription {
+            var flags: Int32
+            init(flags: Int32) {
+                self.flags = flags
             }
-            var _2: String?
-            _2 = parseString(reader)
-            var _3: String?
-            _3 = parseString(reader)
-            var _4: String?
-            _4 = parseString(reader)
-            var _5: String?
-            _5 = parseString(reader)
-            var _6: String?
-            _6 = parseString(reader)
+        }
+        case richButtonStyle(Cons_richButtonStyle)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .richButtonStyle(let _data):
+                if boxed {
+                    buffer.appendInt32(63312061)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_richButtonStyle(_ reader: BufferReader) -> RichButtonStyle? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.RichButtonStyle.richButtonStyle(Cons_richButtonStyle(flags: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum RichMessage: TypeConstructorDescription {
+        class Cons_richMessage: TypeConstructorDescription {
+            var flags: Int32
+            var blocks: [Api.PageBlock]
+            var photos: [Api.Photo]
+            var documents: [Api.Document]
+            init(flags: Int32, blocks: [Api.PageBlock], photos: [Api.Photo], documents: [Api.Document]) {
+                self.flags = flags
+                self.blocks = blocks
+                self.photos = photos
+                self.documents = documents
+            }
+        }
+        case richMessage(Cons_richMessage)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .richMessage(let _data):
+                if boxed {
+                    buffer.appendInt32(-1158439541)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.blocks.count))
+                for item in _data.blocks {
+                    item.serialize(buffer, true)
+                }
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.photos.count))
+                for item in _data.photos {
+                    item.serialize(buffer, true)
+                }
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.documents.count))
+                for item in _data.documents {
+                    item.serialize(buffer, true)
+                }
+                break
+            }
+        }
+
+        static func parse_richMessage(_ reader: BufferReader) -> RichMessage? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: [Api.PageBlock]?
+            if let _ = reader.readInt32() {
+                _2 = Api.parseVector(reader, elementSignature: 0, elementType: Api.PageBlock.self)
+            }
+            var _3: [Api.Photo]?
+            if let _ = reader.readInt32() {
+                _3 = Api.parseVector(reader, elementSignature: 0, elementType: Api.Photo.self)
+            }
+            var _4: [Api.Document]?
+            if let _ = reader.readInt32() {
+                _4 = Api.parseVector(reader, elementSignature: 0, elementType: Api.Document.self)
+            }
             let _c1 = _1 != nil
             let _c2 = _2 != nil
             let _c3 = _3 != nil
             let _c4 = _4 != nil
-            let _c5 = _5 != nil
-            let _c6 = _6 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 {
-                return Api.MessageMedia.messageMediaVenue(Cons_messageMediaVenue(geo: _1!, title: _2!, address: _3!, provider: _4!, venueId: _5!, venueType: _6!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaVideoStream(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.InputGroupCall?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.InputGroupCall
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageMedia.messageMediaVideoStream(Cons_messageMediaVideoStream(flags: _1!, call: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_messageMediaWebPage(_ reader: BufferReader) -> MessageMedia? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.WebPage?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.WebPage
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.MessageMedia.messageMediaWebPage(Cons_messageMediaWebPage(flags: _1!, webpage: _2!))
+            if _c1 && _c2 && _c3 && _c4 {
+                return Api.RichMessage.richMessage(Cons_richMessage(flags: _1!, blocks: _2!, photos: _3!, documents: _4!))
             }
             else {
                 return nil

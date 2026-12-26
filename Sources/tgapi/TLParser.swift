@@ -1573,7 +1573,8 @@ class TLParser: NSObject {
                 emojiStatus: data.emojiStatus, level: data.level, subscriptionUntilDate: data.subscriptionUntilDate,
                 botVerificationIcon: data.botVerificationIcon, sendPaidMessagesStars: data.sendPaidMessagesStars,
                 linkedMonoforumId: data.linkedMonoforumId,
-                linkedCommunityId: data.linkedCommunityId
+                linkedCommunityId: data.linkedCommunityId,
+                pinnedMsgId: data.pinnedMsgId
             )), true)
         case let .chat(data):
             // Bit 14/16/25 are used for restrictions
@@ -1641,7 +1642,7 @@ class TLParser: NSObject {
                 boostsUnrestrict: data.boostsUnrestrict, emojiset: data.emojiset,
                 botVerification: data.botVerification, stargiftsCount: data.stargiftsCount,
                 sendPaidMessagesStars: data.sendPaidMessagesStars, mainTab: data.mainTab,
-                guardBotId: data.guardBotId
+                guardBotId: data.guardBotId, shareTheme: data.shareTheme
             )), true)
         case let .chatFull(data):
             let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
@@ -2250,13 +2251,13 @@ class TLParser: NSObject {
             case let .dialogs(data):
                 let p = patchMessageBatch(data.messages, chats: data.chats)
                 if p.changed {
-                    newResult = Api.messages.Dialogs.dialogs(Api.messages.Dialogs.Cons_dialogs(dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users))
+                    newResult = Api.messages.Dialogs.dialogs(Api.messages.Dialogs.Cons_dialogs(flags: data.flags, dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users, topics: data.topics))
                     modified = true
                 }
             case let .dialogsSlice(data):
                 let p = patchMessageBatch(data.messages, chats: data.chats)
                 if p.changed {
-                    newResult = Api.messages.Dialogs.dialogsSlice(Api.messages.Dialogs.Cons_dialogsSlice(count: data.count, dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users))
+                    newResult = Api.messages.Dialogs.dialogsSlice(Api.messages.Dialogs.Cons_dialogsSlice(flags: data.flags, count: data.count, dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users, topics: data.topics))
                     modified = true
                 }
             default:

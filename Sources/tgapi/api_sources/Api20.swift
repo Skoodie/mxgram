@@ -1,1314 +1,128 @@
-public extension Api {
-    indirect enum PageCaption: TypeConstructorDescription {
-        public class Cons_pageCaption: TypeConstructorDescription {
-            public var text: Api.RichText
-            public var credit: Api.RichText
-            public init(text: Api.RichText, credit: Api.RichText) {
-                self.text = text
-                self.credit = credit
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageCaption", [("text", ConstructorParameterDescription(self.text)), ("credit", ConstructorParameterDescription(self.credit))])
-            }
-        }
-        case pageCaption(Cons_pageCaption)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .pageCaption(let _data):
-                if boxed {
-                    buffer.appendInt32(1869903447)
-                }
-                _data.text.serialize(buffer, true)
-                _data.credit.serialize(buffer, true)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .pageCaption(let _data):
-                return ("pageCaption", [("text", ConstructorParameterDescription(_data.text)), ("credit", ConstructorParameterDescription(_data.credit))])
-            }
-        }
-
-        public static func parse_pageCaption(_ reader: BufferReader) -> PageCaption? {
-            var _1: Api.RichText?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.RichText
-            }
-            var _2: Api.RichText?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.RichText
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PageCaption.pageCaption(Cons_pageCaption(text: _1!, credit: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    indirect enum PageListItem: TypeConstructorDescription {
-        public class Cons_pageListItemBlocks: TypeConstructorDescription {
-            public var flags: Int32
-            public var blocks: [Api.PageBlock]
-            public init(flags: Int32, blocks: [Api.PageBlock]) {
-                self.flags = flags
-                self.blocks = blocks
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageListItemBlocks", [("flags", ConstructorParameterDescription(self.flags)), ("blocks", ConstructorParameterDescription(self.blocks))])
-            }
-        }
-        public class Cons_pageListItemText: TypeConstructorDescription {
-            public var flags: Int32
-            public var text: Api.RichText
-            public init(flags: Int32, text: Api.RichText) {
-                self.flags = flags
-                self.text = text
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageListItemText", [("flags", ConstructorParameterDescription(self.flags)), ("text", ConstructorParameterDescription(self.text))])
-            }
-        }
-        case pageListItemBlocks(Cons_pageListItemBlocks)
-        case pageListItemText(Cons_pageListItemText)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .pageListItemBlocks(let _data):
-                if boxed {
-                    buffer.appendInt32(1674209194)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.blocks.count))
-                for item in _data.blocks {
-                    item.serialize(buffer, true)
-                }
-                break
-            case .pageListItemText(let _data):
-                if boxed {
-                    buffer.appendInt32(794323004)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.text.serialize(buffer, true)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .pageListItemBlocks(let _data):
-                return ("pageListItemBlocks", [("flags", ConstructorParameterDescription(_data.flags)), ("blocks", ConstructorParameterDescription(_data.blocks))])
-            case .pageListItemText(let _data):
-                return ("pageListItemText", [("flags", ConstructorParameterDescription(_data.flags)), ("text", ConstructorParameterDescription(_data.text))])
-            }
-        }
-
-        public static func parse_pageListItemBlocks(_ reader: BufferReader) -> PageListItem? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: [Api.PageBlock]?
-            if let _ = reader.readInt32() {
-                _2 = Api.parseVector(reader, elementSignature: 0, elementType: Api.PageBlock.self)
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PageListItem.pageListItemBlocks(Cons_pageListItemBlocks(flags: _1!, blocks: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_pageListItemText(_ reader: BufferReader) -> PageListItem? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.RichText?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.RichText
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PageListItem.pageListItemText(Cons_pageListItemText(flags: _1!, text: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    indirect enum PageListOrderedItem: TypeConstructorDescription {
-        public class Cons_pageListOrderedItemBlocks: TypeConstructorDescription {
-            public var flags: Int32
-            public var num: String?
-            public var blocks: [Api.PageBlock]
-            public var value: Int32?
-            public var type: String?
-            public init(flags: Int32, num: String?, blocks: [Api.PageBlock], value: Int32?, type: String?) {
-                self.flags = flags
-                self.num = num
-                self.blocks = blocks
-                self.value = value
-                self.type = type
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageListOrderedItemBlocks", [("flags", ConstructorParameterDescription(self.flags)), ("num", ConstructorParameterDescription(self.num)), ("blocks", ConstructorParameterDescription(self.blocks)), ("value", ConstructorParameterDescription(self.value)), ("type", ConstructorParameterDescription(self.type))])
-            }
-        }
-        public class Cons_pageListOrderedItemText: TypeConstructorDescription {
-            public var flags: Int32
-            public var num: String?
-            public var text: Api.RichText
-            public var value: Int32?
-            public var type: String?
-            public init(flags: Int32, num: String?, text: Api.RichText, value: Int32?, type: String?) {
-                self.flags = flags
-                self.num = num
-                self.text = text
-                self.value = value
-                self.type = type
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageListOrderedItemText", [("flags", ConstructorParameterDescription(self.flags)), ("num", ConstructorParameterDescription(self.num)), ("text", ConstructorParameterDescription(self.text)), ("value", ConstructorParameterDescription(self.value)), ("type", ConstructorParameterDescription(self.type))])
-            }
-        }
-        case pageListOrderedItemBlocks(Cons_pageListOrderedItemBlocks)
-        case pageListOrderedItemText(Cons_pageListOrderedItemText)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .pageListOrderedItemBlocks(let _data):
-                if boxed {
-                    buffer.appendInt32(-1879910928)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeString(_data.num!, buffer: buffer, boxed: false)
-                }
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.blocks.count))
-                for item in _data.blocks {
-                    item.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    serializeInt32(_data.value!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    serializeString(_data.type!, buffer: buffer, boxed: false)
-                }
-                break
-            case .pageListOrderedItemText(let _data):
-                if boxed {
-                    buffer.appendInt32(352522633)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeString(_data.num!, buffer: buffer, boxed: false)
-                }
-                _data.text.serialize(buffer, true)
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    serializeInt32(_data.value!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    serializeString(_data.type!, buffer: buffer, boxed: false)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .pageListOrderedItemBlocks(let _data):
-                return ("pageListOrderedItemBlocks", [("flags", ConstructorParameterDescription(_data.flags)), ("num", ConstructorParameterDescription(_data.num)), ("blocks", ConstructorParameterDescription(_data.blocks)), ("value", ConstructorParameterDescription(_data.value)), ("type", ConstructorParameterDescription(_data.type))])
-            case .pageListOrderedItemText(let _data):
-                return ("pageListOrderedItemText", [("flags", ConstructorParameterDescription(_data.flags)), ("num", ConstructorParameterDescription(_data.num)), ("text", ConstructorParameterDescription(_data.text)), ("value", ConstructorParameterDescription(_data.value)), ("type", ConstructorParameterDescription(_data.type))])
-            }
-        }
-
-        public static func parse_pageListOrderedItemBlocks(_ reader: BufferReader) -> PageListOrderedItem? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: String?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _2 = parseString(reader)
-            }
-            var _3: [Api.PageBlock]?
-            if let _ = reader.readInt32() {
-                _3 = Api.parseVector(reader, elementSignature: 0, elementType: Api.PageBlock.self)
-            }
-            var _4: Int32?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                _4 = reader.readInt32()
-            }
-            var _5: String?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                _5 = parseString(reader)
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _5 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 {
-                return Api.PageListOrderedItem.pageListOrderedItemBlocks(Cons_pageListOrderedItemBlocks(flags: _1!, num: _2, blocks: _3!, value: _4, type: _5))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_pageListOrderedItemText(_ reader: BufferReader) -> PageListOrderedItem? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: String?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _2 = parseString(reader)
-            }
-            var _3: Api.RichText?
-            if let signature = reader.readInt32() {
-                _3 = Api.parse(reader, signature: signature) as? Api.RichText
-            }
-            var _4: Int32?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                _4 = reader.readInt32()
-            }
-            var _5: String?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                _5 = parseString(reader)
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _5 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 {
-                return Api.PageListOrderedItem.pageListOrderedItemText(Cons_pageListOrderedItemText(flags: _1!, num: _2, text: _3!, value: _4, type: _5))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PageRelatedArticle: TypeConstructorDescription {
-        public class Cons_pageRelatedArticle: TypeConstructorDescription {
-            public var flags: Int32
-            public var url: String
-            public var webpageId: Int64
-            public var title: String?
-            public var description: String?
-            public var photoId: Int64?
-            public var author: String?
-            public var publishedDate: Int32?
-            public init(flags: Int32, url: String, webpageId: Int64, title: String?, description: String?, photoId: Int64?, author: String?, publishedDate: Int32?) {
-                self.flags = flags
-                self.url = url
-                self.webpageId = webpageId
-                self.title = title
-                self.description = description
-                self.photoId = photoId
-                self.author = author
-                self.publishedDate = publishedDate
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageRelatedArticle", [("flags", ConstructorParameterDescription(self.flags)), ("url", ConstructorParameterDescription(self.url)), ("webpageId", ConstructorParameterDescription(self.webpageId)), ("title", ConstructorParameterDescription(self.title)), ("description", ConstructorParameterDescription(self.description)), ("photoId", ConstructorParameterDescription(self.photoId)), ("author", ConstructorParameterDescription(self.author)), ("publishedDate", ConstructorParameterDescription(self.publishedDate))])
-            }
-        }
-        case pageRelatedArticle(Cons_pageRelatedArticle)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .pageRelatedArticle(let _data):
-                if boxed {
-                    buffer.appendInt32(-1282352120)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeString(_data.url, buffer: buffer, boxed: false)
-                serializeInt64(_data.webpageId, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeString(_data.title!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeString(_data.description!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt64(_data.photoId!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    serializeString(_data.author!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    serializeInt32(_data.publishedDate!, buffer: buffer, boxed: false)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .pageRelatedArticle(let _data):
-                return ("pageRelatedArticle", [("flags", ConstructorParameterDescription(_data.flags)), ("url", ConstructorParameterDescription(_data.url)), ("webpageId", ConstructorParameterDescription(_data.webpageId)), ("title", ConstructorParameterDescription(_data.title)), ("description", ConstructorParameterDescription(_data.description)), ("photoId", ConstructorParameterDescription(_data.photoId)), ("author", ConstructorParameterDescription(_data.author)), ("publishedDate", ConstructorParameterDescription(_data.publishedDate))])
-            }
-        }
-
-        public static func parse_pageRelatedArticle(_ reader: BufferReader) -> PageRelatedArticle? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: String?
-            _2 = parseString(reader)
-            var _3: Int64?
-            _3 = reader.readInt64()
-            var _4: String?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _4 = parseString(reader)
-            }
-            var _5: String?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _5 = parseString(reader)
-            }
-            var _6: Int64?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _6 = reader.readInt64()
-            }
-            var _7: String?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                _7 = parseString(reader)
-            }
-            var _8: Int32?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                _8 = reader.readInt32()
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _6 != nil
-            let _c7 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _7 != nil
-            let _c8 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _8 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 {
-                return Api.PageRelatedArticle.pageRelatedArticle(Cons_pageRelatedArticle(flags: _1!, url: _2!, webpageId: _3!, title: _4, description: _5, photoId: _6, author: _7, publishedDate: _8))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    indirect enum PageTableCell: TypeConstructorDescription {
-        public class Cons_pageTableCell: TypeConstructorDescription {
-            public var flags: Int32
-            public var text: Api.RichText?
-            public var colspan: Int32?
-            public var rowspan: Int32?
-            public init(flags: Int32, text: Api.RichText?, colspan: Int32?, rowspan: Int32?) {
-                self.flags = flags
-                self.text = text
-                self.colspan = colspan
-                self.rowspan = rowspan
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageTableCell", [("flags", ConstructorParameterDescription(self.flags)), ("text", ConstructorParameterDescription(self.text)), ("colspan", ConstructorParameterDescription(self.colspan)), ("rowspan", ConstructorParameterDescription(self.rowspan))])
-            }
-        }
-        case pageTableCell(Cons_pageTableCell)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .pageTableCell(let _data):
-                if boxed {
-                    buffer.appendInt32(878078826)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 7) != 0 {
-                    _data.text!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeInt32(_data.colspan!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.rowspan!, buffer: buffer, boxed: false)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .pageTableCell(let _data):
-                return ("pageTableCell", [("flags", ConstructorParameterDescription(_data.flags)), ("text", ConstructorParameterDescription(_data.text)), ("colspan", ConstructorParameterDescription(_data.colspan)), ("rowspan", ConstructorParameterDescription(_data.rowspan))])
-            }
-        }
-
-        public static func parse_pageTableCell(_ reader: BufferReader) -> PageTableCell? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.RichText?
-            if Int(_1 ?? 0) & Int(1 << 7) != 0 {
-                if let signature = reader.readInt32() {
-                    _2 = Api.parse(reader, signature: signature) as? Api.RichText
-                }
-            }
-            var _3: Int32?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _3 = reader.readInt32()
-            }
-            var _4: Int32?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _4 = reader.readInt32()
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 7) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.PageTableCell.pageTableCell(Cons_pageTableCell(flags: _1!, text: _2, colspan: _3, rowspan: _4))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PageTableRow: TypeConstructorDescription {
-        public class Cons_pageTableRow: TypeConstructorDescription {
-            public var cells: [Api.PageTableCell]
-            public init(cells: [Api.PageTableCell]) {
-                self.cells = cells
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pageTableRow", [("cells", ConstructorParameterDescription(self.cells))])
-            }
-        }
-        case pageTableRow(Cons_pageTableRow)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .pageTableRow(let _data):
-                if boxed {
-                    buffer.appendInt32(-524237339)
-                }
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.cells.count))
-                for item in _data.cells {
-                    item.serialize(buffer, true)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .pageTableRow(let _data):
-                return ("pageTableRow", [("cells", ConstructorParameterDescription(_data.cells))])
-            }
-        }
-
-        public static func parse_pageTableRow(_ reader: BufferReader) -> PageTableRow? {
-            var _1: [Api.PageTableCell]?
-            if let _ = reader.readInt32() {
-                _1 = Api.parseVector(reader, elementSignature: 0, elementType: Api.PageTableCell.self)
-            }
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.PageTableRow.pageTableRow(Cons_pageTableRow(cells: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    indirect enum PaidReactionPrivacy: TypeConstructorDescription {
-        public class Cons_paidReactionPrivacyPeer: TypeConstructorDescription {
-            public var peer: Api.InputPeer
-            public init(peer: Api.InputPeer) {
-                self.peer = peer
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("paidReactionPrivacyPeer", [("peer", ConstructorParameterDescription(self.peer))])
-            }
-        }
-        case paidReactionPrivacyAnonymous
-        case paidReactionPrivacyDefault
-        case paidReactionPrivacyPeer(Cons_paidReactionPrivacyPeer)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .paidReactionPrivacyAnonymous:
-                if boxed {
-                    buffer.appendInt32(520887001)
-                }
-                break
-            case .paidReactionPrivacyDefault:
-                if boxed {
-                    buffer.appendInt32(543872158)
-                }
-                break
-            case .paidReactionPrivacyPeer(let _data):
-                if boxed {
-                    buffer.appendInt32(-596837136)
-                }
-                _data.peer.serialize(buffer, true)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .paidReactionPrivacyAnonymous:
-                return ("paidReactionPrivacyAnonymous", [])
-            case .paidReactionPrivacyDefault:
-                return ("paidReactionPrivacyDefault", [])
-            case .paidReactionPrivacyPeer(let _data):
-                return ("paidReactionPrivacyPeer", [("peer", ConstructorParameterDescription(_data.peer))])
-            }
-        }
-
-        public static func parse_paidReactionPrivacyAnonymous(_ reader: BufferReader) -> PaidReactionPrivacy? {
-            return Api.PaidReactionPrivacy.paidReactionPrivacyAnonymous
-        }
-        public static func parse_paidReactionPrivacyDefault(_ reader: BufferReader) -> PaidReactionPrivacy? {
-            return Api.PaidReactionPrivacy.paidReactionPrivacyDefault
-        }
-        public static func parse_paidReactionPrivacyPeer(_ reader: BufferReader) -> PaidReactionPrivacy? {
-            var _1: Api.InputPeer?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.InputPeer
-            }
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.PaidReactionPrivacy.paidReactionPrivacyPeer(Cons_paidReactionPrivacyPeer(peer: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum Passkey: TypeConstructorDescription {
-        public class Cons_passkey: TypeConstructorDescription {
-            public var flags: Int32
-            public var id: String
-            public var name: String
-            public var date: Int32
-            public var softwareEmojiId: Int64?
-            public var lastUsageDate: Int32?
-            public init(flags: Int32, id: String, name: String, date: Int32, softwareEmojiId: Int64?, lastUsageDate: Int32?) {
-                self.flags = flags
-                self.id = id
+extension Api {
+    enum StarGiftAttribute: TypeConstructorDescription {
+        class Cons_starGiftAttributeBackdrop: TypeConstructorDescription {
+            var name: String
+            var backdropId: Int32
+            var centerColor: Int32
+            var edgeColor: Int32
+            var patternColor: Int32
+            var textColor: Int32
+            var rarity: Api.StarGiftAttributeRarity
+            init(name: String, backdropId: Int32, centerColor: Int32, edgeColor: Int32, patternColor: Int32, textColor: Int32, rarity: Api.StarGiftAttributeRarity) {
                 self.name = name
-                self.date = date
-                self.softwareEmojiId = softwareEmojiId
-                self.lastUsageDate = lastUsageDate
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("passkey", [("flags", ConstructorParameterDescription(self.flags)), ("id", ConstructorParameterDescription(self.id)), ("name", ConstructorParameterDescription(self.name)), ("date", ConstructorParameterDescription(self.date)), ("softwareEmojiId", ConstructorParameterDescription(self.softwareEmojiId)), ("lastUsageDate", ConstructorParameterDescription(self.lastUsageDate))])
+                self.backdropId = backdropId
+                self.centerColor = centerColor
+                self.edgeColor = edgeColor
+                self.patternColor = patternColor
+                self.textColor = textColor
+                self.rarity = rarity
             }
         }
-        case passkey(Cons_passkey)
+        class Cons_starGiftAttributeModel: TypeConstructorDescription {
+            var flags: Int32
+            var name: String
+            var document: Api.Document
+            var rarity: Api.StarGiftAttributeRarity
+            init(flags: Int32, name: String, document: Api.Document, rarity: Api.StarGiftAttributeRarity) {
+                self.flags = flags
+                self.name = name
+                self.document = document
+                self.rarity = rarity
+            }
+        }
+        class Cons_starGiftAttributeOriginalDetails: TypeConstructorDescription {
+            var flags: Int32
+            var senderId: Api.Peer?
+            var recipientId: Api.Peer
+            var date: Int32
+            var message: Api.TextWithEntities?
+            init(flags: Int32, senderId: Api.Peer?, recipientId: Api.Peer, date: Int32, message: Api.TextWithEntities?) {
+                self.flags = flags
+                self.senderId = senderId
+                self.recipientId = recipientId
+                self.date = date
+                self.message = message
+            }
+        }
+        class Cons_starGiftAttributePattern: TypeConstructorDescription {
+            var name: String
+            var document: Api.Document
+            var rarity: Api.StarGiftAttributeRarity
+            init(name: String, document: Api.Document, rarity: Api.StarGiftAttributeRarity) {
+                self.name = name
+                self.document = document
+                self.rarity = rarity
+            }
+        }
+        case starGiftAttributeBackdrop(Cons_starGiftAttributeBackdrop)
+        case starGiftAttributeModel(Cons_starGiftAttributeModel)
+        case starGiftAttributeOriginalDetails(Cons_starGiftAttributeOriginalDetails)
+        case starGiftAttributePattern(Cons_starGiftAttributePattern)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .passkey(let _data):
+            case .starGiftAttributeBackdrop(let _data):
                 if boxed {
-                    buffer.appendInt32(-1738457409)
+                    buffer.appendInt32(-1624963868)
                 }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeString(_data.id, buffer: buffer, boxed: false)
                 serializeString(_data.name, buffer: buffer, boxed: false)
-                serializeInt32(_data.date, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt64(_data.softwareEmojiId!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeInt32(_data.lastUsageDate!, buffer: buffer, boxed: false)
-                }
+                serializeInt32(_data.backdropId, buffer: buffer, boxed: false)
+                serializeInt32(_data.centerColor, buffer: buffer, boxed: false)
+                serializeInt32(_data.edgeColor, buffer: buffer, boxed: false)
+                serializeInt32(_data.patternColor, buffer: buffer, boxed: false)
+                serializeInt32(_data.textColor, buffer: buffer, boxed: false)
+                _data.rarity.serialize(buffer, true)
                 break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .passkey(let _data):
-                return ("passkey", [("flags", ConstructorParameterDescription(_data.flags)), ("id", ConstructorParameterDescription(_data.id)), ("name", ConstructorParameterDescription(_data.name)), ("date", ConstructorParameterDescription(_data.date)), ("softwareEmojiId", ConstructorParameterDescription(_data.softwareEmojiId)), ("lastUsageDate", ConstructorParameterDescription(_data.lastUsageDate))])
-            }
-        }
-
-        public static func parse_passkey(_ reader: BufferReader) -> Passkey? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: String?
-            _2 = parseString(reader)
-            var _3: String?
-            _3 = parseString(reader)
-            var _4: Int32?
-            _4 = reader.readInt32()
-            var _5: Int64?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _5 = reader.readInt64()
-            }
-            var _6: Int32?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _6 = reader.readInt32()
-            }
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _6 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 {
-                return Api.Passkey.passkey(Cons_passkey(flags: _1!, id: _2!, name: _3!, date: _4!, softwareEmojiId: _5, lastUsageDate: _6))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PasswordKdfAlgo: TypeConstructorDescription {
-        public class Cons_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow: TypeConstructorDescription {
-            public var salt1: Buffer
-            public var salt2: Buffer
-            public var g: Int32
-            public var p: Buffer
-            public init(salt1: Buffer, salt2: Buffer, g: Int32, p: Buffer) {
-                self.salt1 = salt1
-                self.salt2 = salt2
-                self.g = g
-                self.p = p
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow", [("salt1", ConstructorParameterDescription(self.salt1)), ("salt2", ConstructorParameterDescription(self.salt2)), ("g", ConstructorParameterDescription(self.g)), ("p", ConstructorParameterDescription(self.p))])
-            }
-        }
-        case passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow(Cons_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow)
-        case passwordKdfAlgoUnknown
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow(let _data):
+            case .starGiftAttributeModel(let _data):
                 if boxed {
-                    buffer.appendInt32(982592842)
+                    buffer.appendInt32(1448235490)
                 }
-                serializeBytes(_data.salt1, buffer: buffer, boxed: false)
-                serializeBytes(_data.salt2, buffer: buffer, boxed: false)
-                serializeInt32(_data.g, buffer: buffer, boxed: false)
-                serializeBytes(_data.p, buffer: buffer, boxed: false)
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeString(_data.name, buffer: buffer, boxed: false)
+                _data.document.serialize(buffer, true)
+                _data.rarity.serialize(buffer, true)
                 break
-            case .passwordKdfAlgoUnknown:
+            case .starGiftAttributeOriginalDetails(let _data):
                 if boxed {
-                    buffer.appendInt32(-732254058)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow(let _data):
-                return ("passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow", [("salt1", ConstructorParameterDescription(_data.salt1)), ("salt2", ConstructorParameterDescription(_data.salt2)), ("g", ConstructorParameterDescription(_data.g)), ("p", ConstructorParameterDescription(_data.p))])
-            case .passwordKdfAlgoUnknown:
-                return ("passwordKdfAlgoUnknown", [])
-            }
-        }
-
-        public static func parse_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow(_ reader: BufferReader) -> PasswordKdfAlgo? {
-            var _1: Buffer?
-            _1 = parseBytes(reader)
-            var _2: Buffer?
-            _2 = parseBytes(reader)
-            var _3: Int32?
-            _3 = reader.readInt32()
-            var _4: Buffer?
-            _4 = parseBytes(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            let _c3 = _3 != nil
-            let _c4 = _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.PasswordKdfAlgo.passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow(Cons_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow(salt1: _1!, salt2: _2!, g: _3!, p: _4!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_passwordKdfAlgoUnknown(_ reader: BufferReader) -> PasswordKdfAlgo? {
-            return Api.PasswordKdfAlgo.passwordKdfAlgoUnknown
-        }
-    }
-}
-public extension Api {
-    enum PaymentCharge: TypeConstructorDescription {
-        public class Cons_paymentCharge: TypeConstructorDescription {
-            public var id: String
-            public var providerChargeId: String
-            public init(id: String, providerChargeId: String) {
-                self.id = id
-                self.providerChargeId = providerChargeId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("paymentCharge", [("id", ConstructorParameterDescription(self.id)), ("providerChargeId", ConstructorParameterDescription(self.providerChargeId))])
-            }
-        }
-        case paymentCharge(Cons_paymentCharge)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .paymentCharge(let _data):
-                if boxed {
-                    buffer.appendInt32(-368917890)
-                }
-                serializeString(_data.id, buffer: buffer, boxed: false)
-                serializeString(_data.providerChargeId, buffer: buffer, boxed: false)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .paymentCharge(let _data):
-                return ("paymentCharge", [("id", ConstructorParameterDescription(_data.id)), ("providerChargeId", ConstructorParameterDescription(_data.providerChargeId))])
-            }
-        }
-
-        public static func parse_paymentCharge(_ reader: BufferReader) -> PaymentCharge? {
-            var _1: String?
-            _1 = parseString(reader)
-            var _2: String?
-            _2 = parseString(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PaymentCharge.paymentCharge(Cons_paymentCharge(id: _1!, providerChargeId: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PaymentFormMethod: TypeConstructorDescription {
-        public class Cons_paymentFormMethod: TypeConstructorDescription {
-            public var url: String
-            public var title: String
-            public init(url: String, title: String) {
-                self.url = url
-                self.title = title
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("paymentFormMethod", [("url", ConstructorParameterDescription(self.url)), ("title", ConstructorParameterDescription(self.title))])
-            }
-        }
-        case paymentFormMethod(Cons_paymentFormMethod)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .paymentFormMethod(let _data):
-                if boxed {
-                    buffer.appendInt32(-1996951013)
-                }
-                serializeString(_data.url, buffer: buffer, boxed: false)
-                serializeString(_data.title, buffer: buffer, boxed: false)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .paymentFormMethod(let _data):
-                return ("paymentFormMethod", [("url", ConstructorParameterDescription(_data.url)), ("title", ConstructorParameterDescription(_data.title))])
-            }
-        }
-
-        public static func parse_paymentFormMethod(_ reader: BufferReader) -> PaymentFormMethod? {
-            var _1: String?
-            _1 = parseString(reader)
-            var _2: String?
-            _2 = parseString(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PaymentFormMethod.paymentFormMethod(Cons_paymentFormMethod(url: _1!, title: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PaymentRequestedInfo: TypeConstructorDescription {
-        public class Cons_paymentRequestedInfo: TypeConstructorDescription {
-            public var flags: Int32
-            public var name: String?
-            public var phone: String?
-            public var email: String?
-            public var shippingAddress: Api.PostAddress?
-            public init(flags: Int32, name: String?, phone: String?, email: String?, shippingAddress: Api.PostAddress?) {
-                self.flags = flags
-                self.name = name
-                self.phone = phone
-                self.email = email
-                self.shippingAddress = shippingAddress
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("paymentRequestedInfo", [("flags", ConstructorParameterDescription(self.flags)), ("name", ConstructorParameterDescription(self.name)), ("phone", ConstructorParameterDescription(self.phone)), ("email", ConstructorParameterDescription(self.email)), ("shippingAddress", ConstructorParameterDescription(self.shippingAddress))])
-            }
-        }
-        case paymentRequestedInfo(Cons_paymentRequestedInfo)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .paymentRequestedInfo(let _data):
-                if boxed {
-                    buffer.appendInt32(-1868808300)
+                    buffer.appendInt32(-524291476)
                 }
                 serializeInt32(_data.flags, buffer: buffer, boxed: false)
                 if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeString(_data.name!, buffer: buffer, boxed: false)
+                    _data.senderId!.serialize(buffer, true)
                 }
+                _data.recipientId.serialize(buffer, true)
+                serializeInt32(_data.date, buffer: buffer, boxed: false)
                 if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeString(_data.phone!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeString(_data.email!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    _data.shippingAddress!.serialize(buffer, true)
+                    _data.message!.serialize(buffer, true)
                 }
                 break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .paymentRequestedInfo(let _data):
-                return ("paymentRequestedInfo", [("flags", ConstructorParameterDescription(_data.flags)), ("name", ConstructorParameterDescription(_data.name)), ("phone", ConstructorParameterDescription(_data.phone)), ("email", ConstructorParameterDescription(_data.email)), ("shippingAddress", ConstructorParameterDescription(_data.shippingAddress))])
-            }
-        }
-
-        public static func parse_paymentRequestedInfo(_ reader: BufferReader) -> PaymentRequestedInfo? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: String?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _2 = parseString(reader)
-            }
-            var _3: String?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _3 = parseString(reader)
-            }
-            var _4: String?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _4 = parseString(reader)
-            }
-            var _5: Api.PostAddress?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                if let signature = reader.readInt32() {
-                    _5 = Api.parse(reader, signature: signature) as? Api.PostAddress
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _5 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 {
-                return Api.PaymentRequestedInfo.paymentRequestedInfo(Cons_paymentRequestedInfo(flags: _1!, name: _2, phone: _3, email: _4, shippingAddress: _5))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PaymentSavedCredentials: TypeConstructorDescription {
-        public class Cons_paymentSavedCredentialsCard: TypeConstructorDescription {
-            public var id: String
-            public var title: String
-            public init(id: String, title: String) {
-                self.id = id
-                self.title = title
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("paymentSavedCredentialsCard", [("id", ConstructorParameterDescription(self.id)), ("title", ConstructorParameterDescription(self.title))])
-            }
-        }
-        case paymentSavedCredentialsCard(Cons_paymentSavedCredentialsCard)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .paymentSavedCredentialsCard(let _data):
+            case .starGiftAttributePattern(let _data):
                 if boxed {
-                    buffer.appendInt32(-842892769)
+                    buffer.appendInt32(1315997162)
                 }
-                serializeString(_data.id, buffer: buffer, boxed: false)
-                serializeString(_data.title, buffer: buffer, boxed: false)
+                serializeString(_data.name, buffer: buffer, boxed: false)
+                _data.document.serialize(buffer, true)
+                _data.rarity.serialize(buffer, true)
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .paymentSavedCredentialsCard(let _data):
-                return ("paymentSavedCredentialsCard", [("id", ConstructorParameterDescription(_data.id)), ("title", ConstructorParameterDescription(_data.title))])
-            }
-        }
-
-        public static func parse_paymentSavedCredentialsCard(_ reader: BufferReader) -> PaymentSavedCredentials? {
+        static func parse_starGiftAttributeBackdrop(_ reader: BufferReader) -> StarGiftAttribute? {
             var _1: String?
             _1 = parseString(reader)
-            var _2: String?
-            _2 = parseString(reader)
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PaymentSavedCredentials.paymentSavedCredentialsCard(Cons_paymentSavedCredentialsCard(id: _1!, title: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum Peer: TypeConstructorDescription {
-        public class Cons_peerChannel: TypeConstructorDescription {
-            public var channelId: Int64
-            public init(channelId: Int64) {
-                self.channelId = channelId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerChannel", [("channelId", ConstructorParameterDescription(self.channelId))])
-            }
-        }
-        public class Cons_peerChat: TypeConstructorDescription {
-            public var chatId: Int64
-            public init(chatId: Int64) {
-                self.chatId = chatId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerChat", [("chatId", ConstructorParameterDescription(self.chatId))])
-            }
-        }
-        public class Cons_peerUser: TypeConstructorDescription {
-            public var userId: Int64
-            public init(userId: Int64) {
-                self.userId = userId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerUser", [("userId", ConstructorParameterDescription(self.userId))])
-            }
-        }
-        case peerChannel(Cons_peerChannel)
-        case peerChat(Cons_peerChat)
-        case peerUser(Cons_peerUser)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .peerChannel(let _data):
-                if boxed {
-                    buffer.appendInt32(-1566230754)
-                }
-                serializeInt64(_data.channelId, buffer: buffer, boxed: false)
-                break
-            case .peerChat(let _data):
-                if boxed {
-                    buffer.appendInt32(918946202)
-                }
-                serializeInt64(_data.chatId, buffer: buffer, boxed: false)
-                break
-            case .peerUser(let _data):
-                if boxed {
-                    buffer.appendInt32(1498486562)
-                }
-                serializeInt64(_data.userId, buffer: buffer, boxed: false)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .peerChannel(let _data):
-                return ("peerChannel", [("channelId", ConstructorParameterDescription(_data.channelId))])
-            case .peerChat(let _data):
-                return ("peerChat", [("chatId", ConstructorParameterDescription(_data.chatId))])
-            case .peerUser(let _data):
-                return ("peerUser", [("userId", ConstructorParameterDescription(_data.userId))])
-            }
-        }
-
-        public static func parse_peerChannel(_ reader: BufferReader) -> Peer? {
-            var _1: Int64?
-            _1 = reader.readInt64()
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.Peer.peerChannel(Cons_peerChannel(channelId: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_peerChat(_ reader: BufferReader) -> Peer? {
-            var _1: Int64?
-            _1 = reader.readInt64()
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.Peer.peerChat(Cons_peerChat(chatId: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_peerUser(_ reader: BufferReader) -> Peer? {
-            var _1: Int64?
-            _1 = reader.readInt64()
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.Peer.peerUser(Cons_peerUser(userId: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PeerBlocked: TypeConstructorDescription {
-        public class Cons_peerBlocked: TypeConstructorDescription {
-            public var peerId: Api.Peer
-            public var date: Int32
-            public init(peerId: Api.Peer, date: Int32) {
-                self.peerId = peerId
-                self.date = date
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerBlocked", [("peerId", ConstructorParameterDescription(self.peerId)), ("date", ConstructorParameterDescription(self.date))])
-            }
-        }
-        case peerBlocked(Cons_peerBlocked)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .peerBlocked(let _data):
-                if boxed {
-                    buffer.appendInt32(-386039788)
-                }
-                _data.peerId.serialize(buffer, true)
-                serializeInt32(_data.date, buffer: buffer, boxed: false)
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .peerBlocked(let _data):
-                return ("peerBlocked", [("peerId", ConstructorParameterDescription(_data.peerId)), ("date", ConstructorParameterDescription(_data.date))])
-            }
-        }
-
-        public static func parse_peerBlocked(_ reader: BufferReader) -> PeerBlocked? {
-            var _1: Api.Peer?
-            if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.Peer
-            }
             var _2: Int32?
             _2 = reader.readInt32()
-            let _c1 = _1 != nil
-            let _c2 = _2 != nil
-            if _c1 && _c2 {
-                return Api.PeerBlocked.peerBlocked(Cons_peerBlocked(peerId: _1!, date: _2!))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PeerColor: TypeConstructorDescription {
-        public class Cons_inputPeerColorCollectible: TypeConstructorDescription {
-            public var collectibleId: Int64
-            public init(collectibleId: Int64) {
-                self.collectibleId = collectibleId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("inputPeerColorCollectible", [("collectibleId", ConstructorParameterDescription(self.collectibleId))])
-            }
-        }
-        public class Cons_peerColor: TypeConstructorDescription {
-            public var flags: Int32
-            public var color: Int32?
-            public var backgroundEmojiId: Int64?
-            public init(flags: Int32, color: Int32?, backgroundEmojiId: Int64?) {
-                self.flags = flags
-                self.color = color
-                self.backgroundEmojiId = backgroundEmojiId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerColor", [("flags", ConstructorParameterDescription(self.flags)), ("color", ConstructorParameterDescription(self.color)), ("backgroundEmojiId", ConstructorParameterDescription(self.backgroundEmojiId))])
-            }
-        }
-        public class Cons_peerColorCollectible: TypeConstructorDescription {
-            public var flags: Int32
-            public var collectibleId: Int64
-            public var giftEmojiId: Int64
-            public var backgroundEmojiId: Int64
-            public var accentColor: Int32
-            public var colors: [Int32]
-            public var darkAccentColor: Int32?
-            public var darkColors: [Int32]?
-            public init(flags: Int32, collectibleId: Int64, giftEmojiId: Int64, backgroundEmojiId: Int64, accentColor: Int32, colors: [Int32], darkAccentColor: Int32?, darkColors: [Int32]?) {
-                self.flags = flags
-                self.collectibleId = collectibleId
-                self.giftEmojiId = giftEmojiId
-                self.backgroundEmojiId = backgroundEmojiId
-                self.accentColor = accentColor
-                self.colors = colors
-                self.darkAccentColor = darkAccentColor
-                self.darkColors = darkColors
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerColorCollectible", [("flags", ConstructorParameterDescription(self.flags)), ("collectibleId", ConstructorParameterDescription(self.collectibleId)), ("giftEmojiId", ConstructorParameterDescription(self.giftEmojiId)), ("backgroundEmojiId", ConstructorParameterDescription(self.backgroundEmojiId)), ("accentColor", ConstructorParameterDescription(self.accentColor)), ("colors", ConstructorParameterDescription(self.colors)), ("darkAccentColor", ConstructorParameterDescription(self.darkAccentColor)), ("darkColors", ConstructorParameterDescription(self.darkColors))])
-            }
-        }
-        case inputPeerColorCollectible(Cons_inputPeerColorCollectible)
-        case peerColor(Cons_peerColor)
-        case peerColorCollectible(Cons_peerColorCollectible)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .inputPeerColorCollectible(let _data):
-                if boxed {
-                    buffer.appendInt32(-1192589655)
-                }
-                serializeInt64(_data.collectibleId, buffer: buffer, boxed: false)
-                break
-            case .peerColor(let _data):
-                if boxed {
-                    buffer.appendInt32(-1253352753)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt32(_data.color!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    serializeInt64(_data.backgroundEmojiId!, buffer: buffer, boxed: false)
-                }
-                break
-            case .peerColorCollectible(let _data):
-                if boxed {
-                    buffer.appendInt32(-1178573926)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                serializeInt64(_data.collectibleId, buffer: buffer, boxed: false)
-                serializeInt64(_data.giftEmojiId, buffer: buffer, boxed: false)
-                serializeInt64(_data.backgroundEmojiId, buffer: buffer, boxed: false)
-                serializeInt32(_data.accentColor, buffer: buffer, boxed: false)
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.colors.count))
-                for item in _data.colors {
-                    serializeInt32(item, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt32(_data.darkAccentColor!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 1) != 0 {
-                    buffer.appendInt32(481674261)
-                    buffer.appendInt32(Int32(_data.darkColors!.count))
-                    for item in _data.darkColors! {
-                        serializeInt32(item, buffer: buffer, boxed: false)
-                    }
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .inputPeerColorCollectible(let _data):
-                return ("inputPeerColorCollectible", [("collectibleId", ConstructorParameterDescription(_data.collectibleId))])
-            case .peerColor(let _data):
-                return ("peerColor", [("flags", ConstructorParameterDescription(_data.flags)), ("color", ConstructorParameterDescription(_data.color)), ("backgroundEmojiId", ConstructorParameterDescription(_data.backgroundEmojiId))])
-            case .peerColorCollectible(let _data):
-                return ("peerColorCollectible", [("flags", ConstructorParameterDescription(_data.flags)), ("collectibleId", ConstructorParameterDescription(_data.collectibleId)), ("giftEmojiId", ConstructorParameterDescription(_data.giftEmojiId)), ("backgroundEmojiId", ConstructorParameterDescription(_data.backgroundEmojiId)), ("accentColor", ConstructorParameterDescription(_data.accentColor)), ("colors", ConstructorParameterDescription(_data.colors)), ("darkAccentColor", ConstructorParameterDescription(_data.darkAccentColor)), ("darkColors", ConstructorParameterDescription(_data.darkColors))])
-            }
-        }
-
-        public static func parse_inputPeerColorCollectible(_ reader: BufferReader) -> PeerColor? {
-            var _1: Int64?
-            _1 = reader.readInt64()
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.PeerColor.inputPeerColorCollectible(Cons_inputPeerColorCollectible(collectibleId: _1!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_peerColor(_ reader: BufferReader) -> PeerColor? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _2 = reader.readInt32()
-            }
-            var _3: Int64?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                _3 = reader.readInt64()
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
-            if _c1 && _c2 && _c3 {
-                return Api.PeerColor.peerColor(Cons_peerColor(flags: _1!, color: _2, backgroundEmojiId: _3))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_peerColorCollectible(_ reader: BufferReader) -> PeerColor? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int64?
-            _2 = reader.readInt64()
-            var _3: Int64?
-            _3 = reader.readInt64()
-            var _4: Int64?
-            _4 = reader.readInt64()
+            var _3: Int32?
+            _3 = reader.readInt32()
+            var _4: Int32?
+            _4 = reader.readInt32()
             var _5: Int32?
             _5 = reader.readInt32()
-            var _6: [Int32]?
-            if let _ = reader.readInt32() {
-                _6 = Api.parseVector(reader, elementSignature: -1471112230, elementType: Int32.self)
-            }
-            var _7: Int32?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _7 = reader.readInt32()
-            }
-            var _8: [Int32]?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                if let _ = reader.readInt32() {
-                    _8 = Api.parseVector(reader, elementSignature: -1471112230, elementType: Int32.self)
-                }
+            var _6: Int32?
+            _6 = reader.readInt32()
+            var _7: Api.StarGiftAttributeRarity?
+            if let signature = reader.readInt32() {
+                _7 = Api.parse(reader, signature: signature) as? Api.StarGiftAttributeRarity
             }
             let _c1 = _1 != nil
             let _c2 = _2 != nil
@@ -1316,10 +130,87 @@ public extension Api {
             let _c4 = _4 != nil
             let _c5 = _5 != nil
             let _c6 = _6 != nil
-            let _c7 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _7 != nil
-            let _c8 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _8 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 {
-                return Api.PeerColor.peerColorCollectible(Cons_peerColorCollectible(flags: _1!, collectibleId: _2!, giftEmojiId: _3!, backgroundEmojiId: _4!, accentColor: _5!, colors: _6!, darkAccentColor: _7, darkColors: _8))
+            let _c7 = _7 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 {
+                return Api.StarGiftAttribute.starGiftAttributeBackdrop(Cons_starGiftAttributeBackdrop(name: _1!, backdropId: _2!, centerColor: _3!, edgeColor: _4!, patternColor: _5!, textColor: _6!, rarity: _7!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAttributeModel(_ reader: BufferReader) -> StarGiftAttribute? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: String?
+            _2 = parseString(reader)
+            var _3: Api.Document?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.Document
+            }
+            var _4: Api.StarGiftAttributeRarity?
+            if let signature = reader.readInt32() {
+                _4 = Api.parse(reader, signature: signature) as? Api.StarGiftAttributeRarity
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            if _c1 && _c2 && _c3 && _c4 {
+                return Api.StarGiftAttribute.starGiftAttributeModel(Cons_starGiftAttributeModel(flags: _1!, name: _2!, document: _3!, rarity: _4!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAttributeOriginalDetails(_ reader: BufferReader) -> StarGiftAttribute? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Api.Peer?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                if let signature = reader.readInt32() {
+                    _2 = Api.parse(reader, signature: signature) as? Api.Peer
+                }
+            }
+            var _3: Api.Peer?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.Peer
+            }
+            var _4: Int32?
+            _4 = reader.readInt32()
+            var _5: Api.TextWithEntities?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                if let signature = reader.readInt32() {
+                    _5 = Api.parse(reader, signature: signature) as? Api.TextWithEntities
+                }
+            }
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _5 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 {
+                return Api.StarGiftAttribute.starGiftAttributeOriginalDetails(Cons_starGiftAttributeOriginalDetails(flags: _1!, senderId: _2, recipientId: _3!, date: _4!, message: _5))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAttributePattern(_ reader: BufferReader) -> StarGiftAttribute? {
+            var _1: String?
+            _1 = parseString(reader)
+            var _2: Api.Document?
+            if let signature = reader.readInt32() {
+                _2 = Api.parse(reader, signature: signature) as? Api.Document
+            }
+            var _3: Api.StarGiftAttributeRarity?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.StarGiftAttributeRarity
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            if _c1 && _c2 && _c3 {
+                return Api.StarGiftAttribute.starGiftAttributePattern(Cons_starGiftAttributePattern(name: _1!, document: _2!, rarity: _3!))
             }
             else {
                 return nil
@@ -1327,66 +218,681 @@ public extension Api {
         }
     }
 }
-public extension Api {
-    enum PeerLocated: TypeConstructorDescription {
-        public class Cons_peerLocated: TypeConstructorDescription {
-            public var peer: Api.Peer
-            public var expires: Int32
-            public var distance: Int32
-            public init(peer: Api.Peer, expires: Int32, distance: Int32) {
-                self.peer = peer
-                self.expires = expires
-                self.distance = distance
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerLocated", [("peer", ConstructorParameterDescription(self.peer)), ("expires", ConstructorParameterDescription(self.expires)), ("distance", ConstructorParameterDescription(self.distance))])
+extension Api {
+    enum StarGiftAttributeCounter: TypeConstructorDescription {
+        class Cons_starGiftAttributeCounter: TypeConstructorDescription {
+            var attribute: Api.StarGiftAttributeId
+            var count: Int32
+            init(attribute: Api.StarGiftAttributeId, count: Int32) {
+                self.attribute = attribute
+                self.count = count
             }
         }
-        public class Cons_peerSelfLocated: TypeConstructorDescription {
-            public var expires: Int32
-            public init(expires: Int32) {
-                self.expires = expires
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerSelfLocated", [("expires", ConstructorParameterDescription(self.expires))])
-            }
-        }
-        case peerLocated(Cons_peerLocated)
-        case peerSelfLocated(Cons_peerSelfLocated)
+        case starGiftAttributeCounter(Cons_starGiftAttributeCounter)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .peerLocated(let _data):
+            case .starGiftAttributeCounter(let _data):
                 if boxed {
-                    buffer.appendInt32(-901375139)
+                    buffer.appendInt32(783398488)
                 }
-                _data.peer.serialize(buffer, true)
-                serializeInt32(_data.expires, buffer: buffer, boxed: false)
-                serializeInt32(_data.distance, buffer: buffer, boxed: false)
-                break
-            case .peerSelfLocated(let _data):
-                if boxed {
-                    buffer.appendInt32(-118740917)
-                }
-                serializeInt32(_data.expires, buffer: buffer, boxed: false)
+                _data.attribute.serialize(buffer, true)
+                serializeInt32(_data.count, buffer: buffer, boxed: false)
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .peerLocated(let _data):
-                return ("peerLocated", [("peer", ConstructorParameterDescription(_data.peer)), ("expires", ConstructorParameterDescription(_data.expires)), ("distance", ConstructorParameterDescription(_data.distance))])
-            case .peerSelfLocated(let _data):
-                return ("peerSelfLocated", [("expires", ConstructorParameterDescription(_data.expires))])
-            }
-        }
-
-        public static func parse_peerLocated(_ reader: BufferReader) -> PeerLocated? {
-            var _1: Api.Peer?
+        static func parse_starGiftAttributeCounter(_ reader: BufferReader) -> StarGiftAttributeCounter? {
+            var _1: Api.StarGiftAttributeId?
             if let signature = reader.readInt32() {
-                _1 = Api.parse(reader, signature: signature) as? Api.Peer
+                _1 = Api.parse(reader, signature: signature) as? Api.StarGiftAttributeId
             }
+            var _2: Int32?
+            _2 = reader.readInt32()
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.StarGiftAttributeCounter.starGiftAttributeCounter(Cons_starGiftAttributeCounter(attribute: _1!, count: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarGiftAttributeId: TypeConstructorDescription {
+        class Cons_starGiftAttributeIdBackdrop: TypeConstructorDescription {
+            var backdropId: Int32
+            init(backdropId: Int32) {
+                self.backdropId = backdropId
+            }
+        }
+        class Cons_starGiftAttributeIdModel: TypeConstructorDescription {
+            var documentId: Int64
+            init(documentId: Int64) {
+                self.documentId = documentId
+            }
+        }
+        class Cons_starGiftAttributeIdPattern: TypeConstructorDescription {
+            var documentId: Int64
+            init(documentId: Int64) {
+                self.documentId = documentId
+            }
+        }
+        case starGiftAttributeIdBackdrop(Cons_starGiftAttributeIdBackdrop)
+        case starGiftAttributeIdModel(Cons_starGiftAttributeIdModel)
+        case starGiftAttributeIdPattern(Cons_starGiftAttributeIdPattern)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftAttributeIdBackdrop(let _data):
+                if boxed {
+                    buffer.appendInt32(520210263)
+                }
+                serializeInt32(_data.backdropId, buffer: buffer, boxed: false)
+                break
+            case .starGiftAttributeIdModel(let _data):
+                if boxed {
+                    buffer.appendInt32(1219145276)
+                }
+                serializeInt64(_data.documentId, buffer: buffer, boxed: false)
+                break
+            case .starGiftAttributeIdPattern(let _data):
+                if boxed {
+                    buffer.appendInt32(1242965043)
+                }
+                serializeInt64(_data.documentId, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_starGiftAttributeIdBackdrop(_ reader: BufferReader) -> StarGiftAttributeId? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.StarGiftAttributeId.starGiftAttributeIdBackdrop(Cons_starGiftAttributeIdBackdrop(backdropId: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAttributeIdModel(_ reader: BufferReader) -> StarGiftAttributeId? {
+            var _1: Int64?
+            _1 = reader.readInt64()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.StarGiftAttributeId.starGiftAttributeIdModel(Cons_starGiftAttributeIdModel(documentId: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAttributeIdPattern(_ reader: BufferReader) -> StarGiftAttributeId? {
+            var _1: Int64?
+            _1 = reader.readInt64()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.StarGiftAttributeId.starGiftAttributeIdPattern(Cons_starGiftAttributeIdPattern(documentId: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarGiftAttributeRarity: TypeConstructorDescription {
+        class Cons_starGiftAttributeRarity: TypeConstructorDescription {
+            var permille: Int32
+            init(permille: Int32) {
+                self.permille = permille
+            }
+        }
+        case starGiftAttributeRarity(Cons_starGiftAttributeRarity)
+        case starGiftAttributeRarityEpic
+        case starGiftAttributeRarityLegendary
+        case starGiftAttributeRarityRare
+        case starGiftAttributeRarityUncommon
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftAttributeRarity(let _data):
+                if boxed {
+                    buffer.appendInt32(910391095)
+                }
+                serializeInt32(_data.permille, buffer: buffer, boxed: false)
+                break
+            case .starGiftAttributeRarityEpic:
+                if boxed {
+                    buffer.appendInt32(2029777832)
+                }
+                break
+            case .starGiftAttributeRarityLegendary:
+                if boxed {
+                    buffer.appendInt32(-822614104)
+                }
+                break
+            case .starGiftAttributeRarityRare:
+                if boxed {
+                    buffer.appendInt32(-259174037)
+                }
+                break
+            case .starGiftAttributeRarityUncommon:
+                if boxed {
+                    buffer.appendInt32(-607231095)
+                }
+                break
+            }
+        }
+
+        static func parse_starGiftAttributeRarity(_ reader: BufferReader) -> StarGiftAttributeRarity? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.StarGiftAttributeRarity.starGiftAttributeRarity(Cons_starGiftAttributeRarity(permille: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAttributeRarityEpic(_ reader: BufferReader) -> StarGiftAttributeRarity? {
+            return Api.StarGiftAttributeRarity.starGiftAttributeRarityEpic
+        }
+        static func parse_starGiftAttributeRarityLegendary(_ reader: BufferReader) -> StarGiftAttributeRarity? {
+            return Api.StarGiftAttributeRarity.starGiftAttributeRarityLegendary
+        }
+        static func parse_starGiftAttributeRarityRare(_ reader: BufferReader) -> StarGiftAttributeRarity? {
+            return Api.StarGiftAttributeRarity.starGiftAttributeRarityRare
+        }
+        static func parse_starGiftAttributeRarityUncommon(_ reader: BufferReader) -> StarGiftAttributeRarity? {
+            return Api.StarGiftAttributeRarity.starGiftAttributeRarityUncommon
+        }
+    }
+}
+extension Api {
+    enum StarGiftAuctionAcquiredGift: TypeConstructorDescription {
+        class Cons_starGiftAuctionAcquiredGift: TypeConstructorDescription {
+            var flags: Int32
+            var peer: Api.Peer
+            var date: Int32
+            var bidAmount: Int64
+            var round: Int32
+            var pos: Int32
+            var message: Api.TextWithEntities?
+            var giftNum: Int32?
+            init(flags: Int32, peer: Api.Peer, date: Int32, bidAmount: Int64, round: Int32, pos: Int32, message: Api.TextWithEntities?, giftNum: Int32?) {
+                self.flags = flags
+                self.peer = peer
+                self.date = date
+                self.bidAmount = bidAmount
+                self.round = round
+                self.pos = pos
+                self.message = message
+                self.giftNum = giftNum
+            }
+        }
+        case starGiftAuctionAcquiredGift(Cons_starGiftAuctionAcquiredGift)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftAuctionAcquiredGift(let _data):
+                if boxed {
+                    buffer.appendInt32(1118831432)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                _data.peer.serialize(buffer, true)
+                serializeInt32(_data.date, buffer: buffer, boxed: false)
+                serializeInt64(_data.bidAmount, buffer: buffer, boxed: false)
+                serializeInt32(_data.round, buffer: buffer, boxed: false)
+                serializeInt32(_data.pos, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    _data.message!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    serializeInt32(_data.giftNum!, buffer: buffer, boxed: false)
+                }
+                break
+            }
+        }
+
+        static func parse_starGiftAuctionAcquiredGift(_ reader: BufferReader) -> StarGiftAuctionAcquiredGift? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Api.Peer?
+            if let signature = reader.readInt32() {
+                _2 = Api.parse(reader, signature: signature) as? Api.Peer
+            }
+            var _3: Int32?
+            _3 = reader.readInt32()
+            var _4: Int64?
+            _4 = reader.readInt64()
+            var _5: Int32?
+            _5 = reader.readInt32()
+            var _6: Int32?
+            _6 = reader.readInt32()
+            var _7: Api.TextWithEntities?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                if let signature = reader.readInt32() {
+                    _7 = Api.parse(reader, signature: signature) as? Api.TextWithEntities
+                }
+            }
+            var _8: Int32?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                _8 = reader.readInt32()
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = _5 != nil
+            let _c6 = _6 != nil
+            let _c7 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _7 != nil
+            let _c8 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _8 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 {
+                return Api.StarGiftAuctionAcquiredGift.starGiftAuctionAcquiredGift(Cons_starGiftAuctionAcquiredGift(flags: _1!, peer: _2!, date: _3!, bidAmount: _4!, round: _5!, pos: _6!, message: _7, giftNum: _8))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarGiftAuctionRound: TypeConstructorDescription {
+        class Cons_starGiftAuctionRound: TypeConstructorDescription {
+            var num: Int32
+            var duration: Int32
+            init(num: Int32, duration: Int32) {
+                self.num = num
+                self.duration = duration
+            }
+        }
+        class Cons_starGiftAuctionRoundExtendable: TypeConstructorDescription {
+            var num: Int32
+            var duration: Int32
+            var extendTop: Int32
+            var extendWindow: Int32
+            init(num: Int32, duration: Int32, extendTop: Int32, extendWindow: Int32) {
+                self.num = num
+                self.duration = duration
+                self.extendTop = extendTop
+                self.extendWindow = extendWindow
+            }
+        }
+        case starGiftAuctionRound(Cons_starGiftAuctionRound)
+        case starGiftAuctionRoundExtendable(Cons_starGiftAuctionRoundExtendable)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftAuctionRound(let _data):
+                if boxed {
+                    buffer.appendInt32(984483112)
+                }
+                serializeInt32(_data.num, buffer: buffer, boxed: false)
+                serializeInt32(_data.duration, buffer: buffer, boxed: false)
+                break
+            case .starGiftAuctionRoundExtendable(let _data):
+                if boxed {
+                    buffer.appendInt32(178266597)
+                }
+                serializeInt32(_data.num, buffer: buffer, boxed: false)
+                serializeInt32(_data.duration, buffer: buffer, boxed: false)
+                serializeInt32(_data.extendTop, buffer: buffer, boxed: false)
+                serializeInt32(_data.extendWindow, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_starGiftAuctionRound(_ reader: BufferReader) -> StarGiftAuctionRound? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int32?
+            _2 = reader.readInt32()
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.StarGiftAuctionRound.starGiftAuctionRound(Cons_starGiftAuctionRound(num: _1!, duration: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAuctionRoundExtendable(_ reader: BufferReader) -> StarGiftAuctionRound? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int32?
+            _2 = reader.readInt32()
+            var _3: Int32?
+            _3 = reader.readInt32()
+            var _4: Int32?
+            _4 = reader.readInt32()
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            if _c1 && _c2 && _c3 && _c4 {
+                return Api.StarGiftAuctionRound.starGiftAuctionRoundExtendable(Cons_starGiftAuctionRoundExtendable(num: _1!, duration: _2!, extendTop: _3!, extendWindow: _4!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarGiftAuctionState: TypeConstructorDescription {
+        class Cons_starGiftAuctionState: TypeConstructorDescription {
+            var version: Int32
+            var startDate: Int32
+            var endDate: Int32
+            var minBidAmount: Int64
+            var bidLevels: [Api.AuctionBidLevel]
+            var topBidders: [Int64]
+            var nextRoundAt: Int32
+            var lastGiftNum: Int32
+            var giftsLeft: Int32
+            var currentRound: Int32
+            var totalRounds: Int32
+            var rounds: [Api.StarGiftAuctionRound]
+            init(version: Int32, startDate: Int32, endDate: Int32, minBidAmount: Int64, bidLevels: [Api.AuctionBidLevel], topBidders: [Int64], nextRoundAt: Int32, lastGiftNum: Int32, giftsLeft: Int32, currentRound: Int32, totalRounds: Int32, rounds: [Api.StarGiftAuctionRound]) {
+                self.version = version
+                self.startDate = startDate
+                self.endDate = endDate
+                self.minBidAmount = minBidAmount
+                self.bidLevels = bidLevels
+                self.topBidders = topBidders
+                self.nextRoundAt = nextRoundAt
+                self.lastGiftNum = lastGiftNum
+                self.giftsLeft = giftsLeft
+                self.currentRound = currentRound
+                self.totalRounds = totalRounds
+                self.rounds = rounds
+            }
+        }
+        class Cons_starGiftAuctionStateFinished: TypeConstructorDescription {
+            var flags: Int32
+            var startDate: Int32
+            var endDate: Int32
+            var averagePrice: Int64
+            var listedCount: Int32?
+            var fragmentListedCount: Int32?
+            var fragmentListedUrl: String?
+            init(flags: Int32, startDate: Int32, endDate: Int32, averagePrice: Int64, listedCount: Int32?, fragmentListedCount: Int32?, fragmentListedUrl: String?) {
+                self.flags = flags
+                self.startDate = startDate
+                self.endDate = endDate
+                self.averagePrice = averagePrice
+                self.listedCount = listedCount
+                self.fragmentListedCount = fragmentListedCount
+                self.fragmentListedUrl = fragmentListedUrl
+            }
+        }
+        case starGiftAuctionState(Cons_starGiftAuctionState)
+        case starGiftAuctionStateFinished(Cons_starGiftAuctionStateFinished)
+        case starGiftAuctionStateNotModified
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftAuctionState(let _data):
+                if boxed {
+                    buffer.appendInt32(1998212710)
+                }
+                serializeInt32(_data.version, buffer: buffer, boxed: false)
+                serializeInt32(_data.startDate, buffer: buffer, boxed: false)
+                serializeInt32(_data.endDate, buffer: buffer, boxed: false)
+                serializeInt64(_data.minBidAmount, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.bidLevels.count))
+                for item in _data.bidLevels {
+                    item.serialize(buffer, true)
+                }
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.topBidders.count))
+                for item in _data.topBidders {
+                    serializeInt64(item, buffer: buffer, boxed: false)
+                }
+                serializeInt32(_data.nextRoundAt, buffer: buffer, boxed: false)
+                serializeInt32(_data.lastGiftNum, buffer: buffer, boxed: false)
+                serializeInt32(_data.giftsLeft, buffer: buffer, boxed: false)
+                serializeInt32(_data.currentRound, buffer: buffer, boxed: false)
+                serializeInt32(_data.totalRounds, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.rounds.count))
+                for item in _data.rounds {
+                    item.serialize(buffer, true)
+                }
+                break
+            case .starGiftAuctionStateFinished(let _data):
+                if boxed {
+                    buffer.appendInt32(-1758614593)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeInt32(_data.startDate, buffer: buffer, boxed: false)
+                serializeInt32(_data.endDate, buffer: buffer, boxed: false)
+                serializeInt64(_data.averagePrice, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeInt32(_data.listedCount!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeInt32(_data.fragmentListedCount!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeString(_data.fragmentListedUrl!, buffer: buffer, boxed: false)
+                }
+                break
+            case .starGiftAuctionStateNotModified:
+                if boxed {
+                    buffer.appendInt32(-30197422)
+                }
+                break
+            }
+        }
+
+        static func parse_starGiftAuctionState(_ reader: BufferReader) -> StarGiftAuctionState? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int32?
+            _2 = reader.readInt32()
+            var _3: Int32?
+            _3 = reader.readInt32()
+            var _4: Int64?
+            _4 = reader.readInt64()
+            var _5: [Api.AuctionBidLevel]?
+            if let _ = reader.readInt32() {
+                _5 = Api.parseVector(reader, elementSignature: 0, elementType: Api.AuctionBidLevel.self)
+            }
+            var _6: [Int64]?
+            if let _ = reader.readInt32() {
+                _6 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
+            }
+            var _7: Int32?
+            _7 = reader.readInt32()
+            var _8: Int32?
+            _8 = reader.readInt32()
+            var _9: Int32?
+            _9 = reader.readInt32()
+            var _10: Int32?
+            _10 = reader.readInt32()
+            var _11: Int32?
+            _11 = reader.readInt32()
+            var _12: [Api.StarGiftAuctionRound]?
+            if let _ = reader.readInt32() {
+                _12 = Api.parseVector(reader, elementSignature: 0, elementType: Api.StarGiftAuctionRound.self)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = _5 != nil
+            let _c6 = _6 != nil
+            let _c7 = _7 != nil
+            let _c8 = _8 != nil
+            let _c9 = _9 != nil
+            let _c10 = _10 != nil
+            let _c11 = _11 != nil
+            let _c12 = _12 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 && _c10 && _c11 && _c12 {
+                return Api.StarGiftAuctionState.starGiftAuctionState(Cons_starGiftAuctionState(version: _1!, startDate: _2!, endDate: _3!, minBidAmount: _4!, bidLevels: _5!, topBidders: _6!, nextRoundAt: _7!, lastGiftNum: _8!, giftsLeft: _9!, currentRound: _10!, totalRounds: _11!, rounds: _12!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAuctionStateFinished(_ reader: BufferReader) -> StarGiftAuctionState? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int32?
+            _2 = reader.readInt32()
+            var _3: Int32?
+            _3 = reader.readInt32()
+            var _4: Int64?
+            _4 = reader.readInt64()
+            var _5: Int32?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _5 = reader.readInt32()
+            }
+            var _6: Int32?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _6 = reader.readInt32()
+            }
+            var _7: String?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _7 = parseString(reader)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _5 != nil
+            let _c6 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _6 != nil
+            let _c7 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _7 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 {
+                return Api.StarGiftAuctionState.starGiftAuctionStateFinished(Cons_starGiftAuctionStateFinished(flags: _1!, startDate: _2!, endDate: _3!, averagePrice: _4!, listedCount: _5, fragmentListedCount: _6, fragmentListedUrl: _7))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starGiftAuctionStateNotModified(_ reader: BufferReader) -> StarGiftAuctionState? {
+            return Api.StarGiftAuctionState.starGiftAuctionStateNotModified
+        }
+    }
+}
+extension Api {
+    enum StarGiftAuctionUserState: TypeConstructorDescription {
+        class Cons_starGiftAuctionUserState: TypeConstructorDescription {
+            var flags: Int32
+            var bidAmount: Int64?
+            var bidDate: Int32?
+            var minBidAmount: Int64?
+            var bidPeer: Api.Peer?
+            var acquiredCount: Int32
+            init(flags: Int32, bidAmount: Int64?, bidDate: Int32?, minBidAmount: Int64?, bidPeer: Api.Peer?, acquiredCount: Int32) {
+                self.flags = flags
+                self.bidAmount = bidAmount
+                self.bidDate = bidDate
+                self.minBidAmount = minBidAmount
+                self.bidPeer = bidPeer
+                self.acquiredCount = acquiredCount
+            }
+        }
+        case starGiftAuctionUserState(Cons_starGiftAuctionUserState)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftAuctionUserState(let _data):
+                if boxed {
+                    buffer.appendInt32(787403204)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeInt64(_data.bidAmount!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeInt32(_data.bidDate!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeInt64(_data.minBidAmount!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    _data.bidPeer!.serialize(buffer, true)
+                }
+                serializeInt32(_data.acquiredCount, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_starGiftAuctionUserState(_ reader: BufferReader) -> StarGiftAuctionUserState? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int64?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _2 = reader.readInt64()
+            }
+            var _3: Int32?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _3 = reader.readInt32()
+            }
+            var _4: Int64?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _4 = reader.readInt64()
+            }
+            var _5: Api.Peer?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                if let signature = reader.readInt32() {
+                    _5 = Api.parse(reader, signature: signature) as? Api.Peer
+                }
+            }
+            var _6: Int32?
+            _6 = reader.readInt32()
+            let _c1 = _1 != nil
+            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
+            let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
+            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _5 != nil
+            let _c6 = _6 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 {
+                return Api.StarGiftAuctionUserState.starGiftAuctionUserState(Cons_starGiftAuctionUserState(flags: _1!, bidAmount: _2, bidDate: _3, minBidAmount: _4, bidPeer: _5, acquiredCount: _6!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarGiftBackground: TypeConstructorDescription {
+        class Cons_starGiftBackground: TypeConstructorDescription {
+            var centerColor: Int32
+            var edgeColor: Int32
+            var textColor: Int32
+            init(centerColor: Int32, edgeColor: Int32, textColor: Int32) {
+                self.centerColor = centerColor
+                self.edgeColor = edgeColor
+                self.textColor = textColor
+            }
+        }
+        case starGiftBackground(Cons_starGiftBackground)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starGiftBackground(let _data):
+                if boxed {
+                    buffer.appendInt32(-1342872680)
+                }
+                serializeInt32(_data.centerColor, buffer: buffer, boxed: false)
+                serializeInt32(_data.edgeColor, buffer: buffer, boxed: false)
+                serializeInt32(_data.textColor, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_starGiftBackground(_ reader: BufferReader) -> StarGiftBackground? {
+            var _1: Int32?
+            _1 = reader.readInt32()
             var _2: Int32?
             _2 = reader.readInt32()
             var _3: Int32?
@@ -1395,18 +901,7 @@ public extension Api {
             let _c2 = _2 != nil
             let _c3 = _3 != nil
             if _c1 && _c2 && _c3 {
-                return Api.PeerLocated.peerLocated(Cons_peerLocated(peer: _1!, expires: _2!, distance: _3!))
-            }
-            else {
-                return nil
-            }
-        }
-        public static func parse_peerSelfLocated(_ reader: BufferReader) -> PeerLocated? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            let _c1 = _1 != nil
-            if _c1 {
-                return Api.PeerLocated.peerSelfLocated(Cons_peerSelfLocated(expires: _1!))
+                return Api.StarGiftBackground.starGiftBackground(Cons_starGiftBackground(centerColor: _1!, edgeColor: _2!, textColor: _3!))
             }
             else {
                 return nil
@@ -1414,391 +909,77 @@ public extension Api {
         }
     }
 }
-public extension Api {
-    enum PeerNotifySettings: TypeConstructorDescription {
-        public class Cons_peerNotifySettings: TypeConstructorDescription {
-            public var flags: Int32
-            public var showPreviews: Api.Bool?
-            public var silent: Api.Bool?
-            public var muteUntil: Int32?
-            public var iosSound: Api.NotificationSound?
-            public var androidSound: Api.NotificationSound?
-            public var otherSound: Api.NotificationSound?
-            public var storiesMuted: Api.Bool?
-            public var storiesHideSender: Api.Bool?
-            public var storiesIosSound: Api.NotificationSound?
-            public var storiesAndroidSound: Api.NotificationSound?
-            public var storiesOtherSound: Api.NotificationSound?
-            public init(flags: Int32, showPreviews: Api.Bool?, silent: Api.Bool?, muteUntil: Int32?, iosSound: Api.NotificationSound?, androidSound: Api.NotificationSound?, otherSound: Api.NotificationSound?, storiesMuted: Api.Bool?, storiesHideSender: Api.Bool?, storiesIosSound: Api.NotificationSound?, storiesAndroidSound: Api.NotificationSound?, storiesOtherSound: Api.NotificationSound?) {
+extension Api {
+    enum StarRefProgram: TypeConstructorDescription {
+        class Cons_starRefProgram: TypeConstructorDescription {
+            var flags: Int32
+            var botId: Int64
+            var commissionPermille: Int32
+            var durationMonths: Int32?
+            var endDate: Int32?
+            var dailyRevenuePerUser: Api.StarsAmount?
+            init(flags: Int32, botId: Int64, commissionPermille: Int32, durationMonths: Int32?, endDate: Int32?, dailyRevenuePerUser: Api.StarsAmount?) {
                 self.flags = flags
-                self.showPreviews = showPreviews
-                self.silent = silent
-                self.muteUntil = muteUntil
-                self.iosSound = iosSound
-                self.androidSound = androidSound
-                self.otherSound = otherSound
-                self.storiesMuted = storiesMuted
-                self.storiesHideSender = storiesHideSender
-                self.storiesIosSound = storiesIosSound
-                self.storiesAndroidSound = storiesAndroidSound
-                self.storiesOtherSound = storiesOtherSound
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerNotifySettings", [("flags", ConstructorParameterDescription(self.flags)), ("showPreviews", ConstructorParameterDescription(self.showPreviews)), ("silent", ConstructorParameterDescription(self.silent)), ("muteUntil", ConstructorParameterDescription(self.muteUntil)), ("iosSound", ConstructorParameterDescription(self.iosSound)), ("androidSound", ConstructorParameterDescription(self.androidSound)), ("otherSound", ConstructorParameterDescription(self.otherSound)), ("storiesMuted", ConstructorParameterDescription(self.storiesMuted)), ("storiesHideSender", ConstructorParameterDescription(self.storiesHideSender)), ("storiesIosSound", ConstructorParameterDescription(self.storiesIosSound)), ("storiesAndroidSound", ConstructorParameterDescription(self.storiesAndroidSound)), ("storiesOtherSound", ConstructorParameterDescription(self.storiesOtherSound))])
+                self.botId = botId
+                self.commissionPermille = commissionPermille
+                self.durationMonths = durationMonths
+                self.endDate = endDate
+                self.dailyRevenuePerUser = dailyRevenuePerUser
             }
         }
-        case peerNotifySettings(Cons_peerNotifySettings)
+        case starRefProgram(Cons_starRefProgram)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .peerNotifySettings(let _data):
+            case .starRefProgram(let _data):
                 if boxed {
-                    buffer.appendInt32(-1721619444)
+                    buffer.appendInt32(-586389774)
                 }
                 serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeInt64(_data.botId, buffer: buffer, boxed: false)
+                serializeInt32(_data.commissionPermille, buffer: buffer, boxed: false)
                 if Int(_data.flags) & Int(1 << 0) != 0 {
-                    _data.showPreviews!.serialize(buffer, true)
+                    serializeInt32(_data.durationMonths!, buffer: buffer, boxed: false)
                 }
                 if Int(_data.flags) & Int(1 << 1) != 0 {
-                    _data.silent!.serialize(buffer, true)
+                    serializeInt32(_data.endDate!, buffer: buffer, boxed: false)
                 }
                 if Int(_data.flags) & Int(1 << 2) != 0 {
-                    serializeInt32(_data.muteUntil!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 3) != 0 {
-                    _data.iosSound!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 4) != 0 {
-                    _data.androidSound!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 5) != 0 {
-                    _data.otherSound!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 6) != 0 {
-                    _data.storiesMuted!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 7) != 0 {
-                    _data.storiesHideSender!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 8) != 0 {
-                    _data.storiesIosSound!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 9) != 0 {
-                    _data.storiesAndroidSound!.serialize(buffer, true)
-                }
-                if Int(_data.flags) & Int(1 << 10) != 0 {
-                    _data.storiesOtherSound!.serialize(buffer, true)
+                    _data.dailyRevenuePerUser!.serialize(buffer, true)
                 }
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .peerNotifySettings(let _data):
-                return ("peerNotifySettings", [("flags", ConstructorParameterDescription(_data.flags)), ("showPreviews", ConstructorParameterDescription(_data.showPreviews)), ("silent", ConstructorParameterDescription(_data.silent)), ("muteUntil", ConstructorParameterDescription(_data.muteUntil)), ("iosSound", ConstructorParameterDescription(_data.iosSound)), ("androidSound", ConstructorParameterDescription(_data.androidSound)), ("otherSound", ConstructorParameterDescription(_data.otherSound)), ("storiesMuted", ConstructorParameterDescription(_data.storiesMuted)), ("storiesHideSender", ConstructorParameterDescription(_data.storiesHideSender)), ("storiesIosSound", ConstructorParameterDescription(_data.storiesIosSound)), ("storiesAndroidSound", ConstructorParameterDescription(_data.storiesAndroidSound)), ("storiesOtherSound", ConstructorParameterDescription(_data.storiesOtherSound))])
-            }
-        }
-
-        public static func parse_peerNotifySettings(_ reader: BufferReader) -> PeerNotifySettings? {
+        static func parse_starRefProgram(_ reader: BufferReader) -> StarRefProgram? {
             var _1: Int32?
             _1 = reader.readInt32()
-            var _2: Api.Bool?
-            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                if let signature = reader.readInt32() {
-                    _2 = Api.parse(reader, signature: signature) as? Api.Bool
-                }
-            }
-            var _3: Api.Bool?
-            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
-                if let signature = reader.readInt32() {
-                    _3 = Api.parse(reader, signature: signature) as? Api.Bool
-                }
-            }
-            var _4: Int32?
-            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
-                _4 = reader.readInt32()
-            }
-            var _5: Api.NotificationSound?
-            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
-                if let signature = reader.readInt32() {
-                    _5 = Api.parse(reader, signature: signature) as? Api.NotificationSound
-                }
-            }
-            var _6: Api.NotificationSound?
-            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
-                if let signature = reader.readInt32() {
-                    _6 = Api.parse(reader, signature: signature) as? Api.NotificationSound
-                }
-            }
-            var _7: Api.NotificationSound?
-            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
-                if let signature = reader.readInt32() {
-                    _7 = Api.parse(reader, signature: signature) as? Api.NotificationSound
-                }
-            }
-            var _8: Api.Bool?
-            if Int(_1 ?? 0) & Int(1 << 6) != 0 {
-                if let signature = reader.readInt32() {
-                    _8 = Api.parse(reader, signature: signature) as? Api.Bool
-                }
-            }
-            var _9: Api.Bool?
-            if Int(_1 ?? 0) & Int(1 << 7) != 0 {
-                if let signature = reader.readInt32() {
-                    _9 = Api.parse(reader, signature: signature) as? Api.Bool
-                }
-            }
-            var _10: Api.NotificationSound?
-            if Int(_1 ?? 0) & Int(1 << 8) != 0 {
-                if let signature = reader.readInt32() {
-                    _10 = Api.parse(reader, signature: signature) as? Api.NotificationSound
-                }
-            }
-            var _11: Api.NotificationSound?
-            if Int(_1 ?? 0) & Int(1 << 9) != 0 {
-                if let signature = reader.readInt32() {
-                    _11 = Api.parse(reader, signature: signature) as? Api.NotificationSound
-                }
-            }
-            var _12: Api.NotificationSound?
-            if Int(_1 ?? 0) & Int(1 << 10) != 0 {
-                if let signature = reader.readInt32() {
-                    _12 = Api.parse(reader, signature: signature) as? Api.NotificationSound
-                }
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _6 != nil
-            let _c7 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _7 != nil
-            let _c8 = (Int(_1 ?? 0) & Int(1 << 6) == 0) || _8 != nil
-            let _c9 = (Int(_1 ?? 0) & Int(1 << 7) == 0) || _9 != nil
-            let _c10 = (Int(_1 ?? 0) & Int(1 << 8) == 0) || _10 != nil
-            let _c11 = (Int(_1 ?? 0) & Int(1 << 9) == 0) || _11 != nil
-            let _c12 = (Int(_1 ?? 0) & Int(1 << 10) == 0) || _12 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 && _c10 && _c11 && _c12 {
-                return Api.PeerNotifySettings.peerNotifySettings(Cons_peerNotifySettings(flags: _1!, showPreviews: _2, silent: _3, muteUntil: _4, iosSound: _5, androidSound: _6, otherSound: _7, storiesMuted: _8, storiesHideSender: _9, storiesIosSound: _10, storiesAndroidSound: _11, storiesOtherSound: _12))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PeerSettings: TypeConstructorDescription {
-        public class Cons_peerSettings: TypeConstructorDescription {
-            public var flags: Int32
-            public var geoDistance: Int32?
-            public var requestChatTitle: String?
-            public var requestChatDate: Int32?
-            public var businessBotId: Int64?
-            public var businessBotManageUrl: String?
-            public var chargePaidMessageStars: Int64?
-            public var registrationMonth: String?
-            public var phoneCountry: String?
-            public var nameChangeDate: Int32?
-            public var photoChangeDate: Int32?
-            public init(flags: Int32, geoDistance: Int32?, requestChatTitle: String?, requestChatDate: Int32?, businessBotId: Int64?, businessBotManageUrl: String?, chargePaidMessageStars: Int64?, registrationMonth: String?, phoneCountry: String?, nameChangeDate: Int32?, photoChangeDate: Int32?) {
-                self.flags = flags
-                self.geoDistance = geoDistance
-                self.requestChatTitle = requestChatTitle
-                self.requestChatDate = requestChatDate
-                self.businessBotId = businessBotId
-                self.businessBotManageUrl = businessBotManageUrl
-                self.chargePaidMessageStars = chargePaidMessageStars
-                self.registrationMonth = registrationMonth
-                self.phoneCountry = phoneCountry
-                self.nameChangeDate = nameChangeDate
-                self.photoChangeDate = photoChangeDate
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerSettings", [("flags", ConstructorParameterDescription(self.flags)), ("geoDistance", ConstructorParameterDescription(self.geoDistance)), ("requestChatTitle", ConstructorParameterDescription(self.requestChatTitle)), ("requestChatDate", ConstructorParameterDescription(self.requestChatDate)), ("businessBotId", ConstructorParameterDescription(self.businessBotId)), ("businessBotManageUrl", ConstructorParameterDescription(self.businessBotManageUrl)), ("chargePaidMessageStars", ConstructorParameterDescription(self.chargePaidMessageStars)), ("registrationMonth", ConstructorParameterDescription(self.registrationMonth)), ("phoneCountry", ConstructorParameterDescription(self.phoneCountry)), ("nameChangeDate", ConstructorParameterDescription(self.nameChangeDate)), ("photoChangeDate", ConstructorParameterDescription(self.photoChangeDate))])
-            }
-        }
-        case peerSettings(Cons_peerSettings)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .peerSettings(let _data):
-                if boxed {
-                    buffer.appendInt32(-193510921)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                if Int(_data.flags) & Int(1 << 6) != 0 {
-                    serializeInt32(_data.geoDistance!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 9) != 0 {
-                    serializeString(_data.requestChatTitle!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 9) != 0 {
-                    serializeInt32(_data.requestChatDate!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 13) != 0 {
-                    serializeInt64(_data.businessBotId!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 13) != 0 {
-                    serializeString(_data.businessBotManageUrl!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 14) != 0 {
-                    serializeInt64(_data.chargePaidMessageStars!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 15) != 0 {
-                    serializeString(_data.registrationMonth!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 16) != 0 {
-                    serializeString(_data.phoneCountry!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 17) != 0 {
-                    serializeInt32(_data.nameChangeDate!, buffer: buffer, boxed: false)
-                }
-                if Int(_data.flags) & Int(1 << 18) != 0 {
-                    serializeInt32(_data.photoChangeDate!, buffer: buffer, boxed: false)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .peerSettings(let _data):
-                return ("peerSettings", [("flags", ConstructorParameterDescription(_data.flags)), ("geoDistance", ConstructorParameterDescription(_data.geoDistance)), ("requestChatTitle", ConstructorParameterDescription(_data.requestChatTitle)), ("requestChatDate", ConstructorParameterDescription(_data.requestChatDate)), ("businessBotId", ConstructorParameterDescription(_data.businessBotId)), ("businessBotManageUrl", ConstructorParameterDescription(_data.businessBotManageUrl)), ("chargePaidMessageStars", ConstructorParameterDescription(_data.chargePaidMessageStars)), ("registrationMonth", ConstructorParameterDescription(_data.registrationMonth)), ("phoneCountry", ConstructorParameterDescription(_data.phoneCountry)), ("nameChangeDate", ConstructorParameterDescription(_data.nameChangeDate)), ("photoChangeDate", ConstructorParameterDescription(_data.photoChangeDate))])
-            }
-        }
-
-        public static func parse_peerSettings(_ reader: BufferReader) -> PeerSettings? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Int32?
-            if Int(_1 ?? 0) & Int(1 << 6) != 0 {
-                _2 = reader.readInt32()
-            }
-            var _3: String?
-            if Int(_1 ?? 0) & Int(1 << 9) != 0 {
-                _3 = parseString(reader)
-            }
-            var _4: Int32?
-            if Int(_1 ?? 0) & Int(1 << 9) != 0 {
-                _4 = reader.readInt32()
-            }
-            var _5: Int64?
-            if Int(_1 ?? 0) & Int(1 << 13) != 0 {
-                _5 = reader.readInt64()
-            }
-            var _6: String?
-            if Int(_1 ?? 0) & Int(1 << 13) != 0 {
-                _6 = parseString(reader)
-            }
-            var _7: Int64?
-            if Int(_1 ?? 0) & Int(1 << 14) != 0 {
-                _7 = reader.readInt64()
-            }
-            var _8: String?
-            if Int(_1 ?? 0) & Int(1 << 15) != 0 {
-                _8 = parseString(reader)
-            }
-            var _9: String?
-            if Int(_1 ?? 0) & Int(1 << 16) != 0 {
-                _9 = parseString(reader)
-            }
-            var _10: Int32?
-            if Int(_1 ?? 0) & Int(1 << 17) != 0 {
-                _10 = reader.readInt32()
-            }
-            var _11: Int32?
-            if Int(_1 ?? 0) & Int(1 << 18) != 0 {
-                _11 = reader.readInt32()
-            }
-            let _c1 = _1 != nil
-            let _c2 = (Int(_1 ?? 0) & Int(1 << 6) == 0) || _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 9) == 0) || _3 != nil
-            let _c4 = (Int(_1 ?? 0) & Int(1 << 9) == 0) || _4 != nil
-            let _c5 = (Int(_1 ?? 0) & Int(1 << 13) == 0) || _5 != nil
-            let _c6 = (Int(_1 ?? 0) & Int(1 << 13) == 0) || _6 != nil
-            let _c7 = (Int(_1 ?? 0) & Int(1 << 14) == 0) || _7 != nil
-            let _c8 = (Int(_1 ?? 0) & Int(1 << 15) == 0) || _8 != nil
-            let _c9 = (Int(_1 ?? 0) & Int(1 << 16) == 0) || _9 != nil
-            let _c10 = (Int(_1 ?? 0) & Int(1 << 17) == 0) || _10 != nil
-            let _c11 = (Int(_1 ?? 0) & Int(1 << 18) == 0) || _11 != nil
-            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 && _c10 && _c11 {
-                return Api.PeerSettings.peerSettings(Cons_peerSettings(flags: _1!, geoDistance: _2, requestChatTitle: _3, requestChatDate: _4, businessBotId: _5, businessBotManageUrl: _6, chargePaidMessageStars: _7, registrationMonth: _8, phoneCountry: _9, nameChangeDate: _10, photoChangeDate: _11))
-            }
-            else {
-                return nil
-            }
-        }
-    }
-}
-public extension Api {
-    enum PeerStories: TypeConstructorDescription {
-        public class Cons_peerStories: TypeConstructorDescription {
-            public var flags: Int32
-            public var peer: Api.Peer
-            public var maxReadId: Int32?
-            public var stories: [Api.StoryItem]
-            public init(flags: Int32, peer: Api.Peer, maxReadId: Int32?, stories: [Api.StoryItem]) {
-                self.flags = flags
-                self.peer = peer
-                self.maxReadId = maxReadId
-                self.stories = stories
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("peerStories", [("flags", ConstructorParameterDescription(self.flags)), ("peer", ConstructorParameterDescription(self.peer)), ("maxReadId", ConstructorParameterDescription(self.maxReadId)), ("stories", ConstructorParameterDescription(self.stories))])
-            }
-        }
-        case peerStories(Cons_peerStories)
-
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
-            switch self {
-            case .peerStories(let _data):
-                if boxed {
-                    buffer.appendInt32(-1707742823)
-                }
-                serializeInt32(_data.flags, buffer: buffer, boxed: false)
-                _data.peer.serialize(buffer, true)
-                if Int(_data.flags) & Int(1 << 0) != 0 {
-                    serializeInt32(_data.maxReadId!, buffer: buffer, boxed: false)
-                }
-                buffer.appendInt32(481674261)
-                buffer.appendInt32(Int32(_data.stories.count))
-                for item in _data.stories {
-                    item.serialize(buffer, true)
-                }
-                break
-            }
-        }
-
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-            switch self {
-            case .peerStories(let _data):
-                return ("peerStories", [("flags", ConstructorParameterDescription(_data.flags)), ("peer", ConstructorParameterDescription(_data.peer)), ("maxReadId", ConstructorParameterDescription(_data.maxReadId)), ("stories", ConstructorParameterDescription(_data.stories))])
-            }
-        }
-
-        public static func parse_peerStories(_ reader: BufferReader) -> PeerStories? {
-            var _1: Int32?
-            _1 = reader.readInt32()
-            var _2: Api.Peer?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.Peer
-            }
+            var _2: Int64?
+            _2 = reader.readInt64()
             var _3: Int32?
+            _3 = reader.readInt32()
+            var _4: Int32?
             if Int(_1 ?? 0) & Int(1 << 0) != 0 {
-                _3 = reader.readInt32()
+                _4 = reader.readInt32()
             }
-            var _4: [Api.StoryItem]?
-            if let _ = reader.readInt32() {
-                _4 = Api.parseVector(reader, elementSignature: 0, elementType: Api.StoryItem.self)
+            var _5: Int32?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _5 = reader.readInt32()
+            }
+            var _6: Api.StarsAmount?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                if let signature = reader.readInt32() {
+                    _6 = Api.parse(reader, signature: signature) as? Api.StarsAmount
+                }
             }
             let _c1 = _1 != nil
             let _c2 = _2 != nil
-            let _c3 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _3 != nil
-            let _c4 = _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.PeerStories.peerStories(Cons_peerStories(flags: _1!, peer: _2!, maxReadId: _3, stories: _4!))
+            let _c3 = _3 != nil
+            let _c4 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _5 != nil
+            let _c6 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _6 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 {
+                return Api.StarRefProgram.starRefProgram(Cons_starRefProgram(flags: _1!, botId: _2!, commissionPermille: _3!, durationMonths: _4, endDate: _5, dailyRevenuePerUser: _6))
             }
             else {
                 return nil
@@ -1806,65 +987,125 @@ public extension Api {
         }
     }
 }
-public extension Api {
-    enum PendingSuggestion: TypeConstructorDescription {
-        public class Cons_pendingSuggestion: TypeConstructorDescription {
-            public var suggestion: String
-            public var title: Api.TextWithEntities
-            public var description: Api.TextWithEntities
-            public var url: String
-            public init(suggestion: String, title: Api.TextWithEntities, description: Api.TextWithEntities, url: String) {
-                self.suggestion = suggestion
-                self.title = title
-                self.description = description
-                self.url = url
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("pendingSuggestion", [("suggestion", ConstructorParameterDescription(self.suggestion)), ("title", ConstructorParameterDescription(self.title)), ("description", ConstructorParameterDescription(self.description)), ("url", ConstructorParameterDescription(self.url))])
+extension Api {
+    enum StarsAmount: TypeConstructorDescription {
+        class Cons_starsAmount: TypeConstructorDescription {
+            var amount: Int64
+            var nanos: Int32
+            init(amount: Int64, nanos: Int32) {
+                self.amount = amount
+                self.nanos = nanos
             }
         }
-        case pendingSuggestion(Cons_pendingSuggestion)
+        class Cons_starsTonAmount: TypeConstructorDescription {
+            var amount: Int64
+            init(amount: Int64) {
+                self.amount = amount
+            }
+        }
+        case starsAmount(Cons_starsAmount)
+        case starsTonAmount(Cons_starsTonAmount)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .pendingSuggestion(let _data):
+            case .starsAmount(let _data):
                 if boxed {
-                    buffer.appendInt32(-404214254)
+                    buffer.appendInt32(-1145654109)
                 }
-                serializeString(_data.suggestion, buffer: buffer, boxed: false)
-                _data.title.serialize(buffer, true)
-                _data.description.serialize(buffer, true)
-                serializeString(_data.url, buffer: buffer, boxed: false)
+                serializeInt64(_data.amount, buffer: buffer, boxed: false)
+                serializeInt32(_data.nanos, buffer: buffer, boxed: false)
+                break
+            case .starsTonAmount(let _data):
+                if boxed {
+                    buffer.appendInt32(1957618656)
+                }
+                serializeInt64(_data.amount, buffer: buffer, boxed: false)
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
+        static func parse_starsAmount(_ reader: BufferReader) -> StarsAmount? {
+            var _1: Int64?
+            _1 = reader.readInt64()
+            var _2: Int32?
+            _2 = reader.readInt32()
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.StarsAmount.starsAmount(Cons_starsAmount(amount: _1!, nanos: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starsTonAmount(_ reader: BufferReader) -> StarsAmount? {
+            var _1: Int64?
+            _1 = reader.readInt64()
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.StarsAmount.starsTonAmount(Cons_starsTonAmount(amount: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarsRating: TypeConstructorDescription {
+        class Cons_starsRating: TypeConstructorDescription {
+            var flags: Int32
+            var level: Int32
+            var currentLevelStars: Int64
+            var stars: Int64
+            var nextLevelStars: Int64?
+            init(flags: Int32, level: Int32, currentLevelStars: Int64, stars: Int64, nextLevelStars: Int64?) {
+                self.flags = flags
+                self.level = level
+                self.currentLevelStars = currentLevelStars
+                self.stars = stars
+                self.nextLevelStars = nextLevelStars
+            }
+        }
+        case starsRating(Cons_starsRating)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .pendingSuggestion(let _data):
-                return ("pendingSuggestion", [("suggestion", ConstructorParameterDescription(_data.suggestion)), ("title", ConstructorParameterDescription(_data.title)), ("description", ConstructorParameterDescription(_data.description)), ("url", ConstructorParameterDescription(_data.url))])
+            case .starsRating(let _data):
+                if boxed {
+                    buffer.appendInt32(453922567)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeInt32(_data.level, buffer: buffer, boxed: false)
+                serializeInt64(_data.currentLevelStars, buffer: buffer, boxed: false)
+                serializeInt64(_data.stars, buffer: buffer, boxed: false)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeInt64(_data.nextLevelStars!, buffer: buffer, boxed: false)
+                }
+                break
             }
         }
 
-        public static func parse_pendingSuggestion(_ reader: BufferReader) -> PendingSuggestion? {
-            var _1: String?
-            _1 = parseString(reader)
-            var _2: Api.TextWithEntities?
-            if let signature = reader.readInt32() {
-                _2 = Api.parse(reader, signature: signature) as? Api.TextWithEntities
+        static func parse_starsRating(_ reader: BufferReader) -> StarsRating? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Int32?
+            _2 = reader.readInt32()
+            var _3: Int64?
+            _3 = reader.readInt64()
+            var _4: Int64?
+            _4 = reader.readInt64()
+            var _5: Int64?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _5 = reader.readInt64()
             }
-            var _3: Api.TextWithEntities?
-            if let signature = reader.readInt32() {
-                _3 = Api.parse(reader, signature: signature) as? Api.TextWithEntities
-            }
-            var _4: String?
-            _4 = parseString(reader)
             let _c1 = _1 != nil
             let _c2 = _2 != nil
             let _c3 = _3 != nil
             let _c4 = _4 != nil
-            if _c1 && _c2 && _c3 && _c4 {
-                return Api.PendingSuggestion.pendingSuggestion(Cons_pendingSuggestion(suggestion: _1!, title: _2!, description: _3!, url: _4!))
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _5 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 {
+                return Api.StarsRating.starsRating(Cons_starsRating(flags: _1!, level: _2!, currentLevelStars: _3!, stars: _4!, nextLevelStars: _5))
             }
             else {
                 return nil
@@ -1872,49 +1113,668 @@ public extension Api {
         }
     }
 }
-public extension Api {
-    enum PersonalChannel: TypeConstructorDescription {
-        public class Cons_personalChannel: TypeConstructorDescription {
-            public var userId: Int64
-            public var channelId: Int64
-            public init(userId: Int64, channelId: Int64) {
-                self.userId = userId
-                self.channelId = channelId
-            }
-            public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
-                return ("personalChannel", [("userId", ConstructorParameterDescription(self.userId)), ("channelId", ConstructorParameterDescription(self.channelId))])
+extension Api {
+    enum StarsRevenueStatus: TypeConstructorDescription {
+        class Cons_starsRevenueStatus: TypeConstructorDescription {
+            var flags: Int32
+            var currentBalance: Api.StarsAmount
+            var availableBalance: Api.StarsAmount
+            var overallRevenue: Api.StarsAmount
+            var nextWithdrawalAt: Int32?
+            init(flags: Int32, currentBalance: Api.StarsAmount, availableBalance: Api.StarsAmount, overallRevenue: Api.StarsAmount, nextWithdrawalAt: Int32?) {
+                self.flags = flags
+                self.currentBalance = currentBalance
+                self.availableBalance = availableBalance
+                self.overallRevenue = overallRevenue
+                self.nextWithdrawalAt = nextWithdrawalAt
             }
         }
-        case personalChannel(Cons_personalChannel)
+        case starsRevenueStatus(Cons_starsRevenueStatus)
 
-        public func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .personalChannel(let _data):
+            case .starsRevenueStatus(let _data):
                 if boxed {
-                    buffer.appendInt32(431767677)
+                    buffer.appendInt32(-21080943)
                 }
-                serializeInt64(_data.userId, buffer: buffer, boxed: false)
-                serializeInt64(_data.channelId, buffer: buffer, boxed: false)
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                _data.currentBalance.serialize(buffer, true)
+                _data.availableBalance.serialize(buffer, true)
+                _data.overallRevenue.serialize(buffer, true)
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeInt32(_data.nextWithdrawalAt!, buffer: buffer, boxed: false)
+                }
                 break
             }
         }
 
-        public func descriptionFields() -> (String, [(String, ConstructorParameterDescription)]) {
+        static func parse_starsRevenueStatus(_ reader: BufferReader) -> StarsRevenueStatus? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: Api.StarsAmount?
+            if let signature = reader.readInt32() {
+                _2 = Api.parse(reader, signature: signature) as? Api.StarsAmount
+            }
+            var _3: Api.StarsAmount?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.StarsAmount
+            }
+            var _4: Api.StarsAmount?
+            if let signature = reader.readInt32() {
+                _4 = Api.parse(reader, signature: signature) as? Api.StarsAmount
+            }
+            var _5: Int32?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _5 = reader.readInt32()
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _5 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 {
+                return Api.StarsRevenueStatus.starsRevenueStatus(Cons_starsRevenueStatus(flags: _1!, currentBalance: _2!, availableBalance: _3!, overallRevenue: _4!, nextWithdrawalAt: _5))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarsSubscription: TypeConstructorDescription {
+        class Cons_starsSubscription: TypeConstructorDescription {
+            var flags: Int32
+            var id: String
+            var peer: Api.Peer
+            var untilDate: Int32
+            var pricing: Api.StarsSubscriptionPricing
+            var chatInviteHash: String?
+            var title: String?
+            var photo: Api.WebDocument?
+            var invoiceSlug: String?
+            init(flags: Int32, id: String, peer: Api.Peer, untilDate: Int32, pricing: Api.StarsSubscriptionPricing, chatInviteHash: String?, title: String?, photo: Api.WebDocument?, invoiceSlug: String?) {
+                self.flags = flags
+                self.id = id
+                self.peer = peer
+                self.untilDate = untilDate
+                self.pricing = pricing
+                self.chatInviteHash = chatInviteHash
+                self.title = title
+                self.photo = photo
+                self.invoiceSlug = invoiceSlug
+            }
+        }
+        case starsSubscription(Cons_starsSubscription)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
             switch self {
-            case .personalChannel(let _data):
-                return ("personalChannel", [("userId", ConstructorParameterDescription(_data.userId)), ("channelId", ConstructorParameterDescription(_data.channelId))])
+            case .starsSubscription(let _data):
+                if boxed {
+                    buffer.appendInt32(779004698)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeString(_data.id, buffer: buffer, boxed: false)
+                _data.peer.serialize(buffer, true)
+                serializeInt32(_data.untilDate, buffer: buffer, boxed: false)
+                _data.pricing.serialize(buffer, true)
+                if Int(_data.flags) & Int(1 << 3) != 0 {
+                    serializeString(_data.chatInviteHash!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 4) != 0 {
+                    serializeString(_data.title!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 5) != 0 {
+                    _data.photo!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 6) != 0 {
+                    serializeString(_data.invoiceSlug!, buffer: buffer, boxed: false)
+                }
+                break
             }
         }
 
-        public static func parse_personalChannel(_ reader: BufferReader) -> PersonalChannel? {
-            var _1: Int64?
-            _1 = reader.readInt64()
+        static func parse_starsSubscription(_ reader: BufferReader) -> StarsSubscription? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: String?
+            _2 = parseString(reader)
+            var _3: Api.Peer?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.Peer
+            }
+            var _4: Int32?
+            _4 = reader.readInt32()
+            var _5: Api.StarsSubscriptionPricing?
+            if let signature = reader.readInt32() {
+                _5 = Api.parse(reader, signature: signature) as? Api.StarsSubscriptionPricing
+            }
+            var _6: String?
+            if Int(_1 ?? 0) & Int(1 << 3) != 0 {
+                _6 = parseString(reader)
+            }
+            var _7: String?
+            if Int(_1 ?? 0) & Int(1 << 4) != 0 {
+                _7 = parseString(reader)
+            }
+            var _8: Api.WebDocument?
+            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
+                if let signature = reader.readInt32() {
+                    _8 = Api.parse(reader, signature: signature) as? Api.WebDocument
+                }
+            }
+            var _9: String?
+            if Int(_1 ?? 0) & Int(1 << 6) != 0 {
+                _9 = parseString(reader)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = _5 != nil
+            let _c6 = (Int(_1 ?? 0) & Int(1 << 3) == 0) || _6 != nil
+            let _c7 = (Int(_1 ?? 0) & Int(1 << 4) == 0) || _7 != nil
+            let _c8 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _8 != nil
+            let _c9 = (Int(_1 ?? 0) & Int(1 << 6) == 0) || _9 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 {
+                return Api.StarsSubscription.starsSubscription(Cons_starsSubscription(flags: _1!, id: _2!, peer: _3!, untilDate: _4!, pricing: _5!, chatInviteHash: _6, title: _7, photo: _8, invoiceSlug: _9))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarsSubscriptionPricing: TypeConstructorDescription {
+        class Cons_starsSubscriptionPricing: TypeConstructorDescription {
+            var period: Int32
+            var amount: Int64
+            init(period: Int32, amount: Int64) {
+                self.period = period
+                self.amount = amount
+            }
+        }
+        case starsSubscriptionPricing(Cons_starsSubscriptionPricing)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starsSubscriptionPricing(let _data):
+                if boxed {
+                    buffer.appendInt32(88173912)
+                }
+                serializeInt32(_data.period, buffer: buffer, boxed: false)
+                serializeInt64(_data.amount, buffer: buffer, boxed: false)
+                break
+            }
+        }
+
+        static func parse_starsSubscriptionPricing(_ reader: BufferReader) -> StarsSubscriptionPricing? {
+            var _1: Int32?
+            _1 = reader.readInt32()
             var _2: Int64?
             _2 = reader.readInt64()
             let _c1 = _1 != nil
             let _c2 = _2 != nil
             if _c1 && _c2 {
-                return Api.PersonalChannel.personalChannel(Cons_personalChannel(userId: _1!, channelId: _2!))
+                return Api.StarsSubscriptionPricing.starsSubscriptionPricing(Cons_starsSubscriptionPricing(period: _1!, amount: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarsTransaction: TypeConstructorDescription {
+        class Cons_starsTransaction: TypeConstructorDescription {
+            var flags: Int32
+            var id: String
+            var amount: Api.StarsAmount
+            var date: Int32
+            var peer: Api.StarsTransactionPeer
+            var title: String?
+            var description: String?
+            var photo: Api.WebDocument?
+            var transactionDate: Int32?
+            var transactionUrl: String?
+            var botPayload: Buffer?
+            var msgId: Int32?
+            var extendedMedia: [Api.MessageMedia]?
+            var subscriptionPeriod: Int32?
+            var giveawayPostId: Int32?
+            var stargift: Api.StarGift?
+            var floodskipNumber: Int32?
+            var starrefCommissionPermille: Int32?
+            var starrefPeer: Api.Peer?
+            var starrefAmount: Api.StarsAmount?
+            var paidMessages: Int32?
+            var premiumGiftMonths: Int32?
+            var adsProceedsFromDate: Int32?
+            var adsProceedsToDate: Int32?
+            init(flags: Int32, id: String, amount: Api.StarsAmount, date: Int32, peer: Api.StarsTransactionPeer, title: String?, description: String?, photo: Api.WebDocument?, transactionDate: Int32?, transactionUrl: String?, botPayload: Buffer?, msgId: Int32?, extendedMedia: [Api.MessageMedia]?, subscriptionPeriod: Int32?, giveawayPostId: Int32?, stargift: Api.StarGift?, floodskipNumber: Int32?, starrefCommissionPermille: Int32?, starrefPeer: Api.Peer?, starrefAmount: Api.StarsAmount?, paidMessages: Int32?, premiumGiftMonths: Int32?, adsProceedsFromDate: Int32?, adsProceedsToDate: Int32?) {
+                self.flags = flags
+                self.id = id
+                self.amount = amount
+                self.date = date
+                self.peer = peer
+                self.title = title
+                self.description = description
+                self.photo = photo
+                self.transactionDate = transactionDate
+                self.transactionUrl = transactionUrl
+                self.botPayload = botPayload
+                self.msgId = msgId
+                self.extendedMedia = extendedMedia
+                self.subscriptionPeriod = subscriptionPeriod
+                self.giveawayPostId = giveawayPostId
+                self.stargift = stargift
+                self.floodskipNumber = floodskipNumber
+                self.starrefCommissionPermille = starrefCommissionPermille
+                self.starrefPeer = starrefPeer
+                self.starrefAmount = starrefAmount
+                self.paidMessages = paidMessages
+                self.premiumGiftMonths = premiumGiftMonths
+                self.adsProceedsFromDate = adsProceedsFromDate
+                self.adsProceedsToDate = adsProceedsToDate
+            }
+        }
+        case starsTransaction(Cons_starsTransaction)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starsTransaction(let _data):
+                if boxed {
+                    buffer.appendInt32(325426864)
+                }
+                serializeInt32(_data.flags, buffer: buffer, boxed: false)
+                serializeString(_data.id, buffer: buffer, boxed: false)
+                _data.amount.serialize(buffer, true)
+                serializeInt32(_data.date, buffer: buffer, boxed: false)
+                _data.peer.serialize(buffer, true)
+                if Int(_data.flags) & Int(1 << 0) != 0 {
+                    serializeString(_data.title!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 1) != 0 {
+                    serializeString(_data.description!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 2) != 0 {
+                    _data.photo!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 5) != 0 {
+                    serializeInt32(_data.transactionDate!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 5) != 0 {
+                    serializeString(_data.transactionUrl!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 7) != 0 {
+                    serializeBytes(_data.botPayload!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 8) != 0 {
+                    serializeInt32(_data.msgId!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 9) != 0 {
+                    buffer.appendInt32(481674261)
+                    buffer.appendInt32(Int32(_data.extendedMedia!.count))
+                    for item in _data.extendedMedia! {
+                        item.serialize(buffer, true)
+                    }
+                }
+                if Int(_data.flags) & Int(1 << 12) != 0 {
+                    serializeInt32(_data.subscriptionPeriod!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 13) != 0 {
+                    serializeInt32(_data.giveawayPostId!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 14) != 0 {
+                    _data.stargift!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 15) != 0 {
+                    serializeInt32(_data.floodskipNumber!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 16) != 0 {
+                    serializeInt32(_data.starrefCommissionPermille!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 17) != 0 {
+                    _data.starrefPeer!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 17) != 0 {
+                    _data.starrefAmount!.serialize(buffer, true)
+                }
+                if Int(_data.flags) & Int(1 << 19) != 0 {
+                    serializeInt32(_data.paidMessages!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 20) != 0 {
+                    serializeInt32(_data.premiumGiftMonths!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 23) != 0 {
+                    serializeInt32(_data.adsProceedsFromDate!, buffer: buffer, boxed: false)
+                }
+                if Int(_data.flags) & Int(1 << 23) != 0 {
+                    serializeInt32(_data.adsProceedsToDate!, buffer: buffer, boxed: false)
+                }
+                break
+            }
+        }
+
+        static func parse_starsTransaction(_ reader: BufferReader) -> StarsTransaction? {
+            var _1: Int32?
+            _1 = reader.readInt32()
+            var _2: String?
+            _2 = parseString(reader)
+            var _3: Api.StarsAmount?
+            if let signature = reader.readInt32() {
+                _3 = Api.parse(reader, signature: signature) as? Api.StarsAmount
+            }
+            var _4: Int32?
+            _4 = reader.readInt32()
+            var _5: Api.StarsTransactionPeer?
+            if let signature = reader.readInt32() {
+                _5 = Api.parse(reader, signature: signature) as? Api.StarsTransactionPeer
+            }
+            var _6: String?
+            if Int(_1 ?? 0) & Int(1 << 0) != 0 {
+                _6 = parseString(reader)
+            }
+            var _7: String?
+            if Int(_1 ?? 0) & Int(1 << 1) != 0 {
+                _7 = parseString(reader)
+            }
+            var _8: Api.WebDocument?
+            if Int(_1 ?? 0) & Int(1 << 2) != 0 {
+                if let signature = reader.readInt32() {
+                    _8 = Api.parse(reader, signature: signature) as? Api.WebDocument
+                }
+            }
+            var _9: Int32?
+            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
+                _9 = reader.readInt32()
+            }
+            var _10: String?
+            if Int(_1 ?? 0) & Int(1 << 5) != 0 {
+                _10 = parseString(reader)
+            }
+            var _11: Buffer?
+            if Int(_1 ?? 0) & Int(1 << 7) != 0 {
+                _11 = parseBytes(reader)
+            }
+            var _12: Int32?
+            if Int(_1 ?? 0) & Int(1 << 8) != 0 {
+                _12 = reader.readInt32()
+            }
+            var _13: [Api.MessageMedia]?
+            if Int(_1 ?? 0) & Int(1 << 9) != 0 {
+                if let _ = reader.readInt32() {
+                    _13 = Api.parseVector(reader, elementSignature: 0, elementType: Api.MessageMedia.self)
+                }
+            }
+            var _14: Int32?
+            if Int(_1 ?? 0) & Int(1 << 12) != 0 {
+                _14 = reader.readInt32()
+            }
+            var _15: Int32?
+            if Int(_1 ?? 0) & Int(1 << 13) != 0 {
+                _15 = reader.readInt32()
+            }
+            var _16: Api.StarGift?
+            if Int(_1 ?? 0) & Int(1 << 14) != 0 {
+                if let signature = reader.readInt32() {
+                    _16 = Api.parse(reader, signature: signature) as? Api.StarGift
+                }
+            }
+            var _17: Int32?
+            if Int(_1 ?? 0) & Int(1 << 15) != 0 {
+                _17 = reader.readInt32()
+            }
+            var _18: Int32?
+            if Int(_1 ?? 0) & Int(1 << 16) != 0 {
+                _18 = reader.readInt32()
+            }
+            var _19: Api.Peer?
+            if Int(_1 ?? 0) & Int(1 << 17) != 0 {
+                if let signature = reader.readInt32() {
+                    _19 = Api.parse(reader, signature: signature) as? Api.Peer
+                }
+            }
+            var _20: Api.StarsAmount?
+            if Int(_1 ?? 0) & Int(1 << 17) != 0 {
+                if let signature = reader.readInt32() {
+                    _20 = Api.parse(reader, signature: signature) as? Api.StarsAmount
+                }
+            }
+            var _21: Int32?
+            if Int(_1 ?? 0) & Int(1 << 19) != 0 {
+                _21 = reader.readInt32()
+            }
+            var _22: Int32?
+            if Int(_1 ?? 0) & Int(1 << 20) != 0 {
+                _22 = reader.readInt32()
+            }
+            var _23: Int32?
+            if Int(_1 ?? 0) & Int(1 << 23) != 0 {
+                _23 = reader.readInt32()
+            }
+            var _24: Int32?
+            if Int(_1 ?? 0) & Int(1 << 23) != 0 {
+                _24 = reader.readInt32()
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            let _c3 = _3 != nil
+            let _c4 = _4 != nil
+            let _c5 = _5 != nil
+            let _c6 = (Int(_1 ?? 0) & Int(1 << 0) == 0) || _6 != nil
+            let _c7 = (Int(_1 ?? 0) & Int(1 << 1) == 0) || _7 != nil
+            let _c8 = (Int(_1 ?? 0) & Int(1 << 2) == 0) || _8 != nil
+            let _c9 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _9 != nil
+            let _c10 = (Int(_1 ?? 0) & Int(1 << 5) == 0) || _10 != nil
+            let _c11 = (Int(_1 ?? 0) & Int(1 << 7) == 0) || _11 != nil
+            let _c12 = (Int(_1 ?? 0) & Int(1 << 8) == 0) || _12 != nil
+            let _c13 = (Int(_1 ?? 0) & Int(1 << 9) == 0) || _13 != nil
+            let _c14 = (Int(_1 ?? 0) & Int(1 << 12) == 0) || _14 != nil
+            let _c15 = (Int(_1 ?? 0) & Int(1 << 13) == 0) || _15 != nil
+            let _c16 = (Int(_1 ?? 0) & Int(1 << 14) == 0) || _16 != nil
+            let _c17 = (Int(_1 ?? 0) & Int(1 << 15) == 0) || _17 != nil
+            let _c18 = (Int(_1 ?? 0) & Int(1 << 16) == 0) || _18 != nil
+            let _c19 = (Int(_1 ?? 0) & Int(1 << 17) == 0) || _19 != nil
+            let _c20 = (Int(_1 ?? 0) & Int(1 << 17) == 0) || _20 != nil
+            let _c21 = (Int(_1 ?? 0) & Int(1 << 19) == 0) || _21 != nil
+            let _c22 = (Int(_1 ?? 0) & Int(1 << 20) == 0) || _22 != nil
+            let _c23 = (Int(_1 ?? 0) & Int(1 << 23) == 0) || _23 != nil
+            let _c24 = (Int(_1 ?? 0) & Int(1 << 23) == 0) || _24 != nil
+            if _c1 && _c2 && _c3 && _c4 && _c5 && _c6 && _c7 && _c8 && _c9 && _c10 && _c11 && _c12 && _c13 && _c14 && _c15 && _c16 && _c17 && _c18 && _c19 && _c20 && _c21 && _c22 && _c23 && _c24 {
+                return Api.StarsTransaction.starsTransaction(Cons_starsTransaction(flags: _1!, id: _2!, amount: _3!, date: _4!, peer: _5!, title: _6, description: _7, photo: _8, transactionDate: _9, transactionUrl: _10, botPayload: _11, msgId: _12, extendedMedia: _13, subscriptionPeriod: _14, giveawayPostId: _15, stargift: _16, floodskipNumber: _17, starrefCommissionPermille: _18, starrefPeer: _19, starrefAmount: _20, paidMessages: _21, premiumGiftMonths: _22, adsProceedsFromDate: _23, adsProceedsToDate: _24))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StarsTransactionPeer: TypeConstructorDescription {
+        class Cons_starsTransactionPeer: TypeConstructorDescription {
+            var peer: Api.Peer
+            init(peer: Api.Peer) {
+                self.peer = peer
+            }
+        }
+        case starsTransactionPeer(Cons_starsTransactionPeer)
+        case starsTransactionPeerAPI
+        case starsTransactionPeerAds
+        case starsTransactionPeerAppStore
+        case starsTransactionPeerFragment
+        case starsTransactionPeerPlayMarket
+        case starsTransactionPeerPremiumBot
+        case starsTransactionPeerUnsupported
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .starsTransactionPeer(let _data):
+                if boxed {
+                    buffer.appendInt32(-670195363)
+                }
+                _data.peer.serialize(buffer, true)
+                break
+            case .starsTransactionPeerAPI:
+                if boxed {
+                    buffer.appendInt32(-110658899)
+                }
+                break
+            case .starsTransactionPeerAds:
+                if boxed {
+                    buffer.appendInt32(1617438738)
+                }
+                break
+            case .starsTransactionPeerAppStore:
+                if boxed {
+                    buffer.appendInt32(-1269320843)
+                }
+                break
+            case .starsTransactionPeerFragment:
+                if boxed {
+                    buffer.appendInt32(-382740222)
+                }
+                break
+            case .starsTransactionPeerPlayMarket:
+                if boxed {
+                    buffer.appendInt32(2069236235)
+                }
+                break
+            case .starsTransactionPeerPremiumBot:
+                if boxed {
+                    buffer.appendInt32(621656824)
+                }
+                break
+            case .starsTransactionPeerUnsupported:
+                if boxed {
+                    buffer.appendInt32(-1779253276)
+                }
+                break
+            }
+        }
+
+        static func parse_starsTransactionPeer(_ reader: BufferReader) -> StarsTransactionPeer? {
+            var _1: Api.Peer?
+            if let signature = reader.readInt32() {
+                _1 = Api.parse(reader, signature: signature) as? Api.Peer
+            }
+            let _c1 = _1 != nil
+            if _c1 {
+                return Api.StarsTransactionPeer.starsTransactionPeer(Cons_starsTransactionPeer(peer: _1!))
+            }
+            else {
+                return nil
+            }
+        }
+        static func parse_starsTransactionPeerAPI(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerAPI
+        }
+        static func parse_starsTransactionPeerAds(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerAds
+        }
+        static func parse_starsTransactionPeerAppStore(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerAppStore
+        }
+        static func parse_starsTransactionPeerFragment(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerFragment
+        }
+        static func parse_starsTransactionPeerPlayMarket(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerPlayMarket
+        }
+        static func parse_starsTransactionPeerPremiumBot(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerPremiumBot
+        }
+        static func parse_starsTransactionPeerUnsupported(_ reader: BufferReader) -> StarsTransactionPeer? {
+            return Api.StarsTransactionPeer.starsTransactionPeerUnsupported
+        }
+    }
+}
+extension Api {
+    enum StickerKeyword: TypeConstructorDescription {
+        class Cons_stickerKeyword: TypeConstructorDescription {
+            var documentId: Int64
+            var keyword: [String]
+            init(documentId: Int64, keyword: [String]) {
+                self.documentId = documentId
+                self.keyword = keyword
+            }
+        }
+        case stickerKeyword(Cons_stickerKeyword)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .stickerKeyword(let _data):
+                if boxed {
+                    buffer.appendInt32(-50416996)
+                }
+                serializeInt64(_data.documentId, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.keyword.count))
+                for item in _data.keyword {
+                    serializeString(item, buffer: buffer, boxed: false)
+                }
+                break
+            }
+        }
+
+        static func parse_stickerKeyword(_ reader: BufferReader) -> StickerKeyword? {
+            var _1: Int64?
+            _1 = reader.readInt64()
+            var _2: [String]?
+            if let _ = reader.readInt32() {
+                _2 = Api.parseVector(reader, elementSignature: -1255641564, elementType: String.self)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.StickerKeyword.stickerKeyword(Cons_stickerKeyword(documentId: _1!, keyword: _2!))
+            }
+            else {
+                return nil
+            }
+        }
+    }
+}
+extension Api {
+    enum StickerPack: TypeConstructorDescription {
+        class Cons_stickerPack: TypeConstructorDescription {
+            var emoticon: String
+            var documents: [Int64]
+            init(emoticon: String, documents: [Int64]) {
+                self.emoticon = emoticon
+                self.documents = documents
+            }
+        }
+        case stickerPack(Cons_stickerPack)
+
+        func serialize(_ buffer: Buffer, _ boxed: Swift.Bool) {
+            switch self {
+            case .stickerPack(let _data):
+                if boxed {
+                    buffer.appendInt32(313694676)
+                }
+                serializeString(_data.emoticon, buffer: buffer, boxed: false)
+                buffer.appendInt32(481674261)
+                buffer.appendInt32(Int32(_data.documents.count))
+                for item in _data.documents {
+                    serializeInt64(item, buffer: buffer, boxed: false)
+                }
+                break
+            }
+        }
+
+        static func parse_stickerPack(_ reader: BufferReader) -> StickerPack? {
+            var _1: String?
+            _1 = parseString(reader)
+            var _2: [Int64]?
+            if let _ = reader.readInt32() {
+                _2 = Api.parseVector(reader, elementSignature: 570911930, elementType: Int64.self)
+            }
+            let _c1 = _1 != nil
+            let _c2 = _2 != nil
+            if _c1 && _c2 {
+                return Api.StickerPack.stickerPack(Cons_stickerPack(emoticon: _1!, documents: _2!))
             }
             else {
                 return nil
