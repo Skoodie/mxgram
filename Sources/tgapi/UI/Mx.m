@@ -1833,18 +1833,20 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   BOOL antiEditOn = [d boolForKey:kAntiEdit];
   BOOL blockedOn = [d boolForKey:kShowBlockedChats];
   BOOL sensitiveOn = [d boolForKey:kShowSensitiveContent];
+  BOOL antiShotOn = [d boolForKey:kDisableScreenshotNotification];
+  BOOL readReceiptOff = ghostOn && [d boolForKey:kDisableMessageReadReceipt];
+  BOOL voiceUnplayedOn = [d boolForKey:kKeepVoiceUnplayed];
+  BOOL onlineHidden = ghostOn && [d boolForKey:kDisableOnlineStatus];
+  BOOL fwdUnlockOn = [d boolForKey:kDisableForwardRestriction];
+  BOOL fwdDropAuthorOn = [d boolForKey:kForwardDropAuthor];
+  BOOL peerInfoOn = [d boolForKey:kShowPeerInfo];
+  BOOL profLogOn = [d boolForKey:kProfileChangesLog];
 
   NSString *(^mark)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"✅" : @"❌"; };
-  NSString *(^onOff)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"ВКЛ" : @"выкл"; };
-
-  NSMutableString *msg = [NSMutableString string];
-  [msg appendFormat:@"Клиент: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
-  [msg appendFormat:@"%@ MTRequest · %@ MTRequestMessageService\n%@ ASDisplayNode · %@ PeerInfoHeader\n%@ ChatController · %@ StoryContainer\n\n",
-      mark(okMTReq), mark(okMTSvc), mark(okASNode), mark(okPeerHdr), mark(okChatCtrl), mark(okStory)];
-  [msg appendFormat:@"Запросы: %ld · Заблокировано: %ld (голосовых: %ld) · Ответов: %ld\n", (long)netReq, (long)outBlk, (long)voiceBlk, (long)parsedResp];
-  [msg appendFormat:@"User ID: %@ · Исключений: %lu · Профилей: %lu\n", ownId ? ownId.stringValue : @"не определён", (unsigned long)ghostExCount, (unsigned long)profileChangesCount];
-  [msg appendFormat:@"Ghost=%@, AntiRevoke=%@, AutoDel=%@, Edit=%@, 18+=%@, Blocked=%@",
-      onOff(ghostOn), onOff(antiRevokeOn), onOff(antiAutoDelOn), onOff(antiEditOn), onOff(sensitiveOn), onOff(blockedOn)];
+  NSString *(^feat)(BOOL, BOOL) = ^NSString *(BOOL enabled, BOOL hookOk) {
+    if (!enabled) return @"⏸ выкл";
+    return hookOk ? @"✅ работает" : @"⚠️ вкл, но хук не активен";
+  };
 
   UIViewController *vc = [[UIViewController alloc] init];
   vc.title = @"Совместимость";
@@ -1862,6 +1864,23 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   NSMutableString *full = [NSMutableString string];
   [full appendFormat:@"Клиент: %@ %@ (%@)\n", appName, appVer, buildVer];
   [full appendFormat:@"Bundle: %@\niOS: %@ · Mx %@\n\n", bundleId, iosVer, kMxTweakVersion];
+
+  BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
+  [full appendString:@"— Статус функций —\n"];
+  [full appendFormat:@"Анти-скриншот: %@\n", feat(antiShotOn, okMTReq)];
+  [full appendFormat:@"Не читать сообщения: %@\n", feat(readReceiptOff, netOk)];
+  [full appendFormat:@"Голосовые без отметки: %@ (блок: %ld)\n", feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk];
+  [full appendFormat:@"Скрыть онлайн: %@\n", feat(onlineHidden, netOk)];
+  [full appendFormat:@"Анти-удаление (Anti-Revoke): %@\n", feat(antiRevokeOn, netOk)];
+  [full appendFormat:@"Save Auto-Delete: %@\n", feat(antiAutoDelOn, netOk)];
+  [full appendFormat:@"История редактирования: %@\n", feat(antiEditOn, netOk)];
+  [full appendFormat:@"Контент 18+: %@\n", feat(sensitiveOn, netOk)];
+  [full appendFormat:@"Скрытые App Store чаты: %@\n", feat(blockedOn, netOk)];
+  [full appendFormat:@"Сохранение защищённого контента: %@\n", feat(fwdUnlockOn, okMTReq)];
+  [full appendFormat:@"Пересылка без автора: %@\n", feat(fwdDropAuthorOn, okMTReq)];
+  [full appendFormat:@"ID / год / DC (# в профиле): %@\n", feat(peerInfoOn, okPeerHdr)];
+  [full appendFormat:@"Лог профилей: %@ (записей: %lu)\n\n", feat(profLogOn, netOk), (unsigned long)profileChangesCount];
+
   [full appendString:@"— Хуки и классы —\n"];
   [full appendFormat:@"%@ MTRequest (ответы сети)\n", mark(okMTReq)];
   [full appendFormat:@"%@ MTRequestMessageService (исходящие)\n", mark(okMTSvc)];
@@ -1879,10 +1898,7 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   }
   [full appendString:@"\n— Состояние —\n"];
   [full appendFormat:@"%@ Свой User ID: %@\n", mark(ownId != nil), ownId ? ownId.stringValue : @"не определён"];
-  [full appendFormat:@"Исключений призрака: %lu\n", (unsigned long)ghostExCount];
-  [full appendFormat:@"Записей лога профилей: %lu\n", (unsigned long)profileChangesCount];
-  [full appendFormat:@"Режимы: Ghost=%@, AntiRevoke=%@, AutoDel=%@, Edit=%@, 18+=%@, Blocked=%@\n\n",
-      onOff(ghostOn), onOff(antiRevokeOn), onOff(antiAutoDelOn), onOff(antiEditOn), onOff(sensitiveOn), onOff(blockedOn)];
+  [full appendFormat:@"Исключений призрака: %lu\n\n", (unsigned long)ghostExCount];
   [full appendString:@"Если на 13.5+ не работают сетевые функции — отключите Rust MTProto в Debug-меню (10 тапов по Настройкам)."];
   tv.text = full;
 
