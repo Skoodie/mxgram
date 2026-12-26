@@ -15,6 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install ldid
+        run: |
+          mkdir -p "${{ github.workspace }}/bin"
+          if [ "$(uname -m)" = "arm64" ]; then
+            curl -fsSL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_macosx_arm64 -o "${{ github.workspace }}/bin/ldid"
+          else
+            curl -fsSL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_macosx_x86_64 -o "${{ github.workspace }}/bin/ldid"
+          fi
+          chmod +x "${{ github.workspace }}/bin/ldid"
+          echo "${{ github.workspace }}/bin" >> "$GITHUB_PATH"
+
       - name: Install Theos
         run: git clone --depth 1 --recursive https://github.com/theos/theos.git "${{ github.workspace }}/theos"
 
@@ -22,7 +33,7 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
-          make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0 LDID=true
+          make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0
           mkdir -p packages
           cp -f .theos/obj/Mx.dylib packages/Mx.dylib
           ls -lh packages/Mx.dylib
