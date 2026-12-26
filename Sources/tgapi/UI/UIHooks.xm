@@ -1046,6 +1046,18 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 #endif
 }
 
+static UIView *mxProfileRootContainer(UIView *headerView) {
+    UIResponder *r = headerView.nextResponder;
+    while (r) {
+        if ([r isKindOfClass:[UIViewController class]]) {
+            UIView *v = ((UIViewController *)r).view;
+            if (v) return v;
+        }
+        r = r.nextResponder;
+    }
+    return headerView.superview ?: headerView;
+}
+
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1057,9 +1069,15 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
     @try {
         UIView *headerView = headerNode.view;
         if (!headerView) return;
+        UIView *container = mxProfileRootContainer(headerView);
 
-        UIButton *existing = (UIButton *)[headerView viewWithTag:kMxGhostExceptionButtonTag];
-        UIButton *existingInfo = (UIButton *)[headerView viewWithTag:kMxPeerInfoButtonTag];
+        UIButton *staleEye = (UIButton *)[headerView viewWithTag:kMxGhostExceptionButtonTag];
+        if (staleEye && staleEye.superview != container) [staleEye removeFromSuperview];
+        UIButton *staleInfo = (UIButton *)[headerView viewWithTag:kMxPeerInfoButtonTag];
+        if (staleInfo && staleInfo.superview != container) [staleInfo removeFromSuperview];
+
+        UIButton *existing = (UIButton *)[container viewWithTag:kMxGhostExceptionButtonTag];
+        UIButton *existingInfo = (UIButton *)[container viewWithTag:kMxPeerInfoButtonTag];
 
         // Users only — GhostExceptions.h explains why groups and channels are
         // out of scope. Your own profile gets nothing either.
@@ -1094,7 +1112,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 [button addTarget:[MxGhostExceptionButtonTarget shared]
                            action:@selector(handleTap:)
                  forControlEvents:UIControlEventTouchUpInside];
-                [headerView addSubview:button];
+                [container addSubview:button];
             }
 
             objc_setAssociatedObject(button, kMxGhostPeerIdKey, @(peerId),
@@ -1105,26 +1123,12 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(button, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            if (!existing || CGRectIsEmpty(button.frame)) {
-                CGRect frame;
-                if (window) {
-                    CGPoint desired = CGPointMake(
-                        CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
-                        window.safeAreaInsets.top + belowNavBar);
-                    CGPoint local = [headerView convertPoint:desired fromView:nil];
-                    frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
-                } else {
-                    frame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin,
-                                       100.0, buttonSize, buttonSize);
-                }
-                button.frame = frame;
-            } else {
-                CGRect f = button.frame;
-                f.origin.x = CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin;
-                button.frame = f;
-            }
+            CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : (window ? window.safeAreaInsets.top : 44.0);
+            button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
+                                      topInset + belowNavBar,
+                                      buttonSize, buttonSize);
             updateGhostExceptionButtonAppearance(button, isException);
-            [headerView bringSubviewToFront:button];
+            [container bringSubviewToFront:button];
         }
 
         // Peer Info (#) button: ID + estimated sign-up year + profile changes
@@ -1149,7 +1153,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
                             action:@selector(handleTap:)
                   forControlEvents:UIControlEventTouchUpInside];
-                [headerView addSubview:infoBtn];
+                [container addSubview:infoBtn];
             }
 
             objc_setAssociatedObject(infoBtn, kMxGhostPeerIdKey, @(peerId),
@@ -1160,25 +1164,11 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
             CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
-            if (!existingInfo || CGRectIsEmpty(infoBtn.frame)) {
-                CGRect infoFrame;
-                if (window) {
-                    CGPoint desired = CGPointMake(
-                        CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
-                        window.safeAreaInsets.top + belowNavBar);
-                    CGPoint local = [headerView convertPoint:desired fromView:nil];
-                    infoFrame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
-                } else {
-                    infoFrame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - offsetFromRight,
-                                           100.0, buttonSize, buttonSize);
-                }
-                infoBtn.frame = infoFrame;
-            } else {
-                CGRect f = infoBtn.frame;
-                f.origin.x = CGRectGetWidth(headerView.bounds) - buttonSize - offsetFromRight;
-                infoBtn.frame = f;
-            }
-            [headerView bringSubviewToFront:infoBtn];
+            CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : (window ? window.safeAreaInsets.top : 44.0);
+            infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
+                                       topInset + belowNavBar,
+                                       buttonSize, buttonSize);
+            [container bringSubviewToFront:infoBtn];
         }
     } @catch (NSException *e) {}
 }
