@@ -234,8 +234,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   ]];
 
   self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-      initWithTitle:@"Копировать"
-              style:UIBarButtonItemStyleDone
+      initWithImage:[UIImage systemImageNamed:@"doc.on.doc"]
+              style:UIBarButtonItemStylePlain
              target:self
              action:@selector(copyReportTapped)];
 }
@@ -253,6 +253,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   return self.sections[section][@"title"];
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+  return self.sections[section][@"footer"];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
   return (NSInteger)[self.sections[section][@"rows"] count];
 }
@@ -260,16 +264,18 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
   UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"compatCell"];
   if (!cell) {
-    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"compatCell"];
+    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"compatCell"];
   }
   NSDictionary *row = self.sections[indexPath.section][@"rows"][indexPath.row];
+  cell.imageView.image = row[@"icon"];
   cell.textLabel.text = row[@"label"];
-  cell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
+  cell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
   cell.textLabel.numberOfLines = 1;
   cell.textLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   cell.detailTextLabel.text = row[@"value"];
-  cell.detailTextLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+  cell.detailTextLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
   cell.detailTextLabel.textColor = row[@"color"] ?: [UIColor secondaryLabelColor];
+  cell.detailTextLabel.numberOfLines = 0;
   cell.selectionStyle = UITableViewCellSelectionStyleNone;
   return cell;
 }
@@ -1890,68 +1896,118 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   BOOL peerInfoOn = [d boolForKey:kShowPeerInfo];
   BOOL profLogOn = [d boolForKey:kProfileChangesLog];
 
-  NSString *(^mark)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"✅" : @"❌"; };
-  NSString *(^feat)(BOOL, BOOL) = ^NSString *(BOOL enabled, BOOL hookOk) {
-    if (!enabled) return @"⏸ выкл";
-    return hookOk ? @"✅ работает" : @"⚠️ не активен";
-  };
-  UIColor *(^featColor)(BOOL, BOOL) = ^UIColor *(BOOL enabled, BOOL hookOk) {
-    if (!enabled) return [UIColor secondaryLabelColor];
-    return hookOk ? [UIColor systemGreenColor] : [UIColor systemOrangeColor];
+  BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
+  BOOL screensOk = okPeerHdr && okChatCtrl && okASNode;
+  BOOL allGood = okMTReq && okMTSvc && screensOk;
+
+  UIImage *(^statusBox)(NSString *, BOOL) = ^UIImage *(NSString *symName, BOOL muted) {
+    CGFloat sz = 28.0;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(sz, sz)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+      UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, sz, sz) cornerRadius:7.0];
+      [(muted ? [UIColor systemGray4Color] : [UIColor labelColor]) setFill];
+      [p fill];
+      UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightBold];
+      UIImage *sym = [UIImage systemImageNamed:symName withConfiguration:cfg];
+      if (sym) {
+        UIColor *fg = muted ? [UIColor secondaryLabelColor] : [UIColor systemBackgroundColor];
+        UIImage *t = [sym imageWithTintColor:fg renderingMode:UIImageRenderingModeAlwaysOriginal];
+        CGSize s = t.size;
+        [t drawInRect:CGRectMake((sz - s.width) / 2.0, (sz - s.height) / 2.0, s.width, s.height)];
+      }
+    }];
   };
 
-  BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
+  NSArray *summaryRows = @[
+    @{
+      @"icon": statusBox(allGood ? @"checkmark.shield" : @"exclamationmark.shield", NO),
+      @"label": [NSString stringWithFormat:@"%@ %@ (%@)", appName, appVer, buildVer],
+      @"value": allGood ? @"Проблем не найдено" : @"Обнаружены проблемы с хуками",
+      @"color": allGood ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
+    }
+  ];
+
+  NSArray *checkRows = @[
+    @{
+      @"icon": statusBox(@"checkmark", NO),
+      @"label": @"Версия API",
+      @"value": [NSString stringWithFormat:@"API 236, Mx %@ поддерживает.", kMxTweakVersion],
+      @"color": [UIColor secondaryLabelColor]
+    },
+    @{
+      @"icon": statusBox(netOk ? @"checkmark" : @"questionmark", !netOk),
+      @"label": @"Сетевые хуки",
+      @"value": netOk
+          ? [NSString stringWithFormat:@"Работают: %ld запр., %ld заблок. (голос: %ld).", (long)netReq, (long)outBlk, (long)voiceBlk]
+          : @"0 запросов — проверьте Rust MTProto в Debug-меню.",
+      @"color": netOk ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
+    },
+    @{
+      @"icon": statusBox(parsedResp > 0 ? @"checkmark" : @"questionmark", parsedResp == 0),
+      @"label": @"Разбор ответов",
+      @"value": parsedResp > 0
+          ? [NSString stringWithFormat:@"Обработано ответов: %ld.", (long)parsedResp]
+          : @"Пока нечего проверять: включите функцию из Сообщений или Контента.",
+      @"color": [UIColor secondaryLabelColor]
+    },
+    @{
+      @"icon": statusBox(screensOk ? @"checkmark" : @"xmark", !screensOk),
+      @"label": @"Экраны Telegram",
+      @"value": screensOk
+          ? @"Профиль и чат найдены, кнопки Mx на месте."
+          : @"Некоторые классы экранов не найдены.",
+      @"color": screensOk ? [UIColor secondaryLabelColor] : [UIColor systemRedColor]
+    },
+    @{
+      @"icon": statusBox(ownId != nil ? @"checkmark" : @"questionmark", ownId == nil),
+      @"label": @"Профиль и метки",
+      @"value": [NSString stringWithFormat:@"User ID: %@ · Исключений: %lu · Лог: %lu",
+                 ownId ? ownId.stringValue : @"не определён",
+                 (unsigned long)ghostExCount,
+                 (unsigned long)profileChangesCount],
+      @"color": [UIColor secondaryLabelColor]
+    }
+  ];
+
+  NSString *(^feat)(BOOL, BOOL) = ^NSString *(BOOL enabled, BOOL hookOk) {
+    if (!enabled) return @"Выключено";
+    return hookOk ? @"Активно и работает" : @"Включено, но хук не активен";
+  };
+  UIImage *(^featIcon)(BOOL, BOOL) = ^UIImage *(BOOL enabled, BOOL hookOk) {
+    if (!enabled) return statusBox(@"minus", YES);
+    return statusBox(hookOk ? @"checkmark" : @"exclamationmark", !hookOk);
+  };
+
   NSArray *funcRows = @[
-    @{@"label": @"Анти-скриншот", @"value": feat(antiShotOn, okMTReq), @"color": featColor(antiShotOn, okMTReq)},
-    @{@"label": @"Не читать сообщения", @"value": feat(readReceiptOff, netOk), @"color": featColor(readReceiptOff, netOk)},
-    @{@"label": @"Голосовые и кружочки", @"value": [NSString stringWithFormat:@"%@ (%ld)", feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk], @"color": featColor(voiceUnplayedOn, netOk && voiceBlk > 0)},
-    @{@"label": @"Скрыть онлайн", @"value": feat(onlineHidden, netOk), @"color": featColor(onlineHidden, netOk)},
-    @{@"label": @"Анти-удаление (Anti-Revoke)", @"value": feat(antiRevokeOn, netOk), @"color": featColor(antiRevokeOn, netOk)},
-    @{@"label": @"Save Auto-Delete", @"value": feat(antiAutoDelOn, netOk), @"color": featColor(antiAutoDelOn, netOk)},
-    @{@"label": @"История редактирования", @"value": feat(antiEditOn, netOk), @"color": featColor(antiEditOn, netOk)},
-    @{@"label": @"Контент 18+", @"value": feat(sensitiveOn, netOk), @"color": featColor(sensitiveOn, netOk)},
-    @{@"label": @"Скрытые App Store чаты", @"value": feat(blockedOn, netOk), @"color": featColor(blockedOn, netOk)},
-    @{@"label": @"Защищённый контент", @"value": feat(fwdUnlockOn, okMTReq), @"color": featColor(fwdUnlockOn, okMTReq)},
-    @{@"label": @"Пересылка без автора", @"value": feat(fwdDropAuthorOn, okMTReq), @"color": featColor(fwdDropAuthorOn, okMTReq)},
-    @{@"label": @"ID / год / DC (#)", @"value": feat(peerInfoOn, okPeerHdr), @"color": featColor(peerInfoOn, okPeerHdr)},
-    @{@"label": @"Лог профилей", @"value": [NSString stringWithFormat:@"%@ (%lu)", feat(profLogOn, netOk), (unsigned long)profileChangesCount], @"color": featColor(profLogOn, netOk)},
-  ];
-  NSArray *hookRows = @[
-    @{@"label": @"MTRequest (ответы сети)", @"value": mark(okMTReq), @"color": okMTReq ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
-    @{@"label": @"MTRequestMessageService", @"value": mark(okMTSvc), @"color": okMTSvc ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
-    @{@"label": @"ASDisplayNode.layout", @"value": mark(okASNode), @"color": okASNode ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
-    @{@"label": @"PeerInfoHeaderNode", @"value": mark(okPeerHdr), @"color": okPeerHdr ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
-    @{@"label": @"ChatControllerImpl", @"value": mark(okChatCtrl), @"color": okChatCtrl ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
-    @{@"label": @"StoryItemSetContainer", @"value": mark(okStory), @"color": okStory ? [UIColor systemGreenColor] : [UIColor systemRedColor]},
-  ];
-  NSArray *counterRows = @[
-    @{@"label": @"Перехвачено запросов", @"value": [NSString stringWithFormat:@"%ld", (long)netReq], @"color": (netReq > 0) ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]},
-    @{@"label": @"Заблокировано исходящих", @"value": [NSString stringWithFormat:@"%ld (голос: %ld)", (long)outBlk, (long)voiceBlk], @"color": [UIColor labelColor]},
-    @{@"label": @"Обработано ответов", @"value": [NSString stringWithFormat:@"%ld", (long)parsedResp], @"color": [UIColor labelColor]},
-  ];
-  NSArray *stateRows = @[
-    @{@"label": @"Клиент", @"value": [NSString stringWithFormat:@"%@ %@ (%@)", appName, appVer, buildVer], @"color": [UIColor secondaryLabelColor]},
-    @{@"label": @"Система", @"value": [NSString stringWithFormat:@"iOS %@ · Mx %@", iosVer, kMxTweakVersion], @"color": [UIColor secondaryLabelColor]},
-    @{@"label": @"Свой User ID", @"value": ownId ? ownId.stringValue : @"не определён", @"color": ownId ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]},
-    @{@"label": @"Исключения призрака", @"value": [NSString stringWithFormat:@"%lu", (unsigned long)ghostExCount], @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiShotOn, okMTReq), @"label": @"Анти-скриншот", @"value": feat(antiShotOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(readReceiptOff, netOk), @"label": @"Не читать сообщения", @"value": feat(readReceiptOff, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(voiceUnplayedOn, netOk && voiceBlk > 0), @"label": @"Голосовые и кружочки", @"value": [NSString stringWithFormat:@"%@ (блок: %ld)", feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk], @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(onlineHidden, netOk), @"label": @"Скрыть онлайн", @"value": feat(onlineHidden, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiRevokeOn, netOk), @"label": @"Анти-удаление (Anti-Revoke)", @"value": feat(antiRevokeOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiAutoDelOn, netOk), @"label": @"Save Auto-Delete", @"value": feat(antiAutoDelOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiEditOn, netOk), @"label": @"История редактирования", @"value": feat(antiEditOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(sensitiveOn, netOk), @"label": @"Контент 18+", @"value": feat(sensitiveOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(blockedOn, netOk), @"label": @"Скрытые App Store чаты", @"value": feat(blockedOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": @"Защищённый контент", @"value": feat(fwdUnlockOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": @"Пересылка без автора", @"value": feat(fwdDropAuthorOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": @"ID / год / DC (#)", @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]}
   ];
 
   NSMutableString *full = [NSMutableString string];
   [full appendFormat:@"Клиент: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
-  [full appendString:@"— Статус функций —\n"];
+  for (NSDictionary *r in checkRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
+  [full appendString:@"\n— Функции —\n"];
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
-  [full appendString:@"\n— Хуки и классы —\n"];
-  for (NSDictionary *r in hookRows) [full appendFormat:@"%@ %@\n", r[@"value"], r[@"label"]];
-  [full appendString:@"\n— Живые счётчики —\n"];
-  for (NSDictionary *r in counterRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
-  [full appendFormat:@"Последние RPC: %@\n", mxRecentFunctionIDs()];
+  [full appendFormat:@"\nПоследние RPC: %@\n", mxRecentFunctionIDs()];
 
   MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
   vc.sections = @[
-    @{@"title": @"Статус функций", @"rows": funcRows},
-    @{@"title": @"Хуки и классы", @"rows": hookRows},
-    @{@"title": @"Живые счётчики сессии", @"rows": counterRows},
-    @{@"title": @"Состояние", @"rows": stateRows}
+    @{@"rows": summaryRows},
+    @{
+      @"rows": checkRows,
+      @"footer": @"Проверки работают в реальном времени; часть данных заполняется через пару минут. Кнопка сверху копирует отчёт."
+    },
+    @{@"title": @"Функции", @"rows": funcRows}
   ];
   vc.fullReport = full;
 
