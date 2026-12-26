@@ -1103,18 +1103,24 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(button, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGRect frame;
-            if (window) {
-                CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
-                    window.safeAreaInsets.top + belowNavBar);
-                CGPoint local = [headerView convertPoint:desired fromView:nil];
-                frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+            if (!existing || CGRectIsEmpty(button.frame)) {
+                CGRect frame;
+                if (window) {
+                    CGPoint desired = CGPointMake(
+                        CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
+                        window.safeAreaInsets.top + belowNavBar);
+                    CGPoint local = [headerView convertPoint:desired fromView:nil];
+                    frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+                } else {
+                    frame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin,
+                                       100.0, buttonSize, buttonSize);
+                }
+                button.frame = frame;
             } else {
-                frame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin,
-                                   100.0, buttonSize, buttonSize);
+                CGRect f = button.frame;
+                f.origin.x = CGRectGetWidth(headerView.bounds) - buttonSize - rightMargin;
+                button.frame = f;
             }
-            button.frame = frame;
             updateGhostExceptionButtonAppearance(button, isException);
             [headerView bringSubviewToFront:button];
         }
@@ -1152,18 +1158,24 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
             CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
-            CGRect infoFrame;
-            if (window) {
-                CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
-                    window.safeAreaInsets.top + belowNavBar);
-                CGPoint local = [headerView convertPoint:desired fromView:nil];
-                infoFrame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+            if (!existingInfo || CGRectIsEmpty(infoBtn.frame)) {
+                CGRect infoFrame;
+                if (window) {
+                    CGPoint desired = CGPointMake(
+                        CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
+                        window.safeAreaInsets.top + belowNavBar);
+                    CGPoint local = [headerView convertPoint:desired fromView:nil];
+                    infoFrame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+                } else {
+                    infoFrame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - offsetFromRight,
+                                           100.0, buttonSize, buttonSize);
+                }
+                infoBtn.frame = infoFrame;
             } else {
-                infoFrame = CGRectMake(CGRectGetWidth(headerView.bounds) - buttonSize - offsetFromRight,
-                                       100.0, buttonSize, buttonSize);
+                CGRect f = infoBtn.frame;
+                f.origin.x = CGRectGetWidth(headerView.bounds) - buttonSize - offsetFromRight;
+                infoBtn.frame = f;
             }
-            infoBtn.frame = infoFrame;
             [headerView bringSubviewToFront:infoBtn];
         }
     } @catch (NSException *e) {}
