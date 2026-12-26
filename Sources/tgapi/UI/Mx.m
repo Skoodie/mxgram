@@ -862,11 +862,11 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.clock"];
       cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Profile Changes Log";
+      cell.textLabel.text = @"Журнал изменений профиля";
       NSUInteger count = [TLParser allProfileChanges].count;
       cell.detailTextLabel.text = count > 0
-          ? [NSString stringWithFormat:@"%lu recorded change(s)", (unsigned long)count]
-          : @"View recorded name, username & photo changes";
+          ? [NSString stringWithFormat:@"Записей: %lu", (unsigned long)count]
+          : @"История смены имени, @username и фото";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -878,8 +878,8 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = [UIImage systemImageNamed:@"checkmark.shield.fill"];
       cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Compatibility Check";
-      cell.detailTextLabel.text = @"Verify that Mx hooks match this Telegram version.";
+      cell.textLabel.text = @"Проверка совместимости";
+      cell.detailTextLabel.text = @"Проверка работы хуков Mx в этой версии Telegram.";
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -947,23 +947,23 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     } else if (indexPath.row == 12) {
       cell.imageView.image = [UIImage systemImageNamed:@"number.circle.fill"];
       cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"ID & Sign-up Year";
-      cell.detailTextLabel.text = @"Adds a # button in profiles with ID to copy and estimated sign-up year.";
+      cell.textLabel.text = @"ID и год регистрации";
+      cell.detailTextLabel.text = @"Добавляет кнопку # в профиле: копирование ID и примерный год создания.";
     } else if (indexPath.row == 13) {
       cell.imageView.image = [UIImage systemImageNamed:@"eye.trianglebadge.exclamationmark"];
       cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Show 18+ Content";
-      cell.detailTextLabel.text = @"Enables sensitive content toggle on iOS.";
+      cell.textLabel.text = @"Показывать контент 18+";
+      cell.detailTextLabel.text = @"Включает показ материалов деликатного характера на iOS.";
     } else if (indexPath.row == 14) {
       cell.imageView.image = [UIImage systemImageNamed:@"lock.shield.fill"];
       cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Show App Store-Blocked Chats";
-      cell.detailTextLabel.text = @"Opens channels and posts hidden on iOS by App Store rules.";
+      cell.textLabel.text = @"Скрытые App Store чаты";
+      cell.detailTextLabel.text = @"Открывает каналы и посты, скрытые на iOS правилами App Store.";
     } else if (indexPath.row == 15) {
       cell.imageView.image = [UIImage systemImageNamed:@"person.text.rectangle.fill"];
       cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Track Profile Changes";
-      cell.detailTextLabel.text = @"Log changes to users' names, usernames and profile photos.";
+      cell.textLabel.text = @"Отслеживать профили";
+      cell.detailTextLabel.text = @"Запоминать смену имени, @username и фото пользователей.";
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -1351,16 +1351,16 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   NSString *(^mark)(BOOL) = ^NSString *(BOOL ok) { return ok ? @"✅" : @"❌"; };
 
   NSMutableString *msg = [NSMutableString string];
-  [msg appendFormat:@"Host: %@ %@\n\n", appName, appVer];
-  [msg appendFormat:@"%@ Network Hooks (MTRequest)\n", mark(hasMTRequest)];
-  [msg appendFormat:@"%@ Outgoing Filter (MTService)\n", mark(hasMTService)];
-  [msg appendFormat:@"%@ Profile & UI Nodes (ASDisplayNode)\n", mark(hasASNode)];
-  [msg appendFormat:@"%@ Chat Controller\n", mark(hasChatCtrl)];
-  [msg appendFormat:@"%@ Stories Hook\n", mark(hasStoryView)];
-  [msg appendFormat:@"%@ Own User ID Learned\n", mark(hasOwnId)];
+  [msg appendFormat:@"Клиент: %@ %@\n\n", appName, appVer];
+  [msg appendFormat:@"%@ Сетевые хуки (MTRequest)\n", mark(hasMTRequest)];
+  [msg appendFormat:@"%@ Фильтр исходящих (MTService)\n", mark(hasMTService)];
+  [msg appendFormat:@"%@ Узлы профиля и UI (ASDisplayNode)\n", mark(hasASNode)];
+  [msg appendFormat:@"%@ Контроллер чата\n", mark(hasChatCtrl)];
+  [msg appendFormat:@"%@ Хук историй\n", mark(hasStoryView)];
+  [msg appendFormat:@"%@ Свой User ID определён\n", mark(hasOwnId)];
 
   UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Compatibility Check"
+      alertControllerWithTitle:@"Проверка совместимости"
                        message:msg
                 preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK"
@@ -1373,7 +1373,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   NSArray<NSDictionary *> *changes = [TLParser allProfileChanges];
   NSMutableString *body = [NSMutableString string];
   if (changes.count == 0) {
-    [body appendString:@"No profile changes recorded yet. Enable 'Track Profile Changes' and browse chats/profiles."];
+    [body appendString:@"Изменений пока нет. Включите «Отслеживать профили» и откройте нужные чаты."];
   } else {
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
     df.dateStyle = NSDateFormatterShortStyle;
@@ -1388,14 +1388,14 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   }
 
   UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Profile Changes Log"
+      alertControllerWithTitle:@"Журнал изменений профиля"
                        message:body
                 preferredStyle:UIAlertControllerStyleAlert];
 
   __weak typeof(self) weakSelf = self;
   if (changes.count > 0) {
     [alert addAction:[UIAlertAction
-                         actionWithTitle:@"Clear Log"
+                         actionWithTitle:@"Очистить журнал"
                                    style:UIAlertActionStyleDestructive
                                  handler:^(UIAlertAction *action) {
                                    [TLParser clearProfileChanges];

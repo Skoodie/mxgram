@@ -1366,15 +1366,15 @@ class TLParser: NSObject {
                     let oldPhoto = prev["photoId"] ?? ""
                     var diffs = [String]()
                     if oldName != item.name {
-                        diffs.append("Name: \(oldName.isEmpty ? "—" : oldName) → \(item.name.isEmpty ? "—" : item.name)")
+                        diffs.append("Имя: \(oldName.isEmpty ? "—" : oldName) → \(item.name.isEmpty ? "—" : item.name)")
                     }
                     if oldUser != item.username {
                         let o = oldUser.isEmpty ? "—" : "@\(oldUser)"
                         let n = item.username.isEmpty ? "—" : "@\(item.username)"
-                        diffs.append("Username: \(o) → \(n)")
+                        diffs.append("Юзернейм: \(o) → \(n)")
                     }
                     if oldPhoto != item.photoId {
-                        diffs.append(item.photoId.isEmpty ? "Profile photo removed" : "New profile photo")
+                        diffs.append(item.photoId.isEmpty ? "Фото профиля удалено" : "Новое фото профиля")
                     }
                     if !diffs.isEmpty {
                         changes.insert([

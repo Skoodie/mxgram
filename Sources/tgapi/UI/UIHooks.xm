@@ -958,30 +958,30 @@ static UIViewController *mxTopViewController(void) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];
     if (username.length) [lines addObject:[NSString stringWithFormat:@"@%@", username]];
-    if (regEst.length) [lines addObject:[NSString stringWithFormat:@"Registration: %@", regEst]];
+    if (regEst.length) [lines addObject:[NSString stringWithFormat:@"Регистрация: %@", regEst]];
 
     UIViewController *presenter = mxTopViewController();
     if (!presenter) return;
 
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:(name.length ? name : @"Peer Info")
+        alertControllerWithTitle:(name.length ? name : @"Профиль")
                          message:[lines componentsJoinedByString:@"\n"]
                   preferredStyle:UIAlertControllerStyleAlert];
 
-    [alert addAction:[UIAlertAction actionWithTitle:@"Copy ID"
+    [alert addAction:[UIAlertAction actionWithTitle:@"Скопировать ID"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction * _Nonnull action) {
         UIPasteboard.generalPasteboard.string = idStr;
-        MxShowToast(@"ID copied");
+        MxShowToast(@"ID скопирован");
     }]];
 
-    [alert addAction:[UIAlertAction actionWithTitle:@"Profile Changes"
+    [alert addAction:[UIAlertAction actionWithTitle:@"Изменения профиля"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction * _Nonnull action) {
         NSArray<NSDictionary *> *changes = [TLParser profileChangesForPeerId:peerId];
         NSMutableString *body = [NSMutableString string];
         if (changes.count == 0) {
-            [body appendString:@"No recorded changes for this profile yet."];
+            [body appendString:@"Для этого профиля изменений пока не записано."];
         } else {
             NSDateFormatter *df = [[NSDateFormatter alloc] init];
             df.dateStyle = NSDateFormatterShortStyle;
@@ -994,7 +994,7 @@ static UIViewController *mxTopViewController(void) {
             }
         }
         UIAlertController *logAlert = [UIAlertController
-            alertControllerWithTitle:@"Profile Changes"
+            alertControllerWithTitle:@"Изменения профиля"
                              message:body
                       preferredStyle:UIAlertControllerStyleAlert];
         [logAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
