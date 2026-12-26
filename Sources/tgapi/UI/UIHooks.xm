@@ -316,6 +316,7 @@ static void tryAttachMxGestureInView(UIView *view) {
                     if (!_mxGestureTarget) _mxGestureTarget = [MxGestureTarget new];
                     UILongPressGestureRecognizer *gr = [[UILongPressGestureRecognizer alloc]
                         initWithTarget:_mxGestureTarget action:@selector(handleLongPress:)];
+                    gr.cancelsTouchesInView = YES;
                     [parent addGestureRecognizer:gr];
                     _mxGestureAttached = YES;
                     customLog2(@"[Mx] late-attach OK: %@", label);
@@ -411,7 +412,7 @@ void showUI() {
         // The row may already long-press into a context menu of its own —
         // Display.ContextControllerSourceNode exists for exactly that. Let the
         // touch through so whatever the host wanted to do still happens.
-        gr.cancelsTouchesInView = NO;
+        gr.cancelsTouchesInView = YES;
         gr.delaysTouchesBegan = NO;
         gr.delaysTouchesEnded = NO;
         parent.mxLongPressGesture = gr;
