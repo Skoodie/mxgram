@@ -2200,7 +2200,7 @@ class TLParser: NSObject {
                 let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
                 if p.changed || changedUpdates {
                     diag("channelDifference patched — \(p.messages.count) message(s), \(otherUpdates.count) update(s)")
-                    newResult = Api.updates.ChannelDifference.channelDifference(Api.updates.ChannelDifference.Cons_channelDifference(flags: data.flags, pts: data.pts, timeout: data.timeout, newMessages: p.messages, otherUpdates: otherUpdates, chats: p.chats, users: data.users))
+                    newResult = Api.updates.ChannelDifference.channelDifference(Api.updates.ChannelDifference.Cons_channelDifference(flags: data.flags, pts: data.pts, timeout: data.timeout, topics: data.topics, newMessages: p.messages, otherUpdates: otherUpdates, chats: p.chats, users: data.users))
                     modified = true
                 }
             case let .channelDifferenceTooLong(data):
@@ -2209,7 +2209,7 @@ class TLParser: NSObject {
                 let p = patchMessageBatch(data.messages, chats: data.chats)
                 if p.changed {
                     diag("channelDifferenceTooLong patched — \(p.messages.count) message(s)")
-                    newResult = Api.updates.ChannelDifference.channelDifferenceTooLong(Api.updates.ChannelDifference.Cons_channelDifferenceTooLong(flags: data.flags, timeout: data.timeout, dialog: data.dialog, messages: p.messages, chats: p.chats, users: data.users))
+                    newResult = Api.updates.ChannelDifference.channelDifferenceTooLong(Api.updates.ChannelDifference.Cons_channelDifferenceTooLong(flags: data.flags, timeout: data.timeout, topics: data.topics, dialog: data.dialog, messages: p.messages, chats: p.chats, users: data.users))
                     modified = true
                 }
             default:
@@ -2278,7 +2278,7 @@ class TLParser: NSObject {
                     return stripped
                 }
                 if changedChats || changedMsgs {
-                    newResult = Api.messages.PeerDialogs.peerDialogs(Api.messages.PeerDialogs.Cons_peerDialogs(dialogs: data.dialogs, messages: newMessages, chats: newChats, users: data.users, state: data.state))
+                    newResult = Api.messages.PeerDialogs.peerDialogs(Api.messages.PeerDialogs.Cons_peerDialogs(flags: data.flags, topics: data.topics, dialogs: data.dialogs, messages: newMessages, chats: newChats, users: data.users, state: data.state))
                     modified = true
                 }
             }
