@@ -75,6 +75,7 @@ void handleChannelsReadMessageContents(MTRequest *request, NSData *payload);
 void mxMarkPeerReplied(NSData *payload);
 NSInteger mxNetworkRequestsCount(void);
 NSInteger mxOutgoingFilteredCount(void);
+NSInteger mxVoiceBlockedCount(void);
 NSInteger mxParserResponsesCount(void);
 NSData *decompressGzip(const void *input, size_t inputLen);
 #ifdef __cplusplus

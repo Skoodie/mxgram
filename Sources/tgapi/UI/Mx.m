@@ -163,8 +163,10 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   self.tableView.delegate = self;
   self.tableView.dataSource = self;
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
-  self.tableView.sectionHeaderHeight = 24.0;
-  self.tableView.sectionFooterHeight = 4.0;
+  self.tableView.sectionHeaderHeight = UITableViewAutomaticDimension;
+  self.tableView.sectionFooterHeight = UITableViewAutomaticDimension;
+  self.tableView.estimatedSectionHeaderHeight = 26.0;
+  self.tableView.estimatedSectionFooterHeight = 20.0;
   self.tableView.estimatedRowHeight = 46.0;
 
   [self.view addSubview:self.tableView];
@@ -1590,6 +1592,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   NSUInteger ghostExCount = [MxGhostExceptions all].count;
   NSInteger netReq = mxNetworkRequestsCount();
   NSInteger outBlk = mxOutgoingFilteredCount();
+  NSInteger voiceBlk = mxVoiceBlockedCount();
   NSInteger parsedResp = mxParserResponsesCount();
 
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
@@ -1616,7 +1619,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 
   [msg appendString:@"— Живые счётчики сессии —\n"];
   [msg appendFormat:@"%@ Перехвачено запросов: %ld\n", (netReq > 0 ? @"✅" : @"⚠️"), (long)netReq];
-  [msg appendFormat:@"Заблокировано исходящих: %ld\n", (long)outBlk];
+  [msg appendFormat:@"Заблокировано исходящих: %ld (голосовых: %ld)\n", (long)outBlk, (long)voiceBlk];
   [msg appendFormat:@"Обработано ответов: %ld\n", (long)parsedResp];
   if (netReq == 0) {
     [msg appendString:@"⚠️ 0 запросов: проверьте, отключён ли Rust MTProto в Debug-меню!\n"];

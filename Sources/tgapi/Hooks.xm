@@ -4,6 +4,7 @@
 
 static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
+static atomic_int_fast64_t sMxVoiceBlockedCount = 0;
 static atomic_int_fast64_t sMxParsedRespCount = 0;
 
 NSInteger mxNetworkRequestsCount(void) {
@@ -11,6 +12,9 @@ NSInteger mxNetworkRequestsCount(void) {
 }
 NSInteger mxOutgoingFilteredCount(void) {
   return (NSInteger)atomic_load(&sMxOutBlockedCount);
+}
+NSInteger mxVoiceBlockedCount(void) {
+  return (NSInteger)atomic_load(&sMxVoiceBlockedCount);
 }
 NSInteger mxParserResponsesCount(void) {
   return (NSInteger)atomic_load(&sMxParsedRespCount);
@@ -197,6 +201,10 @@ static BOOL mxNeedsResponsePatching(void) {
     - (void)addRequest : (MTRequest *)request {
   if (request.fakeData) {
     atomic_fetch_add(&sMxOutBlockedCount, 1);
+    int32_t fid = request.functionID.intValue;
+    if (fid == kMessagesReadMessageContents || fid == kChannelsReadMessageContents) {
+      atomic_fetch_add(&sMxVoiceBlockedCount, 1);
+    }
     @try {
       if (request.completed) {
         NSTimeInterval currentTime = [[NSDate date] timeIntervalSince1970];
