@@ -85,6 +85,122 @@ static NSString *const kMxTweakVersion = @"1.1.0";
 + (NSArray<NSString *> *)ghostSubFeatureKeys;
 @end
 
+@interface MxSearchableLogViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+@property(nonatomic, copy) NSString *emptyMessage;
+@property(nonatomic, strong) NSArray<NSDictionary *> *allItems;
+@property(nonatomic, strong) NSArray<NSDictionary *> *filteredItems;
+@property(nonatomic, copy) void (^clearHandler)(void);
+@property(nonatomic, strong) UITableView *tableView;
+@property(nonatomic, strong) UISearchBar *searchBar;
+@end
+
+@implementation MxSearchableLogViewController
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+  self.filteredItems = self.allItems ?: @[];
+
+  self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+  self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+  self.tableView.dataSource = self;
+  self.tableView.delegate = self;
+  self.tableView.estimatedRowHeight = 52.0;
+
+  self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+  self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+  self.searchBar.placeholder = @"Поиск по записям…";
+  self.searchBar.delegate = self;
+  self.tableView.tableHeaderView = self.searchBar;
+
+  [self.view addSubview:self.tableView];
+  [NSLayoutConstraint activateConstraints:@[
+    [self.tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+    [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+    [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+    [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
+  ]];
+
+  if (self.allItems.count > 0 && self.clearHandler) {
+    __weak typeof(self) weakSelf = self;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:@"Очистить"
+                style:UIBarButtonItemStylePlain
+              primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+                if (weakSelf.clearHandler) weakSelf.clearHandler();
+                weakSelf.allItems = @[];
+                weakSelf.filteredItems = @[];
+                weakSelf.navigationItem.rightBarButtonItem = nil;
+                [weakSelf.tableView reloadData];
+              }]];
+    self.navigationItem.rightBarButtonItem.tintColor = [UIColor systemRedColor];
+  }
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+  NSString *q = [[searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+  if (q.length == 0) {
+    self.filteredItems = self.allItems ?: @[];
+  } else {
+    NSMutableArray *res = [NSMutableArray array];
+    for (NSDictionary *item in self.allItems) {
+      NSString *t = [item[@"title"] ?: @"" lowercaseString];
+      NSString *s = [item[@"subtitle"] ?: @"" lowercaseString];
+      if ([t containsString:q] || [s containsString:q]) {
+        [res addObject:item];
+      }
+    }
+    self.filteredItems = res;
+  }
+  [self.tableView reloadData];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+  [searchBar resignFirstResponder];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+  return MAX((NSInteger)self.filteredItems.count, 1);
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"logCell"];
+  if (!cell) {
+    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"logCell"];
+  }
+  if (self.filteredItems.count == 0) {
+    cell.textLabel.text = self.searchBar.text.length > 0 ? @"Ничего не найдено" : (self.emptyMessage ?: @"Записей нет");
+    cell.detailTextLabel.text = nil;
+    cell.textLabel.font = [UIFont systemFontOfSize:14];
+    cell.textLabel.textColor = [UIColor secondaryLabelColor];
+    cell.textLabel.numberOfLines = 0;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    return cell;
+  }
+  NSDictionary *entry = self.filteredItems[indexPath.row];
+  cell.textLabel.text = entry[@"title"];
+  cell.detailTextLabel.text = entry[@"subtitle"];
+  cell.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+  cell.textLabel.textColor = [UIColor labelColor];
+  cell.textLabel.numberOfLines = 2;
+  cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+  cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+  cell.detailTextLabel.numberOfLines = 0;
+  cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+  return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+  [tableView deselectRowAtIndexPath:indexPath animated:YES];
+  if (self.filteredItems.count == 0) return;
+  NSDictionary *entry = self.filteredItems[indexPath.row];
+  NSString *txt = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
+  UIPasteboard.generalPasteboard.string = txt;
+  MxShowToast(@"Скопировано");
+}
+
+@end
+
 @implementation Mx
 
 - (void)viewDidLoad {
@@ -1735,48 +1851,54 @@ static NSString *const kMxTweakVersion = @"1.1.0";
   }
 }
 
-- (void)showDeletedMessagesLog {
-  NSArray<NSDictionary *> *items = [TLParser allDeletedMessagesLog];
-  NSMutableString *body = [NSMutableString string];
-  if (items.count == 0) {
-    [body appendString:@"Удалённых сообщений пока нет. Убедитесь, что включено сохранение удалённых сообщений."];
+- (void)presentLogScreenWithTitle:(NSString *)title
+                       emptyMessage:(NSString *)emptyMessage
+                              items:(NSArray<NSDictionary *> *)items
+                       clearHandler:(void (^)(void))clearHandler {
+  MxSearchableLogViewController *vc = [[MxSearchableLogViewController alloc] init];
+  vc.title = title;
+  vc.emptyMessage = emptyMessage;
+  vc.allItems = items;
+  vc.clearHandler = clearHandler;
+  if (self.navigationController) {
+    [self.navigationController pushViewController:vc animated:YES];
   } else {
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.dateStyle = NSDateFormatterShortStyle;
-    df.timeStyle = NSDateFormatterShortStyle;
-    NSUInteger limit = MIN(items.count, (NSUInteger)30);
-    for (NSUInteger i = 0; i < limit; i++) {
-      NSDictionary *entry = items[i];
-      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-      [body appendFormat:@"%@ (%@)\n%@\n\n",
-          entry[@"peerName"] ?: @"Чат",
-          [df stringFromDate:dt],
-          entry[@"text"] ?: @""];
-    }
+    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:@"Закрыть"
+                style:UIBarButtonItemStyleDone
+              primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+                [vc dismissViewControllerAnimated:YES completion:nil];
+              }]];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
   }
-  UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Журнал удалений"
-                       message:body
-                preferredStyle:UIAlertControllerStyleAlert];
+}
+
+- (void)showDeletedMessagesLog {
+  NSArray<NSDictionary *> *raw = [TLParser allDeletedMessagesLog];
+  NSDateFormatter *df = [[NSDateFormatter alloc] init];
+  df.dateStyle = NSDateFormatterShortStyle;
+  df.timeStyle = NSDateFormatterShortStyle;
+  NSMutableArray<NSDictionary *> *mapped = [NSMutableArray arrayWithCapacity:raw.count];
+  for (NSDictionary *entry in raw) {
+    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+    NSString *title = [NSString stringWithFormat:@"%@ · %@", entry[@"peerName"] ?: @"Чат", [df stringFromDate:dt]];
+    [mapped addObject:@{@"title": title, @"subtitle": entry[@"text"] ?: @""}];
+  }
   __weak typeof(self) weakSelf = self;
-  if (items.count > 0) {
-    [alert addAction:[UIAlertAction
-                         actionWithTitle:@"Очистить журнал"
-                                   style:UIAlertActionStyleDestructive
-                                 handler:^(UIAlertAction *action) {
-                                   [TLParser clearDeletedMessagesLog];
-                                   if (weakSelf.searchQuery.length > 0) {
-                                     [weakSelf rebuildSearchResults];
-                                     [weakSelf.tableView reloadData];
-                                   } else {
-                                     [weakSelf.tableView
-                                           reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
-                                         withRowAnimation:UITableViewRowAnimationNone];
-                                   }
-                                 }]];
-  }
-  [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-  [self presentViewController:alert animated:YES completion:nil];
+  [self presentLogScreenWithTitle:@"Журнал удалений"
+                     emptyMessage:@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений."
+                            items:mapped
+                     clearHandler:^{
+                       [TLParser clearDeletedMessagesLog];
+                       if (weakSelf.searchQuery.length > 0) {
+                         [weakSelf rebuildSearchResults];
+                         [weakSelf.tableView reloadData];
+                       } else {
+                         [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
+                                           withRowAnimation:UITableViewRowAnimationNone];
+                       }
+                     }];
 }
 
 - (void)showFakeDevicePrompt {
@@ -1878,49 +2000,30 @@ static NSString *const kMxTweakVersion = @"1.1.0";
 }
 
 - (void)showProfileChangesLog {
-  NSArray<NSDictionary *> *changes = [TLParser allProfileChanges];
-  NSMutableString *body = [NSMutableString string];
-  if (changes.count == 0) {
-    [body appendString:@"Изменений пока нет. Включите «Отслеживать профили» и откройте нужные чаты."];
-  } else {
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.dateStyle = NSDateFormatterShortStyle;
-    df.timeStyle = NSDateFormatterShortStyle;
-    NSUInteger limit = MIN(changes.count, (NSUInteger)30);
-    for (NSUInteger i = 0; i < limit; i++) {
-      NSDictionary *entry = changes[i];
-      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-      NSString *name = entry[@"name"] ?: @"?";
-      [body appendFormat:@"%@ (%@)\n%@\n\n", name, [df stringFromDate:dt], entry[@"detail"] ?: @""];
-    }
+  NSArray<NSDictionary *> *raw = [TLParser allProfileChanges];
+  NSDateFormatter *df = [[NSDateFormatter alloc] init];
+  df.dateStyle = NSDateFormatterShortStyle;
+  df.timeStyle = NSDateFormatterShortStyle;
+  NSMutableArray<NSDictionary *> *mapped = [NSMutableArray arrayWithCapacity:raw.count];
+  for (NSDictionary *entry in raw) {
+    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+    NSString *title = [NSString stringWithFormat:@"%@ · %@", entry[@"name"] ?: @"?", [df stringFromDate:dt]];
+    [mapped addObject:@{@"title": title, @"subtitle": entry[@"detail"] ?: @""}];
   }
-
-  UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Журнал изменений профиля"
-                       message:body
-                preferredStyle:UIAlertControllerStyleAlert];
-
   __weak typeof(self) weakSelf = self;
-  if (changes.count > 0) {
-    [alert addAction:[UIAlertAction
-                         actionWithTitle:@"Очистить журнал"
-                                   style:UIAlertActionStyleDestructive
-                                 handler:^(UIAlertAction *action) {
-                                   [TLParser clearProfileChanges];
-                                   if (weakSelf.searchQuery.length > 0) {
-                                     [weakSelf rebuildSearchResults];
-                                     [weakSelf.tableView reloadData];
-                                   } else {
-                                     [weakSelf.tableView
-                                           reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
-                                         withRowAnimation:UITableViewRowAnimationNone];
-                                   }
-                                 }]];
-  }
-  [alert addAction:[UIAlertAction actionWithTitle:@"OK"
-                                            style:UIAlertActionStyleCancel
-                                          handler:nil]];
-  [self presentViewController:alert animated:YES completion:nil];
+  [self presentLogScreenWithTitle:@"Журнал профилей"
+                     emptyMessage:@"Изменений пока нет. Включите «Отслеживать профили» и откройте нужные чаты."
+                            items:mapped
+                     clearHandler:^{
+                       [TLParser clearProfileChanges];
+                       if (weakSelf.searchQuery.length > 0) {
+                         [weakSelf rebuildSearchResults];
+                         [weakSelf.tableView reloadData];
+                       } else {
+                         [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
+                                           withRowAnimation:UITableViewRowAnimationNone];
+                       }
+                     }];
 }
 
 - (void)showCustomStarsPrompt {
