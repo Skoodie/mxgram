@@ -8,8 +8,8 @@
 #define kGetSponsoredMessages -1680673735
 #define kSendScreenshotNotification -1589618665
 // messages.readMessageContents#36a73f77 — sent when TTL/disappearing media or voice is opened
-#define kMessagesReadMessageContents 917472119
-#define kChannelsReadMessageContents -363471816
+#define kMessagesReadMessageContents 916930423
+#define kChannelsReadMessageContents -357180360
 #define kMessagesReadDiscussion -147740172
 #define kMessagesReadEncryptedHistory 2135648666
 // upload.getFile#be5335be / upload.getCdnFile#2000bcc3 — file chunk downloads
