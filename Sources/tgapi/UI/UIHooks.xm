@@ -1065,17 +1065,26 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 }
 
 static UIView *mxProfileRootContainer(UIView *headerView) {
+    UIView *firstVCView = nil;
     UIResponder *r = headerView.nextResponder;
     while (r) {
         if ([r isKindOfClass:[UIViewController class]]) {
+            NSString *clsName = NSStringFromClass([r class]);
             UIView *v = ((UIViewController *)r).view;
             if (v && ![v isKindOfClass:[UIScrollView class]]) {
-                return v;
+                if ([clsName containsString:@"PeerInfoScreen"]) {
+                    return v;
+                }
+                if (!firstVCView &&
+                    ![r isKindOfClass:[UINavigationController class]] &&
+                    ![r isKindOfClass:[UITabBarController class]]) {
+                    firstVCView = v;
+                }
             }
         }
         r = r.nextResponder;
     }
-    return nil;
+    return firstVCView;
 }
 
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
@@ -1144,10 +1153,18 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(button, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : (window ? window.safeAreaInsets.top : 44.0);
-            button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
-                                      topInset + belowNavBar,
-                                      buttonSize, buttonSize);
+            if (window) {
+                CGPoint desired = CGPointMake(
+                    CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
+                    window.safeAreaInsets.top + belowNavBar);
+                CGPoint local = [container convertPoint:desired fromView:nil];
+                button.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+            } else {
+                CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
+                button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
+                                          topInset + belowNavBar,
+                                          buttonSize, buttonSize);
+            }
             updateGhostExceptionButtonAppearance(button, isException);
             [container bringSubviewToFront:button];
         }
@@ -1185,10 +1202,18 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
             CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
-            CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : (window ? window.safeAreaInsets.top : 44.0);
-            infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
-                                       topInset + belowNavBar,
-                                       buttonSize, buttonSize);
+            if (window) {
+                CGPoint desired = CGPointMake(
+                    CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
+                    window.safeAreaInsets.top + belowNavBar);
+                CGPoint local = [container convertPoint:desired fromView:nil];
+                infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+            } else {
+                CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
+                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
+                                           topInset + belowNavBar,
+                                           buttonSize, buttonSize);
+            }
             [container bringSubviewToFront:infoBtn];
         }
     } @catch (NSException *e) {}
