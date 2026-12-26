@@ -264,6 +264,9 @@ static BOOL _mxGestureAttached = NO;
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gr {
     if (gr.state == UIGestureRecognizerStateBegan) showUI();
 }
+- (void)handleBadgeTap:(UITapGestureRecognizer *)gr {
+    if (gr.state == UIGestureRecognizerStateEnded) showUI();
+}
 @end
 static MxGestureTarget *_mxGestureTarget = nil;
 
@@ -699,6 +702,12 @@ static BOOL injectBadgeToNode(ASDisplayNode *textNode, ASDisplayNode *headerNode
             badge.layer.cornerRadius = 4;
             badge.layer.masksToBounds = YES;
             badge.layer.zPosition = 9999;
+            badge.userInteractionEnabled = YES;
+            if (!_mxGestureTarget) _mxGestureTarget = [MxGestureTarget new];
+            UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+                initWithTarget:_mxGestureTarget
+                        action:@selector(handleBadgeTap:)];
+            [badge addGestureRecognizer:tap];
             [headerNode.view addSubview:badge];
         }
         
@@ -908,18 +917,24 @@ static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isExcept
 
 static UIViewController *mxTopViewController(void) {
     UIWindow *win = nil;
+    UIWindow *fallback = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (scene.activationState == UISceneActivationStateForegroundActive &&
             [scene isKindOfClass:[UIWindowScene class]]) {
             for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                if (w.isKeyWindow) { win = w; break; }
+                if (w.windowLevel == UIWindowLevelNormal && !w.hidden && w.rootViewController) {
+                    if (w.isKeyWindow) { win = w; break; }
+                    if (!fallback) fallback = w;
+                }
             }
         }
         if (win) break;
     }
-    if (!win) win = UIApplication.sharedApplication.keyWindow;
+    if (!win) win = fallback ?: UIApplication.sharedApplication.keyWindow;
     UIViewController *vc = win.rootViewController;
-    while (vc.presentedViewController) vc = vc.presentedViewController;
+    while (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) {
+        vc = vc.presentedViewController;
+    }
     return vc;
 }
 
