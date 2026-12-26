@@ -9,13 +9,14 @@ static atomic_int_fast64_t sMxParsedRespCount = 0;
 static NSMutableArray<NSString *> *sRecentFids = nil;
 
 static void mxRecordFunctionID(int32_t fid) {
+  if (fid == kUploadGetFile || fid == kUploadGetCdnFile) return;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{ sRecentFids = [NSMutableArray array]; });
   NSString *entry = [NSString stringWithFormat:@"%d (0x%08x)", fid, (uint32_t)fid];
   @synchronized(sRecentFids) {
-    if ([sRecentFids.firstObject isEqualToString:entry]) return;
+    [sRecentFids removeObject:entry];
     [sRecentFids insertObject:entry atIndex:0];
-    if (sRecentFids.count > 10) [sRecentFids removeLastObject];
+    if (sRecentFids.count > 40) [sRecentFids removeLastObject];
   }
 }
 
