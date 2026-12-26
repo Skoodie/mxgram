@@ -1310,6 +1310,9 @@ class TLParser: NSObject {
                     break
                 }
             }
+            if case let .userProfilePhoto(photoData) = data.photo, photoData.dcId > 0 {
+                info["dcId"] = "\(photoData.dcId)"
+            }
             guard !info.isEmpty else { continue }
             batch[data.id] = info
         }
@@ -1354,12 +1357,24 @@ class TLParser: NSObject {
         return "~2026+"
     }
 
+    private static func regionForDC(_ dc: Int) -> String {
+        switch dc {
+        case 1, 3: return "DC \(dc) · Америка (Майами)"
+        case 2, 4: return "DC \(dc) · Европа / СНГ (Амстердам)"
+        case 5: return "DC 5 · Азия (Сингапур)"
+        default: return "DC \(dc)"
+        }
+    }
+
     @objc static func peerInfoSummary(forId id: NSNumber) -> [String: String] {
         let rawId = id.int64Value
         var out = cachedPeerInfo(forId: id) ?? [String: String]()
         out["id"] = "\(rawId)"
         if let est = estimateRegistrationDate(forUserId: rawId) {
             out["regEstimate"] = est
+        }
+        if let dcStr = out["dcId"], let dc = Int(dcStr) {
+            out["dcRegion"] = regionForDC(dc)
         }
         return out
     }

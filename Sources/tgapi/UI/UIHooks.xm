@@ -954,11 +954,13 @@ static UIViewController *mxTopViewController(void) {
 
     NSString *idStr = summary[@"id"] ?: [NSString stringWithFormat:@"%lld", peerId.longLongValue];
     NSString *regEst = summary[@"regEstimate"];
+    NSString *dcRegion = summary[@"dcRegion"];
 
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];
     if (username.length) [lines addObject:[NSString stringWithFormat:@"@%@", username]];
     if (regEst.length) [lines addObject:[NSString stringWithFormat:@"Регистрация: %@", regEst]];
+    if (dcRegion.length) [lines addObject:[NSString stringWithFormat:@"Дата-центр: %@", dcRegion]];
 
     UIViewController *presenter = mxTopViewController();
     if (!presenter) return;
