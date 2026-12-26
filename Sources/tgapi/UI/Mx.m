@@ -15,23 +15,53 @@
 typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
   GHOST_MODE = 0,
   GHOST_EXCEPTIONS = 1,
-  MISC = 2,
-  FILE_FIXER = 3,
-  FAKE_LOCATION = 4,
-  LANGUAGE = 5,
-  CREDITS = 6,
+  MESSAGES = 2,
+  CONTENT = 3,
+  MEDIA = 4,
+  TOOLS = 5,
+  LANGUAGE = 6,
+  CREDITS = 7,
 };
+
+static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
+
+static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
+  CGFloat size = 29.0;
+  UIGraphicsImageRenderer *renderer =
+      [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
+  return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size, size)
+                                                    cornerRadius:7.0];
+    [bgColor setFill];
+    [path fill];
+
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
+        configurationWithPointSize:15.0
+                            weight:UIImageSymbolWeightSemibold];
+    UIImage *sym = [UIImage systemImageNamed:symbolName withConfiguration:cfg];
+    if (sym) {
+      UIImage *tinted = [sym imageWithTintColor:[UIColor whiteColor]
+                                  renderingMode:UIImageRenderingModeAlwaysOriginal];
+      CGSize s = tinted.size;
+      [tinted drawInRect:CGRectMake((size - s.width) / 2.0,
+                                    (size - s.height) / 2.0, s.width, s.height)];
+    }
+  }];
+}
 
 // Shown in the settings footer and compared against an announcement's
 // target_version. The URLs it is checked against live in Constants.h.
 static NSString *const kMxTweakVersion = @"1.0.0";
 
-@interface Mx ()
+@interface Mx () <UISearchBarDelegate>
 @property(nonatomic, strong) UITableView *tableView;
 @property(nonatomic, strong) NSString *cacheSize;
 @property(nonatomic, strong) UIView *announcementsContainer;
 @property(nonatomic, strong) NSArray *announcementsData;
 @property(nonatomic, assign) BOOL isGhostModeExpanded;
+@property(nonatomic, strong) UISearchBar *searchBar;
+@property(nonatomic, copy) NSString *searchQuery;
+@property(nonatomic, strong) NSArray<NSDictionary *> *filteredRows;
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath;
 - (NSString *)sizeOfUglyFileFixDirectory;
 - (NSString *)downloadBoostSubtitle;
@@ -108,7 +138,11 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 }
 
 - (void)didChangeFakeLocation {
-  NSIndexSet *section = [NSIndexSet indexSetWithIndex:FAKE_LOCATION];
+  if (self.searchQuery.length > 0) {
+    [self.tableView reloadData];
+    return;
+  }
+  NSIndexSet *section = [NSIndexSet indexSetWithIndex:TOOLS];
   [self.tableView reloadSections:section
                 withRowAnimation:UITableViewRowAnimationAutomatic];
 }
@@ -133,41 +167,87 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 }
 
 - (void)setupIconAsHeader {
+  CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, self.tableView.frame.size.width, 120)];
+      initWithFrame:CGRectMake(0, 0, w, 198)];
 
-  // Logo Image
-  NSData *imageData = [[NSData alloc]
-      initWithBase64EncodedString:MXLOGOPNG
-                          options:NSDataBase64DecodingIgnoreUnknownCharacters];
-  UIImageView *iconView =
-      [[UIImageView alloc] initWithImage:[UIImage imageWithData:imageData]];
-  iconView.translatesAutoresizingMaskIntoConstraints = NO;
-  iconView.layer.cornerRadius = 100 / 4;
-  iconView.userInteractionEnabled = YES;
-  iconView.clipsToBounds = YES;
-  iconView.contentMode = UIViewContentModeScaleAspectFill;
-  iconView.tag = 100;
+  // Clean Mx icon badge (replaces anime image)
+  UIView *badgeView = [[UIView alloc] init];
+  badgeView.translatesAutoresizingMaskIntoConstraints = NO;
+  badgeView.layer.cornerRadius = 18;
+  badgeView.clipsToBounds = YES;
+  badgeView.backgroundColor = [UIColor systemBlueColor];
+  badgeView.tag = 100;
 
-  [headerContainer addSubview:iconView];
+  CAGradientLayer *grad = [CAGradientLayer layer];
+  grad.frame = CGRectMake(0, 0, 72, 72);
+  grad.colors = @[
+    (id)[[UIColor colorWithRed:0.04 green:0.52 blue:1.0 alpha:1.0] CGColor],
+    (id)[[UIColor colorWithRed:0.37 green:0.36 blue:0.90 alpha:1.0] CGColor]
+  ];
+  grad.startPoint = CGPointMake(0, 0);
+  grad.endPoint = CGPointMake(1, 1);
+  [badgeView.layer insertSublayer:grad atIndex:0];
 
-  // Announcements container (vertical stack below icon)
+  UILabel *logoText = [[UILabel alloc] init];
+  logoText.translatesAutoresizingMaskIntoConstraints = NO;
+  logoText.text = @"Mx";
+  logoText.textColor = [UIColor whiteColor];
+  logoText.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
+  [badgeView addSubview:logoText];
+
+  UILabel *titleLabel = [[UILabel alloc] init];
+  titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+  titleLabel.text = @"Mx Tweak";
+  titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+  titleLabel.textColor = [UIColor labelColor];
+
+  UILabel *subLabel = [[UILabel alloc] init];
+  subLabel.translatesAutoresizingMaskIntoConstraints = NO;
+  subLabel.text = @"Open Source · Telegram iOS";
+  subLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+  subLabel.textColor = [UIColor secondaryLabelColor];
+
+  self.searchBar = [[UISearchBar alloc] init];
+  self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
+  self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+  self.searchBar.placeholder = @"Поиск по настройкам…";
+  self.searchBar.delegate = self;
+
+  [headerContainer addSubview:badgeView];
+  [headerContainer addSubview:titleLabel];
+  [headerContainer addSubview:subLabel];
+  [headerContainer addSubview:self.searchBar];
+
+  // Announcements container (vertical stack below search bar)
   self.announcementsContainer = [[UIView alloc] init];
   self.announcementsContainer.translatesAutoresizingMaskIntoConstraints = NO;
   self.announcementsContainer.hidden = YES;
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [iconView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor
-                                       constant:10],
-    [iconView.centerXAnchor
-        constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [iconView.widthAnchor constraintEqualToConstant:100],
-    [iconView.heightAnchor constraintEqualToConstant:100],
+    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:12],
+    [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
+    [badgeView.widthAnchor constraintEqualToConstant:72],
+    [badgeView.heightAnchor constraintEqualToConstant:72],
+
+    [logoText.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
+    [logoText.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
+
+    [titleLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:8],
+    [titleLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
+
+    [subLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:2],
+    [subLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
+
+    [self.searchBar.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:8],
+    [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
+    [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
+    [self.searchBar.heightAnchor constraintEqualToConstant:44],
 
     [self.announcementsContainer.topAnchor
-        constraintEqualToAnchor:iconView.bottomAnchor
-                       constant:14],
+        constraintEqualToAnchor:self.searchBar.bottomAnchor
+                       constant:6],
     [self.announcementsContainer.leadingAnchor
         constraintEqualToAnchor:headerContainer.leadingAnchor
                        constant:20],
@@ -177,6 +257,67 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   ]];
 
   self.tableView.tableHeaderView = headerContainer;
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+  self.searchQuery = [searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  [self rebuildSearchResults];
+  [self.tableView reloadData];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+  [searchBar resignFirstResponder];
+}
+
+- (NSArray<NSDictionary *> *)allSearchableEntries {
+  return @[
+    @{@"title": @"Режим невидимки (Ghost Mode)", @"sub": @"Главный тумблер режима невидимки", @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
+    @{@"title": @"Читать при ответе", @"sub": @"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
+    @{@"title": @"Голосовые без отметки", @"sub": @"Слушать голосовые и кружочки без отметки о прослушивании.", @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
+    @{@"title": TGLoc(@"ANTI_REVOKE_TITLE"), @"sub": TGLoc(@"ANTI_REVOKE_SUBTITLE"), @"key": kAntiRevoke, @"icon": @"trash.slash.fill", @"color": [UIColor systemPinkColor]},
+    @{@"title": TGLoc(@"ANTI_EDIT_TITLE"), @"sub": TGLoc(@"ANTI_EDIT_SUBTITLE"), @"key": kAntiEdit, @"icon": @"pencil.slash", @"color": [UIColor systemOrangeColor]},
+    @{@"title": TGLoc(@"ANTI_AUTO_DELETE_TITLE"), @"sub": TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE"), @"key": kAntiAutoDelete, @"icon": @"clock.arrow.circlepath", @"color": [UIColor systemPurpleColor]},
+    @{@"title": TGLoc(@"ANTI_SELF_DESTRUCT_TITLE"), @"sub": TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE"), @"key": kAntiSelfDestruct, @"icon": @"flame.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE"), @"sub": TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE"), @"key": kHideDisappearingLabel, @"icon": @"text.badge.xmark", @"color": [UIColor systemGrayColor]},
+    @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
+    @{@"title": @"Пересылка без автора", @"sub": @"Убирать имя автора при пересылке сообщений и постов.", @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemCyanColor]},
+    @{@"title": TGLoc(@"DISABLE_ALL_ADS_TITLE"), @"sub": TGLoc(@"DISABLE_ALL_ADS_SUBTITLE"), @"key": kDisableAllAds, @"icon": @"nosign", @"color": [UIColor systemRedColor]},
+    @{@"title": @"Показывать контент 18+", @"sub": @"Включает показ материалов деликатного характера на iOS.", @"key": kShowSensitiveContent, @"icon": @"eye.trianglebadge.exclamationmark", @"color": [UIColor systemPinkColor]},
+    @{@"title": @"Скрытые App Store чаты", @"sub": @"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
+    @{@"title": @"Скрыть панель историй", @"sub": @"Убирает полосу историй сверху списка чатов.", @"key": kHideStories, @"icon": @"eye.slash.circle.fill", @"color": [UIColor systemGrayColor]},
+    @{@"title": @"ID и год регистрации", @"sub": @"Добавляет кнопку # в профиле: копирование ID и примерный год создания.", @"key": kShowPeerInfo, @"icon": @"number", @"color": [UIColor systemBlueColor]},
+    @{@"title": @"Отслеживать профили", @"sub": @"Запоминать смену имени, @username и фото пользователей.", @"key": kProfileChangesLog, @"icon": @"person.text.rectangle.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": @"Журнал изменений профиля", @"sub": @"История смены имени, @username и фото", @"action": @"profileLog", @"icon": @"person.crop.circle.badge.clock", @"color": [UIColor systemTealColor]},
+    @{@"title": TGLoc(@"DOWNLOAD_BOOST_TITLE"), @"sub": [self downloadBoostSubtitle], @"action": @"downloadBoost", @"icon": @"arrow.down.circle.fill", @"color": [UIColor systemBlueColor]},
+    @{@"title": TGLoc(@"VIDEO_TO_VOICE_TITLE"), @"sub": TGLoc(@"VIDEO_TO_VOICE_SUBTITLE"), @"key": kVideoToVoice, @"icon": @"waveform.circle.fill", @"color": [UIColor systemIndigoColor]},
+    @{@"title": @"Аудио как голосовое", @"sub": @"Отправлять аудиофайлы как голосовые сообщения.", @"key": kSendAsVoice, @"icon": @"mic.circle.fill", @"color": [UIColor systemPurpleColor]},
+    @{@"title": TGLoc(@"CONFIRM_CALLS_TITLE"), @"sub": TGLoc(@"CONFIRM_CALLS_SUBTITLE"), @"key": kConfirmCalls, @"icon": @"phone.badge.checkmark", @"color": [UIColor systemGreenColor]},
+    @{@"title": TGLoc(@"CUSTOM_STARS_TITLE"), @"sub": [self customStarsSubtitle], @"action": @"customStars", @"icon": @"star.fill", @"color": [UIColor systemYellowColor]},
+    @{@"title": TGLoc(@"FIX_FILE_PICKER_TITLE"), @"sub": TGLoc(@"FIX_FILE_PICKER_SUBTITLE"), @"key": FILE_PICKER_FIX_KEY, @"icon": @"folder.fill.badge.gear", @"color": [UIColor systemBlueColor]},
+    @{@"title": TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE"), @"sub": TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE"), @"action": @"clearCache", @"icon": @"trash.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": TGLoc(@"ENABLE_FAKE_LOCATION_TITLE"), @"sub": TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE"), @"key": FAKE_LOCATION_ENABLED_KEY, @"icon": @"location.fill", @"color": [UIColor systemOrangeColor]},
+    @{@"title": TGLoc(@"SELECT_FAKE_LOCATION_TITLE"), @"sub": @"Выбрать точку на карте", @"action": @"fakeLocation", @"icon": @"map.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": @"Change Language", @"sub": @"Язык интерфейса Mx", @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
+  ];
+}
+
+- (void)rebuildSearchResults {
+  if (self.searchQuery.length == 0) {
+    self.filteredRows = @[];
+    return;
+  }
+  NSString *q = [self.searchQuery lowercaseString];
+  NSMutableArray *res = [NSMutableArray array];
+  for (NSDictionary *item in [self allSearchableEntries]) {
+    NSString *t = [item[@"title"] lowercaseString] ?: @"";
+    NSString *s = [item[@"sub"] lowercaseString] ?: @"";
+    if ([t containsString:q] || [s containsString:q]) {
+      [res addObject:item];
+    }
+  }
+  self.filteredRows = res;
 }
 
 // Returns gradient colors for each announcement type
@@ -447,7 +588,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
             .height +
         14;
   }
-  CGFloat totalHeight = 120 + bannerHeight;
+  CGFloat totalHeight = 198 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -560,24 +701,28 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 #pragma mark - UITableViewDataSource
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-  return 7;
+  if (self.searchQuery.length > 0) return 1;
+  return 8;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView
     numberOfRowsInSection:(NSInteger)section {
+  if (self.searchQuery.length > 0) {
+    return (NSInteger)self.filteredRows.count;
+  }
   switch (section) {
   case GHOST_MODE:
-    return 2 + (self.isGhostModeExpanded ? 19 : 0);
+    return 4 + (self.isGhostModeExpanded ? 19 : 0);
   case GHOST_EXCEPTIONS:
-    // Falls back to a single explanatory row when the list is empty, so the
-    // section never renders as a bare header.
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
-  case MISC:
-    return 23;
-  case FILE_FIXER:
-    return 2;
-  case FAKE_LOCATION:
-    return 2;
+  case MESSAGES:
+    return 8;
+  case CONTENT:
+    return 7;
+  case MEDIA:
+    return 5;
+  case TOOLS:
+    return 5;
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -585,23 +730,26 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   default:
     return 0;
   }
-  return 0;
 }
 
 - (NSString *)tableView:(UITableView *)tableView
     titleForHeaderInSection:(NSInteger)section {
-
+  if (self.searchQuery.length > 0) {
+    return self.filteredRows.count > 0 ? @"Результаты поиска" : @"Ничего не найдено";
+  }
   switch (section) {
   case GHOST_MODE:
     return TGLoc(@"GHOST_MODE_SECTION_HEADER");
   case GHOST_EXCEPTIONS:
     return TGLoc(@"GHOST_EXCEPTIONS_SECTION_HEADER");
-  case MISC:
-    return TGLoc(@"MISC_SECTION_HEADER");
-  case FILE_FIXER:
-    return TGLoc(@"FILE_FIXER_SECTION_HEADER");
-  case FAKE_LOCATION:
-    return TGLoc(@"FAKE_LOCATION_SECTION_HEADER");
+  case MESSAGES:
+    return @"Сообщения и приватность";
+  case CONTENT:
+    return @"Контент, профили и истории";
+  case MEDIA:
+    return @"Медиа, звонки и прочее";
+  case TOOLS:
+    return @"Инструменты и диагностика";
   case LANGUAGE:
     return TGLoc(@"LANGUAGE_SECTION_HEADER");
   case CREDITS:
@@ -609,13 +757,11 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   default:
     return nil;
   }
-  return nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView
     titleForFooterInSection:(NSInteger)section {
-  // Spells out that online status is exempt: account.updateStatus carries no
-  // peer, so it cannot be made visible to one person only.
+  if (self.searchQuery.length > 0) return nil;
   if (section == GHOST_EXCEPTIONS) {
     return TGLoc(@"GHOST_EXCEPTIONS_SECTION_FOOTER");
   }
@@ -648,28 +794,70 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-  UITableViewCell *cell;
+  UITableViewCell *cell = nil;
 
-  if (indexPath.section == GHOST_MODE) {
-    if (indexPath.row == 1) {
+  if (self.searchQuery.length > 0) {
+    NSDictionary *item = self.filteredRows[indexPath.row];
+    NSString *key = item[@"key"];
+    if (key) {
+      cell = [self switchCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(item[@"icon"], item[@"color"]);
+      cell.textLabel.text = item[@"title"];
+      cell.detailTextLabel.text = item[@"sub"];
+      cell.accessoryType = UITableViewCellAccessoryNone;
+      UISwitch *toggle = (UISwitch *)cell.accessoryView;
+      if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
+      toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+      toggle.enabled = YES;
+      objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, key, OBJC_ASSOCIATION_COPY_NONATOMIC);
+      [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+      cell.accessoryView = toggle;
+    } else {
       cell = [self normalCellFromTableView:tableView];
-      cell.textLabel.text = @"Advanced Settings";
-      cell.detailTextLabel.text = self.isGhostModeExpanded ? @"Hide detail settings" : @"Show detail settings";
+      cell.imageView.image = mxBadgedIcon(item[@"icon"], item[@"color"]);
+      cell.textLabel.text = item[@"title"];
+      cell.detailTextLabel.text = item[@"sub"];
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.imageView.image = [UIImage systemImageNamed:@"slider.horizontal.3"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+    }
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    return cell;
+  }
+
+  if (indexPath.section == GHOST_MODE) {
+    NSInteger subCount = self.isGhostModeExpanded ? 19 : 0;
+    if (indexPath.row == 1) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.textLabel.text = TGLoc(@"GHOST_MODE_DETAILS_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"GHOST_MODE_DETAILS_SUBTITLE");
+      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemTealColor]);
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
       return cell;
     }
 
     cell = [self switchCellFromTableView:tableView];
     cell.imageView.image = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
 
     if (indexPath.row == 0) {
-      cell.textLabel.text = @"Ghost Mode";
-      cell.detailTextLabel.text = @"Main toggle for all ghost features";
-      cell.imageView.image = [UIImage systemImageNamed:@"eye.slash.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.imageView.image = mxBadgedIcon(@"theatermasks.fill", [UIColor systemIndigoColor]);
+      cell.textLabel.text = TGLoc(@"GHOST_MODE_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"GHOST_MODE_SUBTITLE");
+    } else if (indexPath.row >= 2 + subCount) {
+      NSInteger extraRow = indexPath.row - (2 + subCount);
+      if (extraRow == 0) {
+        cell.imageView.image = mxBadgedIcon(@"arrowshape.turn.up.left.fill", [UIColor systemIndigoColor]);
+        cell.textLabel.text = @"Читать при ответе";
+        cell.detailTextLabel.text = @"Чат остаётся непрочитанным, пока вы не отправите ответ.";
+      } else {
+        cell.imageView.image = mxBadgedIcon(@"waveform.badge.minus", [UIColor systemIndigoColor]);
+        cell.textLabel.text = @"Голосовые без отметки";
+        cell.detailTextLabel.text = @"Слушать голосовые и кружочки без отметки о прослушивании.";
+      }
     } else {
       NSInteger ghostRow = indexPath.row - 2;
       if (ghostRow == 0) {
@@ -680,75 +868,55 @@ static NSString *const kMxTweakVersion = @"1.0.0";
         cell.detailTextLabel.text = TGLoc(@"DISABLE_TYPING_STATUS_SUBTITLE");
       } else if (ghostRow == 2) {
         cell.textLabel.text = TGLoc(@"DISABLE_RECORDING_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_RECORDING_VIDEO_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_RECORDING_VIDEO_STATUS_SUBTITLE");
       } else if (ghostRow == 3) {
         cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_UPLOADING_VIDEO_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_VIDEO_STATUS_SUBTITLE");
       } else if (ghostRow == 4) {
         cell.textLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_RECORDING_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_VC_MESSAGE_RECORDING_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_RECORDING_STATUS_SUBTITLE");
       } else if (ghostRow == 5) {
         cell.textLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_UPLOADING_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_VC_MESSAGE_UPLOADING_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_VC_MESSAGE_UPLOADING_STATUS_SUBTITLE");
       } else if (ghostRow == 6) {
         cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_PHOTO_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_UPLOADING_PHOTO_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_PHOTO_STATUS_SUBTITLE");
       } else if (ghostRow == 7) {
         cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_FILE_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_UPLOADING_FILE_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_FILE_STATUS_SUBTITLE");
       } else if (ghostRow == 8) {
         cell.textLabel.text = TGLoc(@"DISABLE_CHOOSING_LOCATION_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_CHOOSING_LOCATION_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_CHOOSING_LOCATION_STATUS_SUBTITLE");
       } else if (ghostRow == 9) {
         cell.textLabel.text = TGLoc(@"DISABLE_CHOOSING_CONTACT_TITLE");
         cell.detailTextLabel.text = TGLoc(@"DISABLE_CHOOSING_CONTACT_SUBTITLE");
       } else if (ghostRow == 10) {
         cell.textLabel.text = TGLoc(@"DISABLE_PLAYING_GAME_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_PLAYING_GAME_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_PLAYING_GAME_STATUS_SUBTITLE");
       } else if (ghostRow == 11) {
-        cell.textLabel.text =
-            TGLoc(@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_SUBTITLE");
+        cell.textLabel.text = TGLoc(@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_TITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_RECORDING_ROUND_VIDEO_STATUS_SUBTITLE");
       } else if (ghostRow == 12) {
-        cell.textLabel.text =
-            TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
+        cell.textLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_UPLOADING_ROUND_VIDEO_STATUS_TITLE");
       } else if (ghostRow == 13) {
-        cell.textLabel.text =
-            TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_SUBTITLE");
+        cell.textLabel.text = TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_TITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_SPEAKING_IN_GROUP_CALL_STATUS_SUBTITLE");
       } else if (ghostRow == 14) {
         cell.textLabel.text = TGLoc(@"DISABLE_CHOOSING_STICKER_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_CHOOSING_STICKER_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_CHOOSING_STICKER_STATUS_SUBTITLE");
       } else if (ghostRow == 15) {
         cell.textLabel.text = TGLoc(@"DISABLE_EMOJI_INTERACTION_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_EMOJI_INTERACTION_STATUS_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_EMOJI_INTERACTION_STATUS_SUBTITLE");
       } else if (ghostRow == 16) {
-        cell.textLabel.text =
-            TGLoc(@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_SUBTITLE");
+        cell.textLabel.text = TGLoc(@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_TITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_EMOJI_ACKNOWLEDGEMENT_STATUS_SUBTITLE");
       } else if (ghostRow == 17) {
         cell.textLabel.text = TGLoc(@"DISABLE_MESSAGE_READ_RECEIPT_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_MESSAGE_READ_RECEIPT_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_MESSAGE_READ_RECEIPT_SUBTITLE");
       } else if (ghostRow == 18) {
         cell.textLabel.text = TGLoc(@"DISABLE_STORY_READ_RECEIPT_TITLE");
-        cell.detailTextLabel.text =
-            TGLoc(@"DISABLE_STORY_READ_RECEIPT_SUBTITLE");
+        cell.detailTextLabel.text = TGLoc(@"DISABLE_STORY_READ_RECEIPT_SUBTITLE");
       }
     }
 
@@ -759,6 +927,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 
     NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+    objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self
                   action:@selector(switchChanged:)
         forControlEvents:UIControlEventValueChanged];
@@ -774,94 +943,100 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     cell.accessoryView = nil;
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
-    cell.detailTextLabel.textColor = [UIColor lightGrayColor];
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 
     NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
-
     if (exceptions.count == 0) {
+      cell.imageView.image = mxBadgedIcon(@"eye.slash.fill", [UIColor systemGrayColor]);
       cell.textLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_TITLE");
       cell.detailTextLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_SUBTITLE");
-      cell.imageView.image = [UIImage systemImageNamed:@"person.badge.plus"];
-      cell.imageView.tintColor = [UIColor lightGrayColor];
       cell.accessoryType = UITableViewCellAccessoryNone;
       cell.selectionStyle = UITableViewCellSelectionStyleNone;
       return cell;
     }
 
-    // The store is also mutated from the profile button, so never index it
-    // blindly off a row count captured earlier.
-    if (indexPath.row >= (NSInteger)exceptions.count) return cell;
-
     NSDictionary *entry = exceptions[indexPath.row];
-
-    // Entries added before the name could be read off the wire have nothing but
-    // an ID. Fill them in from the parser cache the first time they are drawn
-    // after that peer has been seen again.
-    if (!((NSString *)entry[kMxGhostExceptionName]).length &&
-        !((NSString *)entry[kMxGhostExceptionUsername]).length) {
-      NSNumber *peerId = entry[kMxGhostExceptionId];
+    NSNumber *peerId = entry[kMxGhostExceptionId];
+    NSString *name = entry[kMxGhostExceptionName];
+    NSString *username = entry[kMxGhostExceptionUsername];
+    if (!name.length && !username.length) {
       NSDictionary *cached = [TLParser cachedPeerInfoForId:peerId];
-      if (cached.count) {
+      if (cached) {
         [MxGhostExceptions addPeerId:peerId.longLongValue
-                                  name:cached[@"name"]
-                              username:cached[@"username"]];
+                                name:cached[@"name"]
+                            username:cached[@"username"]];
         NSArray<NSDictionary *> *refreshed = [MxGhostExceptions all];
-        if (indexPath.row < (NSInteger)refreshed.count) {
-          entry = refreshed[indexPath.row];
-        }
+        if (indexPath.row < (NSInteger)refreshed.count) entry = refreshed[indexPath.row];
       }
     }
 
+    cell.imageView.image = mxBadgedIcon(@"eye.fill", [UIColor systemGreenColor]);
     cell.textLabel.text = [MxGhostExceptions displayNameForEntry:entry];
 
-    NSString *username = entry[kMxGhostExceptionUsername];
-    cell.detailTextLabel.text =
-        username.length ? [@"@" stringByAppendingString:username]
-                        : [NSString stringWithFormat:@"ID %@",
-                                                     entry[kMxGhostExceptionId]];
+    NSString *handle = entry[kMxGhostExceptionUsername];
+    cell.detailTextLabel.text = handle.length
+        ? [NSString stringWithFormat:@"@%@", handle]
+        : [NSString stringWithFormat:@"ID %@", peerId];
 
-    cell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.checkmark"];
-    cell.imageView.tintColor = [UIColor systemGreenColor];
-    // Detail button opens the rename prompt; tapping the row opens the profile.
     cell.accessoryType = UITableViewCellAccessoryDetailDisclosureButton;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 
-  } else if (indexPath.section == MISC) {
-    // Download Speed Boost is a multi-choice row, not a toggle, so it is built
-    // before the shared switch-cell path below.
-    if (indexPath.row == 9) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"DOWNLOAD_BOOST_TITLE");
-      cell.detailTextLabel.text = [self downloadBoostSubtitle];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
-      return cell;
+  } else if (indexPath.section == MESSAGES) {
+    cell = [self switchCellFromTableView:tableView];
+    cell.accessoryType = UITableViewCellAccessoryNone;
+
+    if (indexPath.row == 0) {
+      cell.imageView.image = mxBadgedIcon(@"trash.slash.fill", [UIColor systemPinkColor]);
+      cell.textLabel.text = TGLoc(@"ANTI_REVOKE_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"ANTI_REVOKE_SUBTITLE");
+    } else if (indexPath.row == 1) {
+      cell.imageView.image = mxBadgedIcon(@"pencil.slash", [UIColor systemOrangeColor]);
+      cell.textLabel.text = TGLoc(@"ANTI_EDIT_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"ANTI_EDIT_SUBTITLE");
+    } else if (indexPath.row == 2) {
+      cell.imageView.image = mxBadgedIcon(@"clock.arrow.circlepath", [UIColor systemPurpleColor]);
+      cell.textLabel.text = TGLoc(@"ANTI_AUTO_DELETE_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE");
+    } else if (indexPath.row == 3) {
+      cell.imageView.image = mxBadgedIcon(@"flame.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE");
+    } else if (indexPath.row == 4) {
+      cell.imageView.image = mxBadgedIcon(@"text.badge.xmark", [UIColor systemGrayColor]);
+      cell.textLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE");
+    } else if (indexPath.row == 5) {
+      cell.imageView.image = mxBadgedIcon(@"lock.open.fill", [UIColor systemOrangeColor]);
+      cell.textLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE");
+    } else if (indexPath.row == 6) {
+      cell.imageView.image = mxBadgedIcon(@"arrowshape.turn.up.right.fill", [UIColor systemTealColor]);
+      cell.textLabel.text = @"Пересылка без автора";
+      cell.detailTextLabel.text = @"Убирать имя автора при пересылке сообщений и постов.";
+    } else if (indexPath.row == 7) {
+      cell.imageView.image = mxBadgedIcon(@"camera.fill", [UIColor systemCyanColor]);
+      cell.textLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
     }
 
-    // Custom Stars asks for a number, so it is a disclosure row like the one
-    // above rather than a toggle.
-    if (indexPath.row == 11) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"star.circle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"CUSTOM_STARS_TITLE");
-      cell.detailTextLabel.text = [self customStarsSubtitle];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
-      return cell;
-    }
+    UISwitch *toggle = (UISwitch *)cell.accessoryView;
+    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
+    NSString *switchKey = [self switchKeyForIndexPath:indexPath];
+    toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+    toggle.enabled = YES;
+    objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+    toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
+    cell.accessoryView = toggle;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    return cell;
 
-    if (indexPath.row == 21) {
+  } else if (indexPath.section == CONTENT) {
+    if (indexPath.row == 6) {
       cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.clock"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.imageView.image = mxBadgedIcon(@"person.crop.circle.badge.clock", [UIColor systemTealColor]);
       cell.textLabel.text = @"Журнал изменений профиля";
       NSUInteger count = [TLParser allProfileChanges].count;
       cell.detailTextLabel.text = count > 0
@@ -874,12 +1049,65 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
-    if (indexPath.row == 22) {
+    cell = [self switchCellFromTableView:tableView];
+    cell.accessoryType = UITableViewCellAccessoryNone;
+
+    if (indexPath.row == 0) {
+      cell.imageView.image = mxBadgedIcon(@"nosign", [UIColor systemRedColor]);
+      cell.textLabel.text = TGLoc(@"DISABLE_ALL_ADS_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"DISABLE_ALL_ADS_SUBTITLE");
+    } else if (indexPath.row == 1) {
+      cell.imageView.image = mxBadgedIcon(@"eye.trianglebadge.exclamationmark", [UIColor systemPinkColor]);
+      cell.textLabel.text = @"Показывать контент 18+";
+      cell.detailTextLabel.text = @"Включает показ материалов деликатного характера на iOS.";
+    } else if (indexPath.row == 2) {
+      cell.imageView.image = mxBadgedIcon(@"lock.shield.fill", [UIColor systemOrangeColor]);
+      cell.textLabel.text = @"Скрытые App Store чаты";
+      cell.detailTextLabel.text = @"Открывает каналы и посты, скрытые на iOS правилами App Store.";
+    } else if (indexPath.row == 3) {
+      cell.imageView.image = mxBadgedIcon(@"eye.slash.circle.fill", [UIColor systemGrayColor]);
+      cell.textLabel.text = @"Скрыть панель историй";
+      cell.detailTextLabel.text = @"Убирает полосу историй сверху списка чатов.";
+    } else if (indexPath.row == 4) {
+      cell.imageView.image = mxBadgedIcon(@"number", [UIColor systemBlueColor]);
+      cell.textLabel.text = @"ID и год регистрации";
+      cell.detailTextLabel.text = @"Добавляет кнопку # в профиле: копирование ID и примерный год создания.";
+    } else if (indexPath.row == 5) {
+      cell.imageView.image = mxBadgedIcon(@"person.text.rectangle.fill", [UIColor systemGreenColor]);
+      cell.textLabel.text = @"Отслеживать профили";
+      cell.detailTextLabel.text = @"Запоминать смену имени, @username и фото пользователей.";
+    }
+
+    UISwitch *toggle = (UISwitch *)cell.accessoryView;
+    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
+    NSString *switchKey = [self switchKeyForIndexPath:indexPath];
+    toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+    toggle.enabled = YES;
+    objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+    toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
+    cell.accessoryView = toggle;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    return cell;
+
+  } else if (indexPath.section == MEDIA) {
+    if (indexPath.row == 0) {
       cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"checkmark.shield.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Проверка совместимости";
-      cell.detailTextLabel.text = @"Проверка работы хуков Mx в этой версии Telegram.";
+      cell.imageView.image = mxBadgedIcon(@"arrow.down.circle.fill", [UIColor systemBlueColor]);
+      cell.textLabel.text = TGLoc(@"DOWNLOAD_BOOST_TITLE");
+      cell.detailTextLabel.text = [self downloadBoostSubtitle];
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+    if (indexPath.row == 4) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(@"star.fill", [UIColor systemYellowColor]);
+      cell.textLabel.text = TGLoc(@"CUSTOM_STARS_TITLE");
+      cell.detailTextLabel.text = [self customStarsSubtitle];
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -888,139 +1116,54 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     }
 
     cell = [self switchCellFromTableView:tableView];
-    cell.imageView.image = nil;
     cell.accessoryType = UITableViewCellAccessoryNone;
 
-    if (indexPath.row == 0) {
-      cell.imageView.image = [UIImage systemImageNamed:@"nosign"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"DISABLE_ALL_ADS_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"DISABLE_ALL_ADS_SUBTITLE");
-    } else if (indexPath.row == 1) {
-      cell.imageView.image = [UIImage systemImageNamed:@"lock.open.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE");
-      cell.detailTextLabel.text =
-          TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE");
-    } else if (indexPath.row == 2) {
-      cell.imageView.image = [UIImage systemImageNamed:@"trash.slash.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ANTI_REVOKE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_REVOKE_SUBTITLE");
-    } else if (indexPath.row == 3) {
-      cell.imageView.image =
-          [UIImage systemImageNamed:@"clock.arrow.circlepath"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ANTI_AUTO_DELETE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE");
-    } else if (indexPath.row == 4) {
-      cell.imageView.image = [UIImage systemImageNamed:@"camera.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
-    } else if (indexPath.row == 5) {
-      cell.imageView.image = [UIImage systemImageNamed:@"eye.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE");
-    } else if (indexPath.row == 6) {
-      cell.imageView.image =
-          [UIImage systemImageNamed:@"phone.badge.checkmark"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"CONFIRM_CALLS_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"CONFIRM_CALLS_SUBTITLE");
-    } else if (indexPath.row == 7) {
-      cell.imageView.image = [UIImage systemImageNamed:@"pencil.slash"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ANTI_EDIT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_EDIT_SUBTITLE");
-    } else if (indexPath.row == 8) {
-      cell.imageView.image = [UIImage systemImageNamed:@"text.badge.xmark"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE");
-    } else if (indexPath.row == 10) {
-      cell.imageView.image = [UIImage systemImageNamed:@"waveform.circle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+    if (indexPath.row == 1) {
+      cell.imageView.image = mxBadgedIcon(@"waveform.circle.fill", [UIColor systemIndigoColor]);
       cell.textLabel.text = TGLoc(@"VIDEO_TO_VOICE_TITLE");
       cell.detailTextLabel.text = TGLoc(@"VIDEO_TO_VOICE_SUBTITLE");
-    } else if (indexPath.row == 12) {
-      cell.imageView.image = [UIImage systemImageNamed:@"number.circle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"ID и год регистрации";
-      cell.detailTextLabel.text = @"Добавляет кнопку # в профиле: копирование ID и примерный год создания.";
-    } else if (indexPath.row == 13) {
-      cell.imageView.image = [UIImage systemImageNamed:@"eye.trianglebadge.exclamationmark"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Показывать контент 18+";
-      cell.detailTextLabel.text = @"Включает показ материалов деликатного характера на iOS.";
-    } else if (indexPath.row == 14) {
-      cell.imageView.image = [UIImage systemImageNamed:@"lock.shield.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Скрытые App Store чаты";
-      cell.detailTextLabel.text = @"Открывает каналы и посты, скрытые на iOS правилами App Store.";
-    } else if (indexPath.row == 15) {
-      cell.imageView.image = [UIImage systemImageNamed:@"person.text.rectangle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Отслеживать профили";
-      cell.detailTextLabel.text = @"Запоминать смену имени, @username и фото пользователей.";
-    } else if (indexPath.row == 16) {
-      cell.imageView.image = [UIImage systemImageNamed:@"arrowshape.turn.up.left.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Читать при ответе";
-      cell.detailTextLabel.text = @"Чат остаётся непрочитанным, пока вы не отправите ответ.";
-    } else if (indexPath.row == 17) {
-      cell.imageView.image = [UIImage systemImageNamed:@"waveform.badge.minus"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Голосовые без отметки";
-      cell.detailTextLabel.text = @"Слушать голосовые и кружочки без отметки о прослушивании.";
-    } else if (indexPath.row == 18) {
-      cell.imageView.image = [UIImage systemImageNamed:@"arrowshape.turn.up.right.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Пересылка без автора";
-      cell.detailTextLabel.text = @"Убирать имя автора при пересылке сообщений и постов.";
-    } else if (indexPath.row == 19) {
-      cell.imageView.image = [UIImage systemImageNamed:@"eye.slash.circle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = @"Скрыть панель историй";
-      cell.detailTextLabel.text = @"Убирает полосу историй сверху списка чатов.";
-    } else if (indexPath.row == 20) {
-      cell.imageView.image = [UIImage systemImageNamed:@"mic.circle.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+    } else if (indexPath.row == 2) {
+      cell.imageView.image = mxBadgedIcon(@"mic.circle.fill", [UIColor systemPurpleColor]);
       cell.textLabel.text = @"Аудио как голосовое";
       cell.detailTextLabel.text = @"Отправлять аудиофайлы как голосовые сообщения.";
+    } else if (indexPath.row == 3) {
+      cell.imageView.image = mxBadgedIcon(@"phone.badge.checkmark", [UIColor systemGreenColor]);
+      cell.textLabel.text = TGLoc(@"CONFIRM_CALLS_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"CONFIRM_CALLS_SUBTITLE");
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
-    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) {
-      toggle = [[UISwitch alloc] init];
-    }
-
+    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
     NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-    // Reset on every pass because cells are reused: a row disabled in an
-    // earlier build would otherwise carry that state onto a working row.
     toggle.enabled = YES;
-    [toggle addTarget:self
-                  action:@selector(switchChanged:)
-        forControlEvents:UIControlEventValueChanged];
+    objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
     cell.accessoryView = toggle;
-
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
     return cell;
-  } else if (indexPath.section == FILE_FIXER) {
-    if (indexPath.row == 0) {
+
+  } else if (indexPath.section == TOOLS) {
+    if (indexPath.row == 0 || indexPath.row == 2) {
       cell = [self switchCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"folder.fill.badge.gear"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"FIX_FILE_PICKER_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"FIX_FILE_PICKER_SUBTITLE");
+      cell.accessoryType = UITableViewCellAccessoryNone;
+      if (indexPath.row == 0) {
+        cell.imageView.image = mxBadgedIcon(@"folder.fill.badge.gear", [UIColor systemBlueColor]);
+        cell.textLabel.text = TGLoc(@"FIX_FILE_PICKER_TITLE");
+        cell.detailTextLabel.text = TGLoc(@"FIX_FILE_PICKER_SUBTITLE");
+      } else {
+        cell.imageView.image = mxBadgedIcon(@"location.fill", [UIColor systemOrangeColor]);
+        cell.textLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_TITLE");
+        cell.detailTextLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE");
+      }
       UISwitch *toggle = (UISwitch *)cell.accessoryView;
       if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
       NSString *switchKey = [self switchKeyForIndexPath:indexPath];
       toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+      toggle.enabled = YES;
+      objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
       toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
       cell.accessoryView = toggle;
@@ -1028,62 +1171,53 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.detailTextLabel.numberOfLines = 0;
       return cell;
     }
+
     cell = [self normalCellFromTableView:tableView];
-    cell.textLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");
-    cell.detailTextLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE");
-    cell.imageView.image = [UIImage systemImageNamed:@"trash"];
-    cell.imageView.tintColor = [UIColor redColor];
-    UIActivityIndicatorView *loadingIcon = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-    [loadingIcon startAnimating];
-    cell.accessoryView = loadingIcon;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-      if (!self.cacheSize) self.cacheSize = [self sizeOfUglyFileFixDirectory];
-      dispatch_async(dispatch_get_main_queue(), ^{
-        UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:indexPath];
-        if (currentCell == cell) {
-          UILabel *sizeLabel = [[UILabel alloc] init];
-          sizeLabel.text = self.cacheSize;
-          cell.accessoryView = sizeLabel;
-          [sizeLabel sizeToFit];
-        }
-      });
-    });
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
-    return cell;
-  } else if (indexPath.section == FAKE_LOCATION) {
-    if (indexPath.row == 0) {
-      cell = [self switchCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"location.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
-      cell.textLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE");
-      UISwitch *toggle = (UISwitch *)cell.accessoryView;
-      if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
-      NSString *switchKey = [self switchKeyForIndexPath:indexPath];
-      toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-      [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
-      toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
-      cell.accessoryView = toggle;
-    }
+    cell.accessoryView = nil;
     if (indexPath.row == 1) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = [UIImage systemImageNamed:@"location.fill"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.imageView.image = mxBadgedIcon(@"trash.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");
+      cell.detailTextLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE");
+      UIActivityIndicatorView *loadingIcon = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+      [loadingIcon startAnimating];
+      cell.accessoryView = loadingIcon;
+      dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+        if (!self.cacheSize) self.cacheSize = [self sizeOfUglyFileFixDirectory];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:indexPath];
+          if (currentCell == cell) {
+            UILabel *sizeLabel = [[UILabel alloc] init];
+            sizeLabel.text = self.cacheSize;
+            sizeLabel.textColor = [UIColor secondaryLabelColor];
+            cell.accessoryView = sizeLabel;
+            [sizeLabel sizeToFit];
+          }
+        });
+      });
+    } else if (indexPath.row == 3) {
+      cell.imageView.image = mxBadgedIcon(@"map.fill", [UIColor systemGreenColor]);
       cell.textLabel.text = TGLoc(@"SELECT_FAKE_LOCATION_TITLE");
       NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
       CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
       CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
-      cell.detailTextLabel.text = [NSString stringWithFormat:@"lon :%f\nlat :%f", savedLongitude ?: 0, savedLatitude ?: 0];
+      cell.detailTextLabel.text = [NSString stringWithFormat:@"lon: %.4f · lat: %.4f", savedLongitude ?: 0, savedLatitude ?: 0];
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.row == 4) {
+      cell.imageView.image = mxBadgedIcon(@"checkmark.shield.fill", [UIColor systemGreenColor]);
+      cell.textLabel.text = @"Проверка совместимости";
+      cell.detailTextLabel.text = @"Проверка работы хуков Mx в этой версии Telegram.";
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
+    cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
     return cell;
+
   } else if (indexPath.section == LANGUAGE) {
     cell = [self normalCellFromTableView:tableView];
     cell.textLabel.text = @"Change Language";
     cell.detailTextLabel.text = @"";
-    cell.imageView.image = [UIImage systemImageNamed:@"globe"];
-    cell.imageView.tintColor = [self dynamicColorBW];
+    cell.imageView.image = mxBadgedIcon(@"globe", [UIColor systemBlueColor]);
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     cell.accessoryView = nil;
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
@@ -1091,24 +1225,19 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   } else if (indexPath.section == CREDITS) {
     cell = [self normalCellFromTableView:tableView];
     if (indexPath.row == 0) {
-      cell.textLabel.text = @"Mx Team / m1ronx";
-      cell.detailTextLabel.text = @"Developer";
-      cell.detailTextLabel.textColor = [UIColor lightGrayColor];
-      NSData *imageData = [[NSData alloc] initWithBase64EncodedString:MXLOGOPNG options:NSDataBase64DecodingIgnoreUnknownCharacters];
-      UIImage *rawImage = [UIImage imageWithData:imageData];
-      UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40, 40)];
-      UIImage *thumb = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [rawImage drawInRect:CGRectMake(0, 0, 40, 40)]; }];
-      cell.imageView.image = thumb;
-      cell.imageView.layer.cornerRadius = 8;
-      cell.imageView.layer.masksToBounds = YES;
+      cell.textLabel.text = @"Mx Open Source";
+      cell.detailTextLabel.text = @"m1ronx / tisobaka";
+      cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+      cell.imageView.image = mxBadgedIcon(@"chevron.left.forwardslash.chevron.right", [UIColor systemIndigoColor]);
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
     } else if (indexPath.row == 1) {
       cell.textLabel.text = TGLoc(@"DISCLAIMER");
-      cell.detailTextLabel.text = @"A note from developer";
-      cell.imageView.image = [UIImage systemImageNamed:@"note.text"];
-      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.detailTextLabel.text = @"Примечание разработчика";
+      cell.imageView.image = mxBadgedIcon(@"note.text", [UIColor systemGrayColor]);
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
-      cell.detailTextLabel.textColor = [UIColor lightGrayColor];
+      cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
     }
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
@@ -1124,7 +1253,20 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
   [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
-  if (indexPath.section == GHOST_MODE && indexPath.row == 1) { // Ghost Expansion
+  if (self.searchQuery.length > 0) {
+    NSDictionary *item = self.filteredRows[indexPath.row];
+    NSString *act = item[@"action"];
+    if ([act isEqualToString:@"profileLog"]) [self showProfileChangesLog];
+    else if ([act isEqualToString:@"downloadBoost"]) [self showDownloadBoostSelector];
+    else if ([act isEqualToString:@"customStars"]) [self showCustomStarsPrompt];
+    else if ([act isEqualToString:@"clearCache"]) [self clearFilePickerFixCache];
+    else if ([act isEqualToString:@"fakeLocation"]) [self showLocationSelector];
+    else if ([act isEqualToString:@"compatCheck"]) [self showCompatibilityCheck];
+    else if ([act isEqualToString:@"language"]) [self showLanguageSelector];
+    return;
+  }
+
+  if (indexPath.section == GHOST_MODE && indexPath.row == 1) {
     self.isGhostModeExpanded = !self.isGhostModeExpanded;
     [[NSUserDefaults standardUserDefaults] setBool:self.isGhostModeExpanded
                                             forKey:kGhostDetailsToggle];
@@ -1141,43 +1283,34 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return;
   }
 
-  if (indexPath.section == MISC && indexPath.row == 9) {
-    [self showDownloadBoostSelector];
-    return;
-  }
-
-  if (indexPath.section == MISC && indexPath.row == 11) {
-    [self showCustomStarsPrompt];
-    return;
-  }
-
-  if (indexPath.section == MISC && indexPath.row == 21) {
+  if (indexPath.section == CONTENT && indexPath.row == 6) {
     [self showProfileChangesLog];
     return;
   }
 
-  if (indexPath.section == MISC && indexPath.row == 22) {
-    [self showCompatibilityCheck];
-    return;
-  }
-
-  // Row 1 of File Picker Fix is the "clear cache" action. Without this branch
-  // -clearFilePickerFixCache was never reachable and tapping the row did nothing.
-  if (indexPath.section == FILE_FIXER && indexPath.row == 1) {
-    [self clearFilePickerFixCache];
-    return;
-  }
-
-  if (indexPath.section == FAKE_LOCATION) { // Fake Location
-    if (indexPath.row == 1) {
-      [self showLocationSelector];
-    }
-  }
-
-  if (indexPath.section == LANGUAGE) { // Language
+  if (indexPath.section == MEDIA) {
     if (indexPath.row == 0) {
-      [self showLanguageSelector];
+      [self showDownloadBoostSelector];
+    } else if (indexPath.row == 4) {
+      [self showCustomStarsPrompt];
     }
+    return;
+  }
+
+  if (indexPath.section == TOOLS) {
+    if (indexPath.row == 1) {
+      [self clearFilePickerFixCache];
+    } else if (indexPath.row == 3) {
+      [self showLocationSelector];
+    } else if (indexPath.row == 4) {
+      [self showCompatibilityCheck];
+    }
+    return;
+  }
+
+  if (indexPath.section == LANGUAGE) {
+    [self showLanguageSelector];
+    return;
   }
 
   if (indexPath.section == CREDITS) {
@@ -1331,9 +1464,14 @@ static NSString *const kMxTweakVersion = @"1.0.0";
                                    [[NSUserDefaults standardUserDefaults]
                                        setInteger:level
                                            forKey:kDownloadSpeedBoost];
-                                   [weakSelf.tableView
-                                         reloadSections:[NSIndexSet indexSetWithIndex:MISC]
-                                       withRowAnimation:UITableViewRowAnimationNone];
+                                   if (weakSelf.searchQuery.length > 0) {
+                                     [weakSelf rebuildSearchResults];
+                                     [weakSelf.tableView reloadData];
+                                   } else {
+                                     [weakSelf.tableView
+                                           reloadSections:[NSIndexSet indexSetWithIndex:MEDIA]
+                                         withRowAnimation:UITableViewRowAnimationNone];
+                                   }
                                  }]];
   }
 
@@ -1463,9 +1601,14 @@ static NSString *const kMxTweakVersion = @"1.0.0";
                                    style:UIAlertActionStyleDestructive
                                  handler:^(UIAlertAction *action) {
                                    [TLParser clearProfileChanges];
-                                   [weakSelf.tableView
-                                         reloadSections:[NSIndexSet indexSetWithIndex:MISC]
-                                       withRowAnimation:UITableViewRowAnimationNone];
+                                   if (weakSelf.searchQuery.length > 0) {
+                                     [weakSelf rebuildSearchResults];
+                                     [weakSelf.tableView reloadData];
+                                   } else {
+                                     [weakSelf.tableView
+                                           reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
+                                         withRowAnimation:UITableViewRowAnimationNone];
+                                   }
                                  }]];
   }
   [alert addAction:[UIAlertAction actionWithTitle:@"OK"
@@ -1494,8 +1637,13 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 
   __weak typeof(self) weakSelf = self;
   void (^reload)(void) = ^{
-    [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MISC]
-                      withRowAnimation:UITableViewRowAnimationNone];
+    if (weakSelf.searchQuery.length > 0) {
+      [weakSelf rebuildSearchResults];
+      [weakSelf.tableView reloadData];
+    } else {
+      [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MEDIA]
+                        withRowAnimation:UITableViewRowAnimationNone];
+    }
   };
 
   [alert addAction:[UIAlertAction
@@ -1535,12 +1683,14 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 }
 
 - (void)switchChanged:(UISwitch *)sender {
-  NSInteger adjustedTag = sender.tag - 1000;
-  NSInteger section = adjustedTag / 1000;
-  NSInteger row = adjustedTag % 1000;
-
-  NSIndexPath *indexPath = [NSIndexPath indexPathForRow:row inSection:section];
-  NSString *switchKey = [self switchKeyForIndexPath:indexPath];
+  NSString *switchKey = objc_getAssociatedObject(sender, kMxSwitchKeyAssoc);
+  if (!switchKey) {
+    NSInteger adjustedTag = sender.tag - 1000;
+    NSInteger section = adjustedTag / 1000;
+    NSInteger row = adjustedTag % 1000;
+    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:row inSection:section];
+    switchKey = [self switchKeyForIndexPath:indexPath];
+  }
 
   if (switchKey) {
     if ([switchKey isEqualToString:kGhostModeEnabled] && sender.isOn) {
@@ -1559,12 +1709,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
-    // Names the key each row actually writes — the quickest way to catch a
-    // section/row mapping that has drifted out of step with the labels.
-    mxDiag("switch section=%ld row=%ld key=%{public}@ value=%d",
-             (long)section, (long)row, switchKey, sender.isOn);
-  } else {
-    mxDiag("switch section=%ld row=%ld has NO KEY", (long)section, (long)row);
+    mxDiag("switch key=%{public}@ value=%d", switchKey, sender.isOn);
   }
 }
 
@@ -1591,67 +1736,57 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 }
 
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath {
-  // Sections are matched by enum, never by literal index — adding a section
-  // used to silently shift every mapping below it.
   switch (indexPath.section) {
   case GHOST_MODE: {
     if (indexPath.row == 0) return kGhostModeEnabled;
-    if (indexPath.row < 2) return nil;
-
+    if (indexPath.row == 1) return nil;
+    NSInteger subCount = self.isGhostModeExpanded ? 19 : 0;
+    if (indexPath.row >= 2 + subCount) {
+      NSInteger extraRow = indexPath.row - (2 + subCount);
+      if (extraRow == 0) return kReadOnReply;
+      if (extraRow == 1) return kKeepVoiceUnplayed;
+      return nil;
+    }
     NSInteger ghostRow = indexPath.row - 2;
     NSArray<NSString *> *keys = [Mx ghostSubFeatureKeys];
     if (ghostRow < 0 || ghostRow >= (NSInteger)keys.count) return nil;
     return keys[ghostRow];
   }
-  case MISC:
+  case MESSAGES:
     switch (indexPath.row) {
-    case 0:
-      return kDisableAllAds;
-    case 1:
-      return kDisableForwardRestriction;
-    case 2:
-      return kAntiRevoke;
-    case 3:
-      return kAntiAutoDelete;
-    case 4:
-      return kDisableScreenshotNotification;
-    case 5:
-      return kAntiSelfDestruct;
-    case 6:
-      return kConfirmCalls;
-    case 7:
-      return kAntiEdit;
-    case 8:
-      return kHideDisappearingLabel;
-    case 10:
-      return kVideoToVoice;
-    case 12:
-      return kShowPeerInfo;
-    case 13:
-      return kShowSensitiveContent;
-    case 14:
-      return kShowBlockedChats;
-    case 15:
-      return kProfileChangesLog;
-    case 16:
-      return kReadOnReply;
-    case 17:
-      return kKeepVoiceUnplayed;
-    case 18:
-      return kForwardDropAuthor;
-    case 19:
-      return kHideStories;
-    case 20:
-      return kSendAsVoice;
-    default:
-      // Row 9 is Download Speed Boost, a multi-choice row rather than a switch.
-      return nil;
+    case 0: return kAntiRevoke;
+    case 1: return kAntiEdit;
+    case 2: return kAntiAutoDelete;
+    case 3: return kAntiSelfDestruct;
+    case 4: return kHideDisappearingLabel;
+    case 5: return kDisableForwardRestriction;
+    case 6: return kForwardDropAuthor;
+    case 7: return kDisableScreenshotNotification;
+    default: return nil;
     }
-  case FILE_FIXER:
-    if (indexPath.row == 0) return FILE_PICKER_FIX_KEY;
-    return nil;
-  case FAKE_LOCATION:
-    return FAKE_LOCATION_ENABLED_KEY;
+  case CONTENT:
+    switch (indexPath.row) {
+    case 0: return kDisableAllAds;
+    case 1: return kShowSensitiveContent;
+    case 2: return kShowBlockedChats;
+    case 3: return kHideStories;
+    case 4: return kShowPeerInfo;
+    case 5: return kProfileChangesLog;
+    default: return nil;
+    }
+  case MEDIA:
+    switch (indexPath.row) {
+    case 1: return kVideoToVoice;
+    case 2: return kSendAsVoice;
+    case 3: return kConfirmCalls;
+    default: return nil;
+    }
+  case TOOLS:
+    switch (indexPath.row) {
+    case 0: return FILE_PICKER_FIX_KEY;
+    case 2: return FAKE_LOCATION_ENABLED_KEY;
+    default: return nil;
+    }
   default:
     return nil;
   }
@@ -1786,11 +1921,16 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 
                 // Reload section or row as needed
                 dispatch_async(dispatch_get_main_queue(), ^{
-                  NSIndexSet *section =
-                      [NSIndexSet indexSetWithIndex:FILE_FIXER];
-                  [self.tableView
-                        reloadSections:section
-                      withRowAnimation:UITableViewRowAnimationAutomatic];
+                  if (self.searchQuery.length > 0) {
+                    [self rebuildSearchResults];
+                    [self.tableView reloadData];
+                  } else {
+                    NSIndexSet *section =
+                        [NSIndexSet indexSetWithIndex:TOOLS];
+                    [self.tableView
+                          reloadSections:section
+                        withRowAnimation:UITableViewRowAnimationAutomatic];
+                  }
                 });
               }];
 
@@ -1806,14 +1946,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 }
 
 - (void)dealloc {
-  [[NSNotificationCenter defaultCenter]
-      removeObserver:self
-                name:@"LanguageChangedNotification"
-              object:nil];
-
-  [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                  name:@"MxlocationChanged"
-                                                object:nil];
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 @end
