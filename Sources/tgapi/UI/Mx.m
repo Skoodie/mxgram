@@ -281,7 +281,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     @{@"title": TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE"), @"sub": TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE"), @"key": kHideDisappearingLabel, @"icon": @"text.badge.xmark", @"color": [UIColor systemGrayColor]},
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": @"Пересылка без автора", @"sub": @"Убирать имя автора при пересылке сообщений и постов.", @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
-    @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemCyanColor]},
+    @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
     @{@"title": TGLoc(@"DISABLE_ALL_ADS_TITLE"), @"sub": TGLoc(@"DISABLE_ALL_ADS_SUBTITLE"), @"key": kDisableAllAds, @"icon": @"nosign", @"color": [UIColor systemRedColor]},
     @{@"title": @"Показывать контент 18+", @"sub": @"Включает показ материалов деликатного характера на iOS.", @"key": kShowSensitiveContent, @"icon": @"eye.trianglebadge.exclamationmark", @"color": [UIColor systemPinkColor]},
     @{@"title": @"Скрытые App Store чаты", @"sub": @"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
@@ -1033,7 +1033,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.textLabel.text = @"Пересылка без автора";
       cell.detailTextLabel.text = @"Убирать имя автора при пересылке сообщений и постов.";
     } else if (indexPath.row == 7) {
-      cell.imageView.image = mxBadgedIcon(@"camera.fill", [UIColor systemCyanColor]);
+      cell.imageView.image = mxBadgedIcon(@"camera.fill", [UIColor systemTealColor]);
       cell.textLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
     }
