@@ -309,3 +309,10 @@ void handleReadMessageContents(MTRequest *request, NSData *payload) {
 		request.fakeData = data;
 	}
 }
+
+void handleChannelsReadMessageContents(MTRequest *request, NSData *payload) {
+	if ([[NSUserDefaults standardUserDefaults] boolForKey:kAntiSelfDestruct] ||
+	    [[NSUserDefaults standardUserDefaults] boolForKey:kKeepVoiceUnplayed]) {
+		request.fakeData = boolTrue();
+	}
+}

@@ -165,6 +165,8 @@ static BOOL mxNeedsResponsePatching(void) {
     handleGetSponsoredMessages(self, payload);
     break;
   case kChannelsReadHistory:
+  case kMessagesReadDiscussion:
+  case kMessagesReadEncryptedHistory:
     handleChannelsReadReceipt(self, payload);
     break;
   case kSendScreenshotNotification:
@@ -172,6 +174,9 @@ static BOOL mxNeedsResponsePatching(void) {
     break;
   case kMessagesReadMessageContents:
     handleReadMessageContents(self, payload);
+    break;
+  case kChannelsReadMessageContents:
+    handleChannelsReadMessageContents(self, payload);
     break;
   default:
     break;

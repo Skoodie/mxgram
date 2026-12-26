@@ -71,6 +71,7 @@ void handleGetSponsoredMessages(MTRequest *request, NSData *payload);
 void handleChannelsReadReceipt(MTRequest *request, NSData *payload);
 void handleSendScreenshotNotification(MTRequest *request, NSData *payload);
 void handleReadMessageContents(MTRequest *request, NSData *payload);
+void handleChannelsReadMessageContents(MTRequest *request, NSData *payload);
 void mxMarkPeerReplied(NSData *payload);
 NSInteger mxNetworkRequestsCount(void);
 NSInteger mxOutgoingFilteredCount(void);

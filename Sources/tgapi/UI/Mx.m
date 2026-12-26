@@ -26,21 +26,31 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 
 static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
-  CGFloat size = 29.0;
+  BOOL monochrome = [[NSUserDefaults standardUserDefaults] boolForKey:kMonochromeIcons];
+  CGFloat size = 26.0;
   UIGraphicsImageRenderer *renderer =
       [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
   return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size, size)
-                                                    cornerRadius:7.0];
-    [bgColor setFill];
-    [path fill];
+    if (!monochrome) {
+      UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size, size)
+                                                      cornerRadius:6.0];
+      [bgColor setFill];
+      [path fill];
+    }
 
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
-        configurationWithPointSize:15.0
-                            weight:UIImageSymbolWeightSemibold];
+        configurationWithPointSize:(monochrome ? 16.0 : 13.5)
+                            weight:(monochrome ? UIImageSymbolWeightMedium : UIImageSymbolWeightSemibold)];
     UIImage *sym = [UIImage systemImageNamed:symbolName withConfiguration:cfg];
     if (sym) {
-      UIImage *tinted = [sym imageWithTintColor:[UIColor whiteColor]
+      UIColor *tint = monochrome
+          ? [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+              return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+                  ? [UIColor colorWithWhite:0.72 alpha:1.0]
+                  : [UIColor colorWithWhite:0.25 alpha:1.0];
+            }]
+          : [UIColor whiteColor];
+      UIImage *tinted = [sym imageWithTintColor:tint
                                   renderingMode:UIImageRenderingModeAlwaysOriginal];
       CGSize s = tinted.size;
       [tinted drawInRect:CGRectMake((size - s.width) / 2.0,
@@ -153,6 +163,9 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   self.tableView.delegate = self;
   self.tableView.dataSource = self;
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+  self.tableView.sectionHeaderHeight = 24.0;
+  self.tableView.sectionFooterHeight = 4.0;
+  self.tableView.estimatedRowHeight = 46.0;
 
   [self.view addSubview:self.tableView];
 
@@ -169,18 +182,18 @@ static NSString *const kMxTweakVersion = @"1.0.0";
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 198)];
+      initWithFrame:CGRectMake(0, 0, w, 146)];
 
-  // Clean Mx icon badge (replaces anime image)
+  // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
   badgeView.translatesAutoresizingMaskIntoConstraints = NO;
-  badgeView.layer.cornerRadius = 18;
+  badgeView.layer.cornerRadius = 12;
   badgeView.clipsToBounds = YES;
   badgeView.backgroundColor = [UIColor systemBlueColor];
   badgeView.tag = 100;
 
   CAGradientLayer *grad = [CAGradientLayer layer];
-  grad.frame = CGRectMake(0, 0, 72, 72);
+  grad.frame = CGRectMake(0, 0, 48, 48);
   grad.colors = @[
     (id)[[UIColor colorWithRed:0.04 green:0.52 blue:1.0 alpha:1.0] CGColor],
     (id)[[UIColor colorWithRed:0.37 green:0.36 blue:0.90 alpha:1.0] CGColor]
@@ -193,19 +206,19 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   logoText.translatesAutoresizingMaskIntoConstraints = NO;
   logoText.text = @"Mx";
   logoText.textColor = [UIColor whiteColor];
-  logoText.font = [UIFont systemFontOfSize:30 weight:UIFontWeightBold];
+  logoText.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
   [badgeView addSubview:logoText];
 
   UILabel *titleLabel = [[UILabel alloc] init];
   titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
   titleLabel.text = @"Mx Tweak";
-  titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+  titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
   titleLabel.textColor = [UIColor labelColor];
 
   UILabel *subLabel = [[UILabel alloc] init];
   subLabel.translatesAutoresizingMaskIntoConstraints = NO;
   subLabel.text = @"Open Source · Telegram iOS";
-  subLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+  subLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
   subLabel.textColor = [UIColor secondaryLabelColor];
 
   self.searchBar = [[UISearchBar alloc] init];
@@ -226,28 +239,28 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:12],
+    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:8],
     [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [badgeView.widthAnchor constraintEqualToConstant:72],
-    [badgeView.heightAnchor constraintEqualToConstant:72],
+    [badgeView.widthAnchor constraintEqualToConstant:48],
+    [badgeView.heightAnchor constraintEqualToConstant:48],
 
     [logoText.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoText.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [titleLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:8],
+    [titleLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:5],
     [titleLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
 
-    [subLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:2],
+    [subLabel.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:1],
     [subLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
 
-    [self.searchBar.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:8],
+    [self.searchBar.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:4],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
-    [self.searchBar.heightAnchor constraintEqualToConstant:44],
+    [self.searchBar.heightAnchor constraintEqualToConstant:40],
 
     [self.announcementsContainer.topAnchor
         constraintEqualToAnchor:self.searchBar.bottomAnchor
-                       constant:6],
+                       constant:4],
     [self.announcementsContainer.leadingAnchor
         constraintEqualToAnchor:headerContainer.leadingAnchor
                        constant:20],
@@ -302,6 +315,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     @{@"title": @"Своё устройство", @"sub": @"Подмена названия устройства в сессиях", @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
     @{@"title": @"Экспорт / Импорт настроек", @"sub": @"Перенести настройки через буфер обмена", @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
     @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": @"Чёрно-серые иконки", @"sub": @"Переключить стиль иконок: цветные или чёрно-серые.", @"key": kMonochromeIcons, @"icon": @"circle.lefthalf.filled", @"color": [UIColor systemGrayColor]},
     @{@"title": @"Change Language", @"sub": @"Язык интерфейса Mx", @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
   ];
 }
@@ -591,7 +605,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
             .height +
         14;
   }
-  CGFloat totalHeight = 198 + bannerHeight;
+  CGFloat totalHeight = 146 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -725,7 +739,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   case MEDIA:
     return 5;
   case TOOLS:
-    return 7;
+    return 8;
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -779,7 +793,9 @@ static NSString *const kMxTweakVersion = @"1.0.0";
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"switchCell"];
   }
-
+  switchCell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+  switchCell.detailTextLabel.font = [UIFont systemFontOfSize:11.5];
+  switchCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   return switchCell;
 }
 
@@ -791,7 +807,9 @@ static NSString *const kMxTweakVersion = @"1.0.0";
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"normalCell"];
   }
-
+  normalCell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+  normalCell.detailTextLabel.font = [UIFont systemFontOfSize:11.5];
+  normalCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   return normalCell;
 }
 
@@ -1164,17 +1182,21 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return cell;
 
   } else if (indexPath.section == TOOLS) {
-    if (indexPath.row == 0 || indexPath.row == 2) {
+    if (indexPath.row == 0 || indexPath.row == 2 || indexPath.row == 7) {
       cell = [self switchCellFromTableView:tableView];
       cell.accessoryType = UITableViewCellAccessoryNone;
       if (indexPath.row == 0) {
         cell.imageView.image = mxBadgedIcon(@"folder.fill.badge.gear", [UIColor systemBlueColor]);
         cell.textLabel.text = TGLoc(@"FIX_FILE_PICKER_TITLE");
         cell.detailTextLabel.text = TGLoc(@"FIX_FILE_PICKER_SUBTITLE");
-      } else {
+      } else if (indexPath.row == 2) {
         cell.imageView.image = mxBadgedIcon(@"location.fill", [UIColor systemOrangeColor]);
         cell.textLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_TITLE");
         cell.detailTextLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE");
+      } else {
+        cell.imageView.image = mxBadgedIcon(@"circle.lefthalf.filled", [UIColor systemGrayColor]);
+        cell.textLabel.text = @"Чёрно-серые иконки";
+        cell.detailTextLabel.text = @"Цветные или чёрно-серые иконки меню";
       }
       UISwitch *toggle = (UISwitch *)cell.accessoryView;
       if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
@@ -1904,6 +1926,17 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
     mxDiag("switch key=%{public}@ value=%d", switchKey, sender.isOn);
+
+    if (sender.isOn && [[Mx ghostSubFeatureKeys] containsObject:switchKey]) {
+      if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) {
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kGhostModeEnabled];
+        [self.tableView reloadData];
+      }
+    }
+
+    if ([switchKey isEqualToString:kMonochromeIcons]) {
+      [self.tableView reloadData];
+    }
   }
 }
 
@@ -1979,6 +2012,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     switch (indexPath.row) {
     case 0: return FILE_PICKER_FIX_KEY;
     case 2: return FAKE_LOCATION_ENABLED_KEY;
+    case 7: return kMonochromeIcons;
     default: return nil;
     }
   default:
