@@ -193,6 +193,27 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 	}
 }
 
+static NSMutableSet<NSNumber *> *sRepliedPeers(void) {
+	static NSMutableSet<NSNumber *> *set = nil;
+	static dispatch_once_t onceToken;
+	dispatch_once(&onceToken, ^{ set = [NSMutableSet set]; });
+	return set;
+}
+
+void mxMarkPeerReplied(NSData *payload) {
+	if (![[NSUserDefaults standardUserDefaults] boolForKey:kReadOnReply]) return;
+	if (payload.length < 12) return;
+	int offset = 8; // 4 bytes constructor + 4 bytes flags
+	int64_t peerUserId = 0;
+	read_Input_Peer(payload, &offset, &peerUserId);
+	if (peerUserId != 0) {
+		NSMutableSet *set = sRepliedPeers();
+		@synchronized(set) {
+			[set addObject:@(peerUserId)];
+		}
+	}
+}
+
 void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
 	if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) return;
 
@@ -203,6 +224,18 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
 	read_Input_Peer(payload, &offset, &peerUserId);
 	mxDiag("readHistory peer=%lld", peerUserId);
 	if (isGhostException(peerUserId)) return;
+
+	if ([[NSUserDefaults standardUserDefaults] boolForKey:kReadOnReply] && peerUserId != 0) {
+		NSMutableSet *set = sRepliedPeers();
+		BOOL replied = NO;
+		@synchronized(set) {
+			if ([set containsObject:@(peerUserId)]) {
+				[set removeObject:@(peerUserId)];
+				replied = YES;
+			}
+		}
+		if (replied) return;
+	}
 
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableMessageReadReceipt]) {
 		
@@ -260,7 +293,8 @@ void handleSendScreenshotNotification(MTRequest *request, NSData *payload) {
 // Blocking it prevents the server from starting the deletion timer.
 // The media can be viewed locally without triggering server-side expiry.
 void handleReadMessageContents(MTRequest *request, NSData *payload) {
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kAntiSelfDestruct]) {
+	if ([[NSUserDefaults standardUserDefaults] boolForKey:kAntiSelfDestruct] ||
+	    [[NSUserDefaults standardUserDefaults] boolForKey:kKeepVoiceUnplayed]) {
 		// Return a fake messages.affectedMessages with pts=0, pts_count=0
 		// so the client thinks the request succeeded but nothing actually happens
 		uint8_t header[] = {0x85, 0x91, 0xD1, 0x84}; // messages.affectedMessages#84d19185

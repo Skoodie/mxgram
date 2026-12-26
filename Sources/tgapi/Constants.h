@@ -15,9 +15,11 @@
 #define kUploadGetCdnFile   -1691921240
 
 // Outgoing media sends, rewritten by Video to Voice
+#define kMessagesSendMessage -17526942
 #define kMessagesSendMedia 53536639
 #define kMessagesSendMultiMedia 469278068
 #define kMessagesUploadMedia 345405816
+#define kMessagesForwardMessages 326126204
 
 #define kActionIDTyping 381645902           // .sendMessageTypingAction
 #define kActionIDRecordingVideo -1584933265 // .sendMessageRecordVideoAction
@@ -118,6 +120,11 @@
 
 // Profile Changes Log (name, username, avatar changes)
 #define kProfileChangesLog @"MxProfileChangesLog"
+
+// Read on Reply, Keep Voice Unplayed, Forward Without Author
+#define kReadOnReply @"MxReadOnReply"
+#define kKeepVoiceUnplayed @"MxKeepVoiceUnplayed"
+#define kForwardDropAuthor @"MxForwardDropAuthor"
 
 // The two addresses this tweak reaches out to. Kept here so both the settings
 // screen and the first-run welcome alert open the same channel.

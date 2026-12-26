@@ -47,6 +47,23 @@ static BOOL mxNeedsResponsePatching(void) {
   [payload getBytes:&functionID length:4];
   self.functionID = [NSNumber numberWithInt:functionID];
 
+  if (functionID == kMessagesSendMessage ||
+      functionID == kMessagesSendMedia ||
+      functionID == kMessagesSendMultiMedia) {
+    mxMarkPeerReplied(payload);
+  }
+
+  if (functionID == kMessagesForwardMessages &&
+      [[NSUserDefaults standardUserDefaults] boolForKey:kForwardDropAuthor] &&
+      payload.length >= 8) {
+    NSMutableData *mut = [payload mutableCopy];
+    int32_t flags = 0;
+    [mut getBytes:&flags range:NSMakeRange(4, 4)];
+    flags |= (1 << 11); // drop_author
+    [mut replaceBytesInRange:NSMakeRange(4, 4) withBytes:&flags];
+    payload = mut;
+  }
+
   // Video to Voice: the audio is already extracted and uploading by now, but
   // Telegram described it as a plain document. Give it the voice attribute and
   // the measured waveform before the request goes out — nothing later in the

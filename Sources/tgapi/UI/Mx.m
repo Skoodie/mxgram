@@ -573,7 +573,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     // section never renders as a bare header.
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MISC:
-    return 18;
+    return 21;
   case FILE_FIXER:
     return 2;
   case FAKE_LOCATION:
@@ -858,7 +858,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
-    if (indexPath.row == 16) {
+    if (indexPath.row == 19) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.clock"];
       cell.imageView.tintColor = [self dynamicColorBW];
@@ -874,7 +874,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
-    if (indexPath.row == 17) {
+    if (indexPath.row == 20) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = [UIImage systemImageNamed:@"checkmark.shield.fill"];
       cell.imageView.tintColor = [self dynamicColorBW];
@@ -964,6 +964,21 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.imageView.tintColor = [self dynamicColorBW];
       cell.textLabel.text = @"Отслеживать профили";
       cell.detailTextLabel.text = @"Запоминать смену имени, @username и фото пользователей.";
+    } else if (indexPath.row == 16) {
+      cell.imageView.image = [UIImage systemImageNamed:@"arrowshape.turn.up.left.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Читать при ответе";
+      cell.detailTextLabel.text = @"Чат остаётся непрочитанным, пока вы не отправите ответ.";
+    } else if (indexPath.row == 17) {
+      cell.imageView.image = [UIImage systemImageNamed:@"waveform.badge.minus"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Голосовые без отметки";
+      cell.detailTextLabel.text = @"Слушать голосовые и кружочки без отметки о прослушивании.";
+    } else if (indexPath.row == 18) {
+      cell.imageView.image = [UIImage systemImageNamed:@"arrowshape.turn.up.right.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Пересылка без автора";
+      cell.detailTextLabel.text = @"Убирать имя автора при пересылке сообщений и постов.";
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -1126,12 +1141,12 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return;
   }
 
-  if (indexPath.section == MISC && indexPath.row == 16) {
+  if (indexPath.section == MISC && indexPath.row == 19) {
     [self showProfileChangesLog];
     return;
   }
 
-  if (indexPath.section == MISC && indexPath.row == 17) {
+  if (indexPath.section == MISC && indexPath.row == 20) {
     [self showCompatibilityCheck];
     return;
   }
@@ -1608,6 +1623,12 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return kShowBlockedChats;
     case 15:
       return kProfileChangesLog;
+    case 16:
+      return kReadOnReply;
+    case 17:
+      return kKeepVoiceUnplayed;
+    case 18:
+      return kForwardDropAuthor;
     default:
       // Row 9 is Download Speed Boost, a multi-choice row rather than a switch.
       return nil;
