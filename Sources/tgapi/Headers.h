@@ -15,6 +15,8 @@
 + (NSArray<NSDictionary *> *)profileChangesForPeerId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)allProfileChanges;
 + (void)clearProfileChanges;
++ (NSArray<NSDictionary *> *)allDeletedMessagesLog;
++ (void)clearDeletedMessagesLog;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;
 + (NSString *)getDebugDumpFromNode:(id)node;

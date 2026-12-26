@@ -298,6 +298,9 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     @{@"title": TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE"), @"sub": TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE"), @"action": @"clearCache", @"icon": @"trash.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"ENABLE_FAKE_LOCATION_TITLE"), @"sub": TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE"), @"key": FAKE_LOCATION_ENABLED_KEY, @"icon": @"location.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": TGLoc(@"SELECT_FAKE_LOCATION_TITLE"), @"sub": @"Выбрать точку на карте", @"action": @"fakeLocation", @"icon": @"map.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": @"Журнал удалений", @"sub": @"Все недавно удалённые сообщения", @"action": @"deletedLog", @"icon": @"trash.circle.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": @"Своё устройство", @"sub": @"Подмена названия устройства в сессиях", @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
+    @{@"title": @"Экспорт / Импорт настроек", @"sub": @"Перенести настройки через буфер обмена", @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
     @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": @"Change Language", @"sub": @"Язык интерфейса Mx", @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
   ];
@@ -716,13 +719,13 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 8;
+    return 9;
   case CONTENT:
     return 7;
   case MEDIA:
     return 5;
   case TOOLS:
-    return 5;
+    return 7;
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -983,6 +986,21 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return cell;
 
   } else if (indexPath.section == MESSAGES) {
+    if (indexPath.row == 8) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(@"trash.circle.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = @"Журнал удалений";
+      NSUInteger count = [TLParser allDeletedMessagesLog].count;
+      cell.detailTextLabel.text = count > 0
+          ? [NSString stringWithFormat:@"Записей: %lu", (unsigned long)count]
+          : @"Список недавно удалённых сообщений";
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+
     cell = [self switchCellFromTableView:tableView];
     cell.accessoryType = UITableViewCellAccessoryNone;
 
@@ -1203,6 +1221,18 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.detailTextLabel.text = [NSString stringWithFormat:@"lon: %.4f · lat: %.4f", savedLongitude ?: 0, savedLatitude ?: 0];
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.row == 4) {
+      cell.imageView.image = mxBadgedIcon(@"iphone", [UIColor systemIndigoColor]);
+      cell.textLabel.text = @"Своё устройство";
+      BOOL devOn = [[NSUserDefaults standardUserDefaults] boolForKey:kFakeDeviceEnabled];
+      NSString *devName = [[NSUserDefaults standardUserDefaults] stringForKey:kFakeDeviceName];
+      cell.detailTextLabel.text = (devOn && devName.length) ? devName : @"Выкл (оригинальное устройство)";
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.row == 5) {
+      cell.imageView.image = mxBadgedIcon(@"square.and.arrow.up.on.square.fill", [UIColor systemTealColor]);
+      cell.textLabel.text = @"Экспорт / Импорт настроек";
+      cell.detailTextLabel.text = @"Сохранить или загрузить JSON через буфер обмена";
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.row == 6) {
       cell.imageView.image = mxBadgedIcon(@"checkmark.shield.fill", [UIColor systemGreenColor]);
       cell.textLabel.text = @"Проверка совместимости";
       cell.detailTextLabel.text = @"Проверка работы хуков Mx в этой версии Telegram.";
@@ -1257,6 +1287,9 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     NSDictionary *item = self.filteredRows[indexPath.row];
     NSString *act = item[@"action"];
     if ([act isEqualToString:@"profileLog"]) [self showProfileChangesLog];
+    else if ([act isEqualToString:@"deletedLog"]) [self showDeletedMessagesLog];
+    else if ([act isEqualToString:@"fakeDevice"]) [self showFakeDevicePrompt];
+    else if ([act isEqualToString:@"backupSettings"]) [self showSettingsBackupMenu];
     else if ([act isEqualToString:@"downloadBoost"]) [self showDownloadBoostSelector];
     else if ([act isEqualToString:@"customStars"]) [self showCustomStarsPrompt];
     else if ([act isEqualToString:@"clearCache"]) [self clearFilePickerFixCache];
@@ -1283,6 +1316,11 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return;
   }
 
+  if (indexPath.section == MESSAGES && indexPath.row == 8) {
+    [self showDeletedMessagesLog];
+    return;
+  }
+
   if (indexPath.section == CONTENT && indexPath.row == 6) {
     [self showProfileChangesLog];
     return;
@@ -1303,6 +1341,10 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     } else if (indexPath.row == 3) {
       [self showLocationSelector];
     } else if (indexPath.row == 4) {
+      [self showFakeDevicePrompt];
+    } else if (indexPath.row == 5) {
+      [self showSettingsBackupMenu];
+    } else if (indexPath.row == 6) {
       [self showCompatibilityCheck];
     }
     return;
@@ -1579,6 +1621,148 @@ static NSString *const kMxTweakVersion = @"1.0.0";
                                             style:UIAlertActionStyleCancel
                                           handler:nil]];
   [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showDeletedMessagesLog {
+  NSArray<NSDictionary *> *items = [TLParser allDeletedMessagesLog];
+  NSMutableString *body = [NSMutableString string];
+  if (items.count == 0) {
+    [body appendString:@"Удалённых сообщений пока нет. Убедитесь, что включено сохранение удалённых сообщений."];
+  } else {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateStyle = NSDateFormatterShortStyle;
+    df.timeStyle = NSDateFormatterShortStyle;
+    NSUInteger limit = MIN(items.count, (NSUInteger)30);
+    for (NSUInteger i = 0; i < limit; i++) {
+      NSDictionary *entry = items[i];
+      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+      [body appendFormat:@"%@ (%@)\n%@\n\n",
+          entry[@"peerName"] ?: @"Чат",
+          [df stringFromDate:dt],
+          entry[@"text"] ?: @""];
+    }
+  }
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:@"Журнал удалений"
+                       message:body
+                preferredStyle:UIAlertControllerStyleAlert];
+  __weak typeof(self) weakSelf = self;
+  if (items.count > 0) {
+    [alert addAction:[UIAlertAction
+                         actionWithTitle:@"Очистить журнал"
+                                   style:UIAlertActionStyleDestructive
+                                 handler:^(UIAlertAction *action) {
+                                   [TLParser clearDeletedMessagesLog];
+                                   if (weakSelf.searchQuery.length > 0) {
+                                     [weakSelf rebuildSearchResults];
+                                     [weakSelf.tableView reloadData];
+                                   } else {
+                                     [weakSelf.tableView
+                                           reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
+                                         withRowAnimation:UITableViewRowAnimationNone];
+                                   }
+                                 }]];
+  }
+  [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showFakeDevicePrompt {
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:@"Своё устройство"
+                       message:@"Введите модель устройства для списка «Активные сессии» (оставьте пустым для отключения). Нужен перезапуск."
+                preferredStyle:UIAlertControllerStyleAlert];
+  [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+    field.placeholder = @"iPhone 17 Pro";
+    if ([defaults boolForKey:kFakeDeviceEnabled]) {
+      field.text = [defaults stringForKey:kFakeDeviceName];
+    }
+  }];
+  __weak typeof(self) weakSelf = self;
+  [alert addAction:[UIAlertAction
+                       actionWithTitle:TGLoc(@"SAVE")
+                                 style:UIAlertActionStyleDefault
+                               handler:^(UIAlertAction *action) {
+                                 NSString *txt = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                                 if (txt.length == 0) {
+                                   [defaults setBool:NO forKey:kFakeDeviceEnabled];
+                                 } else {
+                                   [defaults setObject:txt forKey:kFakeDeviceName];
+                                   [defaults setBool:YES forKey:kFakeDeviceEnabled];
+                                 }
+                                 if (weakSelf.searchQuery.length > 0) {
+                                   [weakSelf rebuildSearchResults];
+                                   [weakSelf.tableView reloadData];
+                                 } else {
+                                   [weakSelf.tableView
+                                         reloadSections:[NSIndexSet indexSetWithIndex:TOOLS]
+                                       withRowAnimation:UITableViewRowAnimationNone];
+                                 }
+                               }]];
+  [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+  [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showSettingsBackupMenu {
+  UIAlertController *sheet = [UIAlertController
+      alertControllerWithTitle:@"Экспорт / Импорт настроек"
+                       message:@"Настройки сохраняются в JSON через буфер обмена"
+                preferredStyle:UIAlertControllerStyleActionSheet];
+  __weak typeof(self) weakSelf = self;
+
+  [sheet addAction:[UIAlertAction
+                       actionWithTitle:@"Скопировать настройки (Экспорт)"
+                                 style:UIAlertActionStyleDefault
+                               handler:^(UIAlertAction *action) {
+                                 NSDictionary *all = [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
+                                 NSMutableDictionary *exp = [NSMutableDictionary dictionary];
+                                 for (NSString *k in all) {
+                                   if ([k hasPrefix:@"Mx"] || [k hasPrefix:@"disable"]) {
+                                     if ([k isEqualToString:@"MxProfileSnapshots"] ||
+                                         [k isEqualToString:@"MxProfileChanges"] ||
+                                         [k isEqualToString:@"MxDeletedMessagesLog"] ||
+                                         [k isEqualToString:@"MxDeletedMsgIds"] ||
+                                         [k isEqualToString:@"MxEditHistory"]) {
+                                       continue;
+                                     }
+                                     exp[k] = all[k];
+                                   }
+                                 }
+                                 NSData *json = [NSJSONSerialization dataWithJSONObject:exp options:NSJSONWritingPrettyPrinted error:nil];
+                                 if (json) {
+                                   UIPasteboard.generalPasteboard.string = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+                                 }
+                               }]];
+
+  [sheet addAction:[UIAlertAction
+                       actionWithTitle:@"Вставить из буфера (Импорт)"
+                                 style:UIAlertActionStyleDefault
+                               handler:^(UIAlertAction *action) {
+                                 NSString *raw = UIPasteboard.generalPasteboard.string;
+                                 NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
+                                 NSDictionary *dict = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                                 if (![dict isKindOfClass:[NSDictionary class]]) {
+                                   UIAlertController *err = [UIAlertController alertControllerWithTitle:@"Ошибка" message:@"В буфере обмена нет корректного JSON с настройками Mx." preferredStyle:UIAlertControllerStyleAlert];
+                                   [err addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                                   [weakSelf presentViewController:err animated:YES completion:nil];
+                                   return;
+                                 }
+                                 NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+                                 for (NSString *k in dict) {
+                                   if ([k hasPrefix:@"Mx"] || [k hasPrefix:@"disable"]) {
+                                     [defaults setObject:dict[k] forKey:k];
+                                   }
+                                 }
+                                 [defaults synchronize];
+                                 [weakSelf rebuildSearchResults];
+                                 [weakSelf.tableView reloadData];
+                               }]];
+
+  [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+  sheet.popoverPresentationController.sourceView = self.tableView;
+  sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.tableView.bounds), CGRectGetMidY(self.tableView.bounds), 1, 1);
+  [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)showProfileChangesLog {

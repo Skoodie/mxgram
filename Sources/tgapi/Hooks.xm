@@ -81,6 +81,40 @@ static BOOL mxNeedsResponsePatching(void) {
     payload = mut;
   }
 
+  // Fake Device Name: invokeWithLayer#da9b0d0d (-627372787) -> initConnection#c1cd5ea9 (-1043505495)
+  if (functionID == -627372787 &&
+      [[NSUserDefaults standardUserDefaults] boolForKey:kFakeDeviceEnabled] &&
+      payload.length > 24) {
+    NSString *fakeDev = [[NSUserDefaults standardUserDefaults] stringForKey:kFakeDeviceName];
+    if (fakeDev.length > 0 && fakeDev.length < 200) {
+      int32_t innerCtor = 0;
+      [payload getBytes:&innerCtor range:NSMakeRange(8, 4)];
+      if (innerCtor == -1043505495) {
+        // initConnection: ctor(4) + flags(4) + api_id(4) = offset 20 in invokeWithLayer
+        NSUInteger strOff = 20;
+        const uint8_t *b = (const uint8_t *)payload.bytes;
+        uint8_t first = b[strOff];
+        if (first < 0xFE) {
+          NSUInteger oldTotal = ((1 + first) + 3) & ~3;
+          if (strOff + oldTotal <= payload.length) {
+            NSData *utf8 = [fakeDev dataUsingEncoding:NSUTF8StringEncoding];
+            if (utf8.length > 0 && utf8.length < 254) {
+              NSMutableData *newPayload = [NSMutableData dataWithData:[payload subdataWithRange:NSMakeRange(0, strOff)]];
+              uint8_t newLenByte = (uint8_t)utf8.length;
+              [newPayload appendBytes:&newLenByte length:1];
+              [newPayload appendData:utf8];
+              NSUInteger pad = (4 - ((1 + utf8.length) % 4)) % 4;
+              uint8_t zeros[4] = {0, 0, 0, 0};
+              if (pad > 0) [newPayload appendBytes:zeros length:pad];
+              [newPayload appendData:[payload subdataWithRange:NSMakeRange(strOff + oldTotal, payload.length - (strOff + oldTotal))]];
+              payload = newPayload;
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Video to Voice: the audio is already extracted and uploading by now, but
   // Telegram described it as a plain document. Give it the voice attribute and
   // the measured waveform before the request goes out — nothing later in the

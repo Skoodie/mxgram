@@ -126,6 +126,10 @@
 #define kKeepVoiceUnplayed @"MxKeepVoiceUnplayed"
 #define kForwardDropAuthor @"MxForwardDropAuthor"
 
+// Fake Device Name in Active Sessions
+#define kFakeDeviceEnabled @"MxFakeDeviceEnabled"
+#define kFakeDeviceName @"MxFakeDeviceName"
+
 // The two addresses this tweak reaches out to. Kept here so both the settings
 // screen and the first-run welcome alert open the same channel.
 #define kMxChannelURL @"https://t.me/m1ronx"

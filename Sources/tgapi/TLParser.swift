@@ -59,6 +59,56 @@ class TLParser: NSObject {
             }
             UserDefaults.standard.set(saved, forKey: udKey)
         }
+        recordDeletedLogEntry(id: id, peer: peer)
+    }
+
+    private static let kDeletedLogKey = "MxDeletedMessagesLog"
+    private static var _msgTextSnapshots = [String: String]()
+
+    private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String) {
+        guard id != 0, !text.isEmpty else { return }
+        deletedQueue.async(flags: .barrier) {
+            _msgTextSnapshots["\(peer):\(id)"] = text
+            if _msgTextSnapshots.count > 2000 {
+                for k in _msgTextSnapshots.keys.prefix(400) {
+                    _msgTextSnapshots.removeValue(forKey: k)
+                }
+            }
+        }
+    }
+
+    private static func recordDeletedLogEntry(id: Int32, peer: Int64) {
+        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") else { return }
+        let cachedText: String? = deletedQueue.sync {
+            return _msgTextSnapshots["\(peer):\(id)"] ?? _msgTextSnapshots["0:\(id)"]
+        }
+        let info = cachedPeerInfo(forId: NSNumber(value: peer))
+        let peerName = info?["name"] ?? (peer != 0 ? "ID \(peer)" : "Личный чат")
+        let entry: [String: Any] = [
+            "id": id,
+            "peer": peer,
+            "peerName": peerName,
+            "text": cachedText ?? "(медиа или текст не успел кэшироваться)",
+            "ts": Date().timeIntervalSince1970
+        ]
+        deletedQueue.async(flags: .barrier) {
+            var log = (UserDefaults.standard.array(forKey: kDeletedLogKey) as? [[String: Any]]) ?? []
+            log.insert(entry, at: 0)
+            if log.count > 200 { log = Array(log.prefix(200)) }
+            UserDefaults.standard.set(log, forKey: kDeletedLogKey)
+        }
+    }
+
+    @objc static func allDeletedMessagesLog() -> [[String: Any]] {
+        return deletedQueue.sync {
+            return (UserDefaults.standard.array(forKey: kDeletedLogKey) as? [[String: Any]]) ?? []
+        }
+    }
+
+    @objc static func clearDeletedMessagesLog() {
+        deletedQueue.async(flags: .barrier) {
+            UserDefaults.standard.removeObject(forKey: kDeletedLogKey)
+        }
     }
 
     /// Whether a message was revoked — the id must have been deleted from *this*
@@ -472,6 +522,9 @@ class TLParser: NSObject {
     /// missing them meant Anti-Edit never recorded anything in the very case it
     /// exists for. `out` sits at flags bit 1 in every one of these forms.
     private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64) {
+        if UserDefaults.standard.bool(forKey: "MxAntiRevoke") {
+            cacheMessageSnapshot(id: id, peer: peer, text: text)
+        }
         guard isAntiEditEnabled else { return }
         guard id != 0, !text.isEmpty else { return }
         guard (Int(flags) & Int(1 << 1)) == 0 else { return }
