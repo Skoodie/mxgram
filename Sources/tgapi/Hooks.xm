@@ -1,5 +1,20 @@
 #import "Headers.h"
+#include <stdatomic.h>
 #include <zlib.h>
+
+static atomic_int_fast64_t sMxNetReqCount = 0;
+static atomic_int_fast64_t sMxOutBlockedCount = 0;
+static atomic_int_fast64_t sMxParsedRespCount = 0;
+
+NSInteger mxNetworkRequestsCount(void) {
+  return (NSInteger)atomic_load(&sMxNetReqCount);
+}
+NSInteger mxOutgoingFilteredCount(void) {
+  return (NSInteger)atomic_load(&sMxOutBlockedCount);
+}
+NSInteger mxParserResponsesCount(void) {
+  return (NSInteger)atomic_load(&sMxParsedRespCount);
+}
 
 // Forward declaration — defined later in this file, used inside hooked_block
 static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
@@ -47,6 +62,7 @@ static BOOL mxNeedsResponsePatching(void) {
   int32_t functionID;
   [payload getBytes:&functionID length:4];
   self.functionID = [NSNumber numberWithInt:functionID];
+  atomic_fetch_add(&sMxNetReqCount, 1);
 
   if (functionID == kMessagesSendMessage ||
       functionID == kMessagesSendMedia ||
@@ -83,6 +99,7 @@ static BOOL mxNeedsResponsePatching(void) {
     NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
     NSData *parsed =
         [TLParser handleResponse:uncompressed functionID:functionIDNumber];
+    atomic_fetch_add(&sMxParsedRespCount, 1);
     NSData *toUse = parsed ?: uncompressed;
 
     // Strip noforwards from request responses (messages.getHistory, etc.)
@@ -140,6 +157,7 @@ static BOOL mxNeedsResponsePatching(void) {
 
     - (void)addRequest : (MTRequest *)request {
   if (request.fakeData) {
+    atomic_fetch_add(&sMxOutBlockedCount, 1);
     @try {
       if (request.completed) {
         NSTimeInterval currentTime = [[NSDate date] timeIntervalSince1970];

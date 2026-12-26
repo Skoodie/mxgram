@@ -1524,6 +1524,9 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   NSNumber *ownId = [TLParser getCurrentUserId];
   NSUInteger profileChangesCount = [TLParser allProfileChanges].count;
   NSUInteger ghostExCount = [MxGhostExceptions all].count;
+  NSInteger netReq = mxNetworkRequestsCount();
+  NSInteger outBlk = mxOutgoingFilteredCount();
+  NSInteger parsedResp = mxParserResponsesCount();
 
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
   BOOL ghostOn = [d boolForKey:kGhostModeEnabled];
@@ -1547,7 +1550,14 @@ static NSString *const kMxTweakVersion = @"1.0.0";
   [msg appendFormat:@"%@ ChatControllerImpl (чат)\n", mark(okChatCtrl)];
   [msg appendFormat:@"%@ StoryItemSetContainer (истории)\n\n", mark(okStory)];
 
-  [msg appendString:@"— Состояние —\n"];
+  [msg appendString:@"— Живые счётчики сессии —\n"];
+  [msg appendFormat:@"%@ Перехвачено запросов: %ld\n", (netReq > 0 ? @"✅" : @"⚠️"), (long)netReq];
+  [msg appendFormat:@"Заблокировано исходящих: %ld\n", (long)outBlk];
+  [msg appendFormat:@"Обработано ответов: %ld\n", (long)parsedResp];
+  if (netReq == 0) {
+    [msg appendString:@"⚠️ 0 запросов: проверьте, отключён ли Rust MTProto в Debug-меню!\n"];
+  }
+  [msg appendString:@"\n— Состояние —\n"];
   [msg appendFormat:@"%@ Свой User ID: %@\n", mark(ownId != nil), ownId ? ownId.stringValue : @"не определён"];
   [msg appendFormat:@"Исключений призрака: %lu\n", (unsigned long)ghostExCount];
   [msg appendFormat:@"Записей лога профилей: %lu\n", (unsigned long)profileChangesCount];
