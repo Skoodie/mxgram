@@ -2173,14 +2173,14 @@ class TLParser: NSObject {
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
                 let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
                 if p.changed || changedUpdates {
-                    newResult = Api.updates.Difference.difference(Api.updates.Difference.Cons_difference(newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, state: data.state))
+                    newResult = Api.updates.Difference.difference(Api.updates.Difference.Cons_difference(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, state: data.state))
                     modified = true
                 }
             case let .differenceSlice(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
                 let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
                 if p.changed || changedUpdates {
-                    newResult = Api.updates.Difference.differenceSlice(Api.updates.Difference.Cons_differenceSlice(newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, intermediateState: data.intermediateState))
+                    newResult = Api.updates.Difference.differenceSlice(Api.updates.Difference.Cons_differenceSlice(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, intermediateState: data.intermediateState))
                     modified = true
                 }
             default:
