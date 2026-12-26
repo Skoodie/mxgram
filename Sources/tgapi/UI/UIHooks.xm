@@ -1069,11 +1069,13 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     while (r) {
         if ([r isKindOfClass:[UIViewController class]]) {
             UIView *v = ((UIViewController *)r).view;
-            if (v) return v;
+            if (v && ![v isKindOfClass:[UIScrollView class]]) {
+                return v;
+            }
         }
         r = r.nextResponder;
     }
-    return headerView.superview ?: headerView;
+    return nil;
 }
 
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
@@ -1088,6 +1090,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         UIView *headerView = headerNode.view;
         if (!headerView) return;
         UIView *container = mxProfileRootContainer(headerView);
+        if (!container) return;
 
         UIButton *staleEye = (UIButton *)[headerView viewWithTag:kMxGhostExceptionButtonTag];
         if (staleEye && staleEye.superview != container) [staleEye removeFromSuperview];
