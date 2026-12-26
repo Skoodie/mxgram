@@ -54,9 +54,17 @@ bool shouldFixFilePicker() {
     NSString *destinationPath = [ourPath stringByAppendingPathComponent:fileName];
     NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
     
-    [manager moveItemAtURL:url toURL:destinationURL error:nil];
+    BOOL accessed = [url startAccessingSecurityScopedResource];
+    NSError *copyErr = nil;
+    BOOL ok = [manager copyItemAtURL:url toURL:destinationURL error:&copyErr];
+    if (!ok) {
+        ok = [manager moveItemAtURL:url toURL:destinationURL error:nil];
+    }
+    if (accessed) {
+        [url stopAccessingSecurityScopedResource];
+    }
     
-    %orig(picker, destinationURL);
+    %orig(picker, ok ? destinationURL : url);
 }
 
 - (void)documentPicker:(id)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -85,8 +93,15 @@ bool shouldFixFilePicker() {
             NSString *destinationPath = [ourPath stringByAppendingPathComponent:fileName];
             NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
 			
-            [manager moveItemAtURL:url toURL:destinationURL error:nil];
-            [newURLs addObject:destinationURL];
+            BOOL accessed = [url startAccessingSecurityScopedResource];
+            BOOL ok = [manager copyItemAtURL:url toURL:destinationURL error:nil];
+            if (!ok) {
+                ok = [manager moveItemAtURL:url toURL:destinationURL error:nil];
+            }
+            if (accessed) {
+                [url stopAccessingSecurityScopedResource];
+            }
+            [newURLs addObject:(ok ? destinationURL : url)];
         }
     }
 	
@@ -129,6 +144,7 @@ static void initFileHooks() {
 
 		int numClasses = objc_getClassList(NULL, 0);
 		Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * numClasses);
+		if (!classes) return;
 		numClasses = objc_getClassList(classes, numClasses);
 		
 		Class DocumentPickerViewController = Nil;

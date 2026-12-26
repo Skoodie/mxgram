@@ -46,7 +46,12 @@ bool shouldFakeLocation() {
 }
 
 - (void)setupTimer {
-	
+	if (!NSThread.isMainThread) {
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[self setupTimer];
+		});
+		return;
+	}
 	if (self.lieToDelegateTimer) return; 
 	__weak typeof(self) weakSelf = self;
 	
@@ -64,14 +69,18 @@ bool shouldFakeLocation() {
 	CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
 	CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
 	
-	if (!savedLongitude || !savedLatitude) {
+	if (!savedLongitude && !savedLatitude) {
 		return;
 	}
 	
 	CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
 	NSArray *fakeLocations = @[fakeLocation];
 	
-    for (CLLocationManager *manager in self.locationManagers) {
+	NSArray *managers = nil;
+	@synchronized(self) {
+		managers = [self.locationManagers allObjects];
+	}
+    for (CLLocationManager *manager in managers) {
 		if (!manager) continue;
 		id<CLLocationManagerDelegate> delegate = manager.delegate;
 		if (!delegate) continue;
@@ -82,8 +91,10 @@ bool shouldFakeLocation() {
 }
 
 - (void)appDidEnterBackground {
-	[self.lieToDelegateTimer invalidate];
-	self.lieToDelegateTimer = nil;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		[self.lieToDelegateTimer invalidate];
+		self.lieToDelegateTimer = nil;
+	});
 }
 
 - (void)appDidBecomeActive {
@@ -144,7 +155,10 @@ bool shouldFakeLocation() {
 - (id)init {
     self = %orig;
     if (self) {
-        [[MxFakeLocationManager shared].locationManagers addObject:self];
+        MxFakeLocationManager *mgr = [MxFakeLocationManager shared];
+        @synchronized(mgr) {
+            [mgr.locationManagers addObject:self];
+        }
     }
     return self;
 }
@@ -153,7 +167,10 @@ bool shouldFakeLocation() {
 	//customLog(@"Set Delegate :%@", delegate);
     %orig;
 	
-    [[MxFakeLocationManager shared].locationManagers addObject:self];
+    MxFakeLocationManager *mgr = [MxFakeLocationManager shared];
+    @synchronized(mgr) {
+        [mgr.locationManagers addObject:self];
+    }
 }
 
 %end

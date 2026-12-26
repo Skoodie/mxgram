@@ -4,6 +4,7 @@
 // Forward declaration — defined later in this file, used inside hooked_block
 static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
                                  BOOL antiSelfDestruct);
+static NSData *mxDecompressIfGzip(NSData *data);
 
 // YES when any feature needs server responses rewritten before Telegram parses
 // them.
@@ -78,10 +79,11 @@ static BOOL mxNeedsResponsePatching(void) {
   }
 
   id (^hooked_block)(NSData *) = ^(NSData *inputData) {
+    NSData *uncompressed = mxDecompressIfGzip(inputData) ?: inputData;
     NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
     NSData *parsed =
-        [TLParser handleResponse:inputData functionID:functionIDNumber];
-    NSData *toUse = parsed ?: inputData;
+        [TLParser handleResponse:uncompressed functionID:functionIDNumber];
+    NSData *toUse = parsed ?: uncompressed;
 
     // Strip noforwards from request responses (messages.getHistory, etc.)
     // so the save/forward button appears for newly fetched restricted messages.
@@ -219,6 +221,31 @@ static BOOL mxNeedsResponsePatching(void) {
 
 // gzip_packed#3072cfa1 — Telegram wraps large updates in gzip to save bandwidth
 #define kGzipPackedCtor ((int32_t)0x3072CFA1)
+
+static NSData *mxDecompressIfGzip(NSData *data) {
+  if (!data || data.length < 8)
+    return nil;
+  int32_t top4 = 0;
+  memcpy(&top4, data.bytes, 4);
+  if (top4 != kGzipPackedCtor)
+    return nil;
+  const uint8_t *b = (const uint8_t *)data.bytes;
+  uint32_t offset = 4;
+  uint32_t gzipLen = 0;
+  uint8_t first = b[offset];
+  if (first < 0xFE) {
+    gzipLen = first;
+    offset += 1;
+  } else if (first == 0xFE && data.length > offset + 3) {
+    gzipLen = (uint32_t)b[offset + 1] | ((uint32_t)b[offset + 2] << 8) |
+              ((uint32_t)b[offset + 3] << 16);
+    offset += 4;
+  }
+  if (gzipLen > 0 && offset + gzipLen <= data.length) {
+    return decompressGzip(b + offset, gzipLen);
+  }
+  return nil;
+}
 
     // ============================================================
     // decompressGzip — inflate a raw gzip/zlib byte stream.
@@ -430,28 +457,7 @@ static BOOL mxNeedsResponsePatching(void) {
     // Rewrite push updates: strips TTL/NoForwards, and restores the original
     // text of edited messages for Anti-Edit.
     if (mxNeedsResponsePatching()) {
-      NSData *uncompressed = data;
-      int32_t top4 = 0;
-      memcpy(&top4, data.bytes, 4);
-      if (top4 == kGzipPackedCtor && data.length >= 8) {
-        const uint8_t *b = (const uint8_t *)data.bytes;
-        uint32_t offset = 4;
-        uint32_t gzipLen = 0;
-        uint8_t first = b[offset];
-        if (first < 0xFE) {
-          gzipLen = first;
-          offset += 1;
-        } else if (first == 0xFE && data.length > offset + 3) {
-          gzipLen = (uint32_t)b[offset + 1] | ((uint32_t)b[offset + 2] << 8) |
-                    ((uint32_t)b[offset + 3] << 16);
-          offset += 4;
-        }
-        if (gzipLen > 0 && offset + gzipLen <= data.length) {
-          NSData *inner = decompressGzip(b + offset, gzipLen);
-          if (inner)
-            uncompressed = inner;
-        }
-      }
+      NSData *uncompressed = mxDecompressIfGzip(data) ?: data;
 
       NSData *strippedData =
           [NSClassFromString(@"TLParser") stripAntiSelfDestruct:uncompressed];

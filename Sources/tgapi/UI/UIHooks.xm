@@ -1608,11 +1608,7 @@ static Class mxChatControllerClass(void) {
             BOOL isVideo = [videoLabels containsObject:lower];
             
             if (isCall || isVideo) {
-                UIWindow *window = UIApplication.sharedApplication.keyWindow;
-                UIViewController *rootVC = window.rootViewController;
-                while (rootVC.presentedViewController) {
-                    rootVC = rootVC.presentedViewController;
-                }
+                UIViewController *rootVC = mxTopViewController();
                 if (rootVC) {
                     NSString *confirmTitle = isVideo ? @"Video Call" : @"Call";
                     NSString *alertTitle = isVideo ? @"Start Video Call?" : @"Start Call?";

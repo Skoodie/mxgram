@@ -573,7 +573,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     // section never renders as a bare header.
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MISC:
-    return 21;
+    return 23;
   case FILE_FIXER:
     return 2;
   case FAKE_LOCATION:
@@ -858,7 +858,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
-    if (indexPath.row == 19) {
+    if (indexPath.row == 21) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.clock"];
       cell.imageView.tintColor = [self dynamicColorBW];
@@ -874,7 +874,7 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return cell;
     }
 
-    if (indexPath.row == 20) {
+    if (indexPath.row == 22) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = [UIImage systemImageNamed:@"checkmark.shield.fill"];
       cell.imageView.tintColor = [self dynamicColorBW];
@@ -979,6 +979,16 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       cell.imageView.tintColor = [self dynamicColorBW];
       cell.textLabel.text = @"Пересылка без автора";
       cell.detailTextLabel.text = @"Убирать имя автора при пересылке сообщений и постов.";
+    } else if (indexPath.row == 19) {
+      cell.imageView.image = [UIImage systemImageNamed:@"eye.slash.circle.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Скрыть панель историй";
+      cell.detailTextLabel.text = @"Убирает полосу историй сверху списка чатов.";
+    } else if (indexPath.row == 20) {
+      cell.imageView.image = [UIImage systemImageNamed:@"mic.circle.fill"];
+      cell.imageView.tintColor = [self dynamicColorBW];
+      cell.textLabel.text = @"Аудио как голосовое";
+      cell.detailTextLabel.text = @"Отправлять аудиофайлы как голосовые сообщения.";
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -1141,12 +1151,12 @@ static NSString *const kMxTweakVersion = @"1.0.0";
     return;
   }
 
-  if (indexPath.section == MISC && indexPath.row == 19) {
+  if (indexPath.section == MISC && indexPath.row == 21) {
     [self showProfileChangesLog];
     return;
   }
 
-  if (indexPath.section == MISC && indexPath.row == 20) {
+  if (indexPath.section == MISC && indexPath.row == 22) {
     [self showCompatibilityCheck];
     return;
   }
@@ -1629,6 +1639,10 @@ static NSString *const kMxTweakVersion = @"1.0.0";
       return kKeepVoiceUnplayed;
     case 18:
       return kForwardDropAuthor;
+    case 19:
+      return kHideStories;
+    case 20:
+      return kSendAsVoice;
     default:
       // Row 9 is Download Speed Boost, a multi-choice row rather than a switch.
       return nil;
