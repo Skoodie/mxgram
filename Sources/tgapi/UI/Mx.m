@@ -982,7 +982,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (NSString *)tableView:(UITableView *)tableView
     titleForHeaderInSection:(NSInteger)section {
   if (self.searchQuery.length > 0) {
-    return self.filteredRows.count > 0 ? @"Результаты поиска" : @"Ничего не найдено";
+    return self.filteredRows.count > 0
+        ? MxTxt(@"Результаты поиска", @"Search Results")
+        : MxTxt(@"Ничего не найдено", @"Nothing Found");
   }
   switch (section) {
   case GHOST_MODE:
@@ -1041,6 +1043,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   switchCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   switchCell.textLabel.numberOfLines = 0;
   switchCell.detailTextLabel.numberOfLines = 0;
+  switchCell.selectionStyle = UITableViewCellSelectionStyleNone;
   return switchCell;
 }
 
@@ -1576,7 +1579,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       cell.accessoryView = nil;
     } else if (indexPath.row == 1) {
       cell.textLabel.text = TGLoc(@"DISCLAIMER");
-      cell.detailTextLabel.text = @"Примечание разработчика";
+      cell.detailTextLabel.text = MxTxt(@"Примечание разработчика", @"Developer note");
       cell.imageView.image = mxBadgedIcon(@"note.text", [UIColor systemGrayColor]);
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
