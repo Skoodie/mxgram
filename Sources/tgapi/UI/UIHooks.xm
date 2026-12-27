@@ -2174,6 +2174,10 @@ static void hook() {
 
     [MxAntiRevokeUpdater shared];
 
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+        return;
+    }
+
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         kDisableAllAds: @NO,
         kAntiRevoke: @NO,
