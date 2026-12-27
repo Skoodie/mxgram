@@ -968,9 +968,27 @@ void MxOpenTelegramURL(NSURL *url) {
             return;
         }
     }
-    // Only reached when this app declined the URL, in which case letting iOS
-    // route it is better than doing nothing.
-    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    NSURL *targetURL = url;
+    if ([[url.scheme lowercaseString] isEqualToString:@"tg"]) {
+        BOOL hasSgScheme = NO;
+        NSArray *urlTypes = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"];
+        if ([urlTypes isKindOfClass:[NSArray class]]) {
+            for (NSDictionary *entry in urlTypes) {
+                NSArray *schemes = [entry isKindOfClass:[NSDictionary class]] ? entry[@"CFBundleURLSchemes"] : nil;
+                if ([schemes isKindOfClass:[NSArray class]] && [schemes containsObject:@"sg"]) {
+                    hasSgScheme = YES;
+                    break;
+                }
+            }
+        }
+        if (hasSgScheme) {
+            NSString *raw = url.absoluteString;
+            if ([raw hasPrefix:@"tg://"]) {
+                targetURL = [NSURL URLWithString:[@"sg://" stringByAppendingString:[raw substringFromIndex:5]]] ?: url;
+            }
+        }
+    }
+    [UIApplication.sharedApplication openURL:targetURL options:@{} completionHandler:nil];
 }
 
 void MxShowToast(NSString *text) {
