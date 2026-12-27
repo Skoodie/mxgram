@@ -1057,6 +1057,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   normalCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   normalCell.textLabel.numberOfLines = 0;
   normalCell.detailTextLabel.numberOfLines = 0;
+  normalCell.accessoryView = nil;
+  normalCell.accessoryType = UITableViewCellAccessoryNone;
   return normalCell;
 }
 
@@ -1500,22 +1502,34 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       cell.imageView.image = mxBadgedIcon(@"trash.fill", [UIColor systemRedColor]);
       cell.textLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");
       cell.detailTextLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE");
-      UIActivityIndicatorView *loadingIcon = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-      [loadingIcon startAnimating];
-      cell.accessoryView = loadingIcon;
-      dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-        if (!self.cacheSize) self.cacheSize = [self sizeOfUglyFileFixDirectory];
-        dispatch_async(dispatch_get_main_queue(), ^{
-          UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:indexPath];
-          if (currentCell == cell) {
-            UILabel *sizeLabel = [[UILabel alloc] init];
-            sizeLabel.text = self.cacheSize;
-            sizeLabel.textColor = [UIColor secondaryLabelColor];
-            cell.accessoryView = sizeLabel;
-            [sizeLabel sizeToFit];
-          }
+      cell.accessoryType = UITableViewCellAccessoryNone;
+      if (self.cacheSize) {
+        UILabel *sizeLabel = [[UILabel alloc] init];
+        sizeLabel.font = [UIFont systemFontOfSize:14];
+        sizeLabel.text = self.cacheSize;
+        sizeLabel.textColor = [UIColor secondaryLabelColor];
+        [sizeLabel sizeToFit];
+        cell.accessoryView = sizeLabel;
+      } else {
+        UIActivityIndicatorView *loadingIcon = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [loadingIcon startAnimating];
+        cell.accessoryView = loadingIcon;
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+          if (!self.cacheSize) self.cacheSize = [self sizeOfUglyFileFixDirectory];
+          dispatch_async(dispatch_get_main_queue(), ^{
+            UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:indexPath];
+            if (currentCell == cell) {
+              UILabel *sizeLabel = [[UILabel alloc] init];
+              sizeLabel.font = [UIFont systemFontOfSize:14];
+              sizeLabel.text = self.cacheSize;
+              sizeLabel.textColor = [UIColor secondaryLabelColor];
+              [sizeLabel sizeToFit];
+              cell.accessoryView = sizeLabel;
+              [cell setNeedsLayout];
+            }
+          });
         });
-      });
+      }
     } else if (tRow == 3) {
       cell.imageView.image = mxBadgedIcon(@"map.fill", [UIColor systemGreenColor]);
       cell.textLabel.text = TGLoc(@"SELECT_FAKE_LOCATION_TITLE");
