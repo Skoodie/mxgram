@@ -117,15 +117,22 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   NSString *username = entry[@"username"];
   int64_t peer = [entry[@"peer"] longLongValue];
+  int32_t msgId = [entry[@"msgId"] intValue];
   if ([username isKindOfClass:[NSString class]] && username.length > 0) {
     return [NSURL URLWithString:[NSString stringWithFormat:@"tg://resolve?domain=%@", username]];
   }
   if (peer > 0) {
     return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?user_id=%lld", peer]];
   }
-  if (peer < 0) {
-    long long cid = (peer < -1000000000000LL) ? (-peer - 1000000000000LL) : (-peer);
+  if (peer < -1000000000000LL) {
+    long long cid = -peer - 1000000000000LL;
+    if (msgId > 0) {
+      return [NSURL URLWithString:[NSString stringWithFormat:@"tg://privatepost?channel=%lld&post=%d", cid, msgId]];
+    }
     return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?chat_id=%lld", cid]];
+  }
+  if (peer < 0) {
+    return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?chat_id=%lld", -peer]];
   }
   return nil;
 }
@@ -140,14 +147,17 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
   self.tableView.dataSource = self;
   self.tableView.delegate = self;
-  self.tableView.estimatedRowHeight = 52.0;
+  self.tableView.rowHeight = UITableViewAutomaticDimension;
+  self.tableView.estimatedRowHeight = 56.0;
 
   UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
   lp.minimumPressDuration = 0.45;
   [self.tableView addGestureRecognizer:lp];
 
+  CGFloat w = self.view.bounds.size.width > 0 ? self.view.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
   CGFloat headerH = self.unifiedMode ? 136.0 : (self.showTypeFilter ? 96.0 : 56.0);
-  UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, headerH)];
+  UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, headerH)];
+  searchWrap.autoresizingMask = UIViewAutoresizingFlexibleWidth;
   CGFloat y = 4.0;
 
   if (self.unifiedMode) {
@@ -157,14 +167,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       MxTxt(@"Профили", @"Profiles")
     ]];
     self.sourceControl.selectedSegmentIndex = MAX(0, MIN(2, self.initialTab));
-    self.sourceControl.frame = CGRectMake(16, y, 288, 32);
+    self.sourceControl.frame = CGRectMake(16, y, w - 32.0, 32);
     self.sourceControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.sourceControl addTarget:self action:@selector(sourceTabChanged) forControlEvents:UIControlEventValueChanged];
     [searchWrap addSubview:self.sourceControl];
     y += 40.0;
   }
 
-  self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, y, 320, 44)];
+  self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(8, y, w - 16.0, 44)];
   self.searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
   self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
   self.searchBar.placeholder = MxTxt(@"Поиск по записям…", @"Search entries…");
@@ -180,7 +190,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       MxTxt(@"Каналы", @"Channels")
     ]];
     self.typeControl.selectedSegmentIndex = 0;
-    self.typeControl.frame = CGRectMake(16, y, 288, 32);
+    self.typeControl.frame = CGRectMake(16, y, w - 32.0, 32);
     self.typeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.typeControl addTarget:self action:@selector(applyLogFilter) forControlEvents:UIControlEventValueChanged];
     [searchWrap addSubview:self.typeControl];
@@ -196,6 +206,32 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   ]];
 
   [self syncActiveSourceItems];
+}
+
+- (void)viewDidLayoutSubviews {
+  [super viewDidLayoutSubviews];
+  UIView *hdr = self.tableView.tableHeaderView;
+  CGFloat w = self.tableView.bounds.size.width;
+  if (hdr && w > 0) {
+    if (fabs(hdr.frame.size.width - w) > 0.5) {
+      CGRect f = hdr.frame;
+      f.size.width = w;
+      hdr.frame = f;
+      self.tableView.tableHeaderView = hdr;
+    }
+    CGFloat y = 4.0;
+    if (self.sourceControl) {
+      self.sourceControl.frame = CGRectMake(16.0, y, w - 32.0, 32.0);
+      y += 40.0;
+    }
+    if (self.searchBar) {
+      self.searchBar.frame = CGRectMake(8.0, y, w - 16.0, 44.0);
+      y += 48.0;
+    }
+    if (self.typeControl) {
+      self.typeControl.frame = CGRectMake(16.0, y, w - 32.0, 32.0);
+    }
+  }
 }
 
 - (NSArray<NSDictionary *> *)activeSourceItems {
@@ -329,9 +365,18 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     MxShowToast(MxTxt(@"Скопировано", @"Copied"));
     return;
   }
-  [self dismissViewControllerAnimated:YES completion:^{
+  if (self.presentingViewController) {
+    [self dismissViewControllerAnimated:YES completion:^{
+      MxOpenTelegramURL(url);
+    }];
+  } else if (self.navigationController) {
+    [self.navigationController popToRootViewControllerAnimated:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      MxOpenTelegramURL(url);
+    });
+  } else {
     MxOpenTelegramURL(url);
-  }];
+  }
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -488,6 +533,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self setupFooterView];
   [self setupApplyButton];
   self.title = @"Mx";
+  if (@available(iOS 11.0, *)) {
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+  }
 
   [self fetchAnnouncement];
 
@@ -507,6 +555,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)viewWillAppear:(BOOL)animated {
   [super viewWillAppear:animated];
   [self refreshHeaderStatusBadge];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  [self.view layoutIfNeeded];
+  [self.tableView beginUpdates];
+  [self.tableView endUpdates];
 }
 
 - (void)refreshHeaderStatusBadge {
@@ -581,7 +636,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.sectionFooterHeight = UITableViewAutomaticDimension;
   self.tableView.estimatedSectionHeaderHeight = 26.0;
   self.tableView.estimatedSectionFooterHeight = 20.0;
-  self.tableView.estimatedRowHeight = 46.0;
+  self.tableView.rowHeight = UITableViewAutomaticDimension;
+  self.tableView.estimatedRowHeight = 64.0;
 
   [self.view addSubview:self.tableView];
 
@@ -598,7 +654,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 134)];
+      initWithFrame:CGRectMake(0, 0, w, 120)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -652,7 +708,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:8],
+    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:2],
     [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
     [badgeView.widthAnchor constraintEqualToConstant:42],
     [badgeView.heightAnchor constraintEqualToConstant:42],
@@ -660,12 +716,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:8],
+    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:6],
     [self.statusBadgeLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
     [self.statusBadgeLabel.heightAnchor constraintEqualToConstant:22],
     [self.statusBadgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:210],
 
-    [self.searchBar.topAnchor constraintEqualToAnchor:self.statusBadgeLabel.bottomAnchor constant:8],
+    [self.searchBar.topAnchor constraintEqualToAnchor:self.statusBadgeLabel.bottomAnchor constant:4],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -1020,7 +1076,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
             .height +
         14;
   }
-  CGFloat totalHeight = 134 + bannerHeight;
+  CGFloat totalHeight = 120 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -2331,6 +2387,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       @"subtitle": entry[@"text"] ?: @"",
       @"type": ptype,
       @"peer": entry[@"peer"] ?: @0,
+      @"msgId": entry[@"id"] ?: @0,
       @"username": entry[@"username"] ?: @""
     }];
   }
@@ -2350,6 +2407,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       @"subtitle": sub,
       @"type": ptype,
       @"peer": entry[@"peer"] ?: @0,
+      @"msgId": entry[@"id"] ?: @0,
       @"username": entry[@"username"] ?: @""
     }];
   }

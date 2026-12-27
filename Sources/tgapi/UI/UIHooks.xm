@@ -966,12 +966,6 @@ static const void *kMxGhostNodeBoxKey = &kMxGhostNodeBoxKey;
 // which is too subtle on its own to tell the user what just happened.
 void MxOpenTelegramURL(NSURL *url) {
     if (!url) return;
-    id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
-    if ([delegate respondsToSelector:@selector(application:openURL:options:)]) {
-        if ([delegate application:UIApplication.sharedApplication openURL:url options:@{}]) {
-            return;
-        }
-    }
     NSURL *targetURL = url;
     if ([[url.scheme lowercaseString] isEqualToString:@"tg"]) {
         BOOL hasSgScheme = NO;
@@ -990,6 +984,12 @@ void MxOpenTelegramURL(NSURL *url) {
             if ([raw hasPrefix:@"tg://"]) {
                 targetURL = [NSURL URLWithString:[@"sg://" stringByAppendingString:[raw substringFromIndex:5]]] ?: url;
             }
+        }
+    }
+    id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
+    if ([delegate respondsToSelector:@selector(application:openURL:options:)]) {
+        if ([delegate application:UIApplication.sharedApplication openURL:targetURL options:@{}]) {
+            return;
         }
     }
     [UIApplication.sharedApplication openURL:targetURL options:@{} completionHandler:nil];
