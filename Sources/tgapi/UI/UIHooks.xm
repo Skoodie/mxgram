@@ -1259,18 +1259,26 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 }
 
 static UIView *mxProfileRootContainer(UIView *headerView) {
-    // Walk up superviews to find the screen's fixed NavigationBar itself.
-    // NavigationBar never scrolls and disappears when leaving the screen.
-    UIView *cur = headerView.superview;
-    while (cur && ![cur isKindOfClass:[UIWindow class]]) {
-        for (UIView *sub in cur.subviews) {
-            if ([NSStringFromClass([sub class]) containsString:@"NavigationBar"]) {
-                return sub;
+    UIWindow *win = headerView.window ?: UIApplication.sharedApplication.keyWindow;
+    CGFloat minH = win ? (CGRectGetHeight(win.bounds) * 0.7) : 400.0;
+    UIView *outermostVCView = nil;
+    UIResponder *r = headerView.nextResponder;
+    while (r) {
+        NSString *cls = NSStringFromClass([r class]);
+        if ([r isKindOfClass:[UINavigationController class]] ||
+            [r isKindOfClass:[UITabBarController class]] ||
+            [cls containsString:@"NavigationController"]) {
+            break;
+        }
+        if ([r isKindOfClass:[UIViewController class]]) {
+            UIView *v = ((UIViewController *)r).view;
+            if (v && ![v isKindOfClass:[UIScrollView class]] && CGRectGetHeight(v.bounds) >= minH) {
+                outermostVCView = v;
             }
         }
-        cur = cur.superview;
+        r = r.nextResponder;
     }
-    return nil;
+    return outermostVCView;
 }
 
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
@@ -1308,8 +1316,8 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         const CGFloat buttonSize = 34.0;
-        const CGFloat rightMargin = 56.0;
-        const CGFloat belowNavBar = 5.0;
+        const CGFloat rightMargin = 12.0;
+        const CGFloat belowNavBar = 52.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
         BOOL showEye = !(peerId <= 0 || isOwnProfile || !ownIdKnown);
