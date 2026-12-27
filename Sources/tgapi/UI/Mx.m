@@ -711,7 +711,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   UIImageSymbolConfiguration *logoCfg = [UIImageSymbolConfiguration
       configurationWithPointSize:24.0
                           weight:UIImageSymbolWeightSemibold];
-  logoIcon.image = [[UIImage systemImageNamed:@"sparkles" withConfiguration:logoCfg]
+  logoIcon.image = [[UIImage systemImageNamed:@"paperplane.fill" withConfiguration:logoCfg]
       imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
   logoIcon.tintColor = [UIColor whiteColor];
   [badgeView addSubview:logoIcon];
