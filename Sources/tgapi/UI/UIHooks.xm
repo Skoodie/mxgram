@@ -1465,6 +1465,9 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             mxDiag("ghost-button peer=%lld me=%lld own=%d",
                      peerId, currentUserId ? currentUserId.longLongValue : -1, isOwnProfile);
         }
+        if (!isOwnProfile && [headerNode respondsToSelector:@selector(peer)] && [headerNode performSelector:@selector(peer)] == nil) {
+            isOwnProfile = YES;
+        }
 
         const CGFloat buttonSize = 30.0;
         const CGFloat navBarTopOffset = 7.0;
@@ -1546,18 +1549,26 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 4.0) : 0.0);
+            CGFloat infoRightMargin = isOwnProfile ? 22.0 : (rightMargin + (showEye ? (buttonSize + 4.0) : 0.0));
+            CGFloat infoTopOffset = isOwnProfile ? 52.0 : navBarTopOffset;
             if (window) {
                 CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
-                    window.safeAreaInsets.top + navBarTopOffset);
+                    CGRectGetWidth(window.bounds) - buttonSize - infoRightMargin,
+                    window.safeAreaInsets.top + infoTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+                if (isOwnProfile) {
+                    CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
+                    infoBtn.hidden = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
+                } else {
+                    infoBtn.hidden = NO;
+                }
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
-                                           topInset + navBarTopOffset,
+                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - infoRightMargin,
+                                           topInset + infoTopOffset,
                                            buttonSize, buttonSize);
+                infoBtn.hidden = NO;
             }
             [container bringSubviewToFront:infoBtn];
         }
