@@ -813,6 +813,7 @@ static void showWelcomeAlertIfNeeded() {
 @interface ASDisplayNode (TGExtra)
 @property (nonatomic, readonly) UIView *view;
 @property (nonatomic, copy, readonly) NSArray *subnodes;
+- (id)peer;
 @end
 
 static ASDisplayNode *findNodeByClassNamePrefix(ASDisplayNode *root, NSString *prefix) {
@@ -1662,11 +1663,9 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
         // hands your own id to somebody else's profile, and the badge follows.
         // Only the settings screen has no peer of its own, so ask the header
         // whether it is showing one at all before falling back.
-        SEL peerSel = NSSelectorFromString(@"peer");
         BOOL headerHasNoPeer = NO;
-        if ([self respondsToSelector:peerSel]) {
-            id (*getPeer)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
-            headerHasNoPeer = (getPeer(self, peerSel) == nil);
+        if ([self respondsToSelector:@selector(peer)]) {
+            headerHasNoPeer = ([self peer] == nil);
         }
         if (peerId == 0 && headerHasNoPeer) {
             peerId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
