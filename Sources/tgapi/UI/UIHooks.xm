@@ -1258,11 +1258,24 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 }
 
 static UIView *mxProfileRootContainer(UIView *headerView) {
+    // Walk up superviews to find the screen's root node that owns NavigationBar
+    // (NavigationBar never scrolls; the scroll view is its sibling).
+    UIView *cur = headerView.superview;
+    while (cur && ![cur isKindOfClass:[UIWindow class]]) {
+        for (UIView *sub in cur.subviews) {
+            if ([NSStringFromClass([sub class]) containsString:@"NavigationBar"]) {
+                return cur;
+            }
+        }
+        cur = cur.superview;
+    }
     UIView *outermostVCView = nil;
     UIResponder *r = headerView.nextResponder;
     while (r) {
+        NSString *cls = NSStringFromClass([r class]);
         if ([r isKindOfClass:[UINavigationController class]] ||
-            [r isKindOfClass:[UITabBarController class]]) {
+            [r isKindOfClass:[UITabBarController class]] ||
+            [cls containsString:@"NavigationController"]) {
             break;
         }
         if ([r isKindOfClass:[UIViewController class]]) {
