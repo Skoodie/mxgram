@@ -149,6 +149,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.delegate = self;
   self.tableView.rowHeight = UITableViewAutomaticDimension;
   self.tableView.estimatedRowHeight = 56.0;
+  self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
   UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
   lp.minimumPressDuration = 0.45;
@@ -311,7 +312,23 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self applyLogFilter];
 }
 
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
+  [searchBar setShowsCancelButton:YES animated:YES];
+}
+
+- (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar {
+  [searchBar setShowsCancelButton:NO animated:YES];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+  searchBar.text = @"";
+  [searchBar setShowsCancelButton:NO animated:YES];
+  [searchBar resignFirstResponder];
+  [self applyLogFilter];
+}
+
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+  [searchBar setShowsCancelButton:NO animated:YES];
   [searchBar resignFirstResponder];
 }
 
@@ -652,6 +669,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.estimatedSectionFooterHeight = 20.0;
   self.tableView.rowHeight = UITableViewAutomaticDimension;
   self.tableView.estimatedRowHeight = 64.0;
+  self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
   [self.view addSubview:self.tableView];
 
@@ -747,7 +765,25 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self.tableView reloadData];
 }
 
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)searchBar {
+  [searchBar setShowsCancelButton:YES animated:YES];
+}
+
+- (void)searchBarTextDidEndEditing:(UISearchBar *)searchBar {
+  [searchBar setShowsCancelButton:NO animated:YES];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+  searchBar.text = @"";
+  self.searchQuery = @"";
+  [searchBar setShowsCancelButton:NO animated:YES];
+  [searchBar resignFirstResponder];
+  [self rebuildSearchResults];
+  [self.tableView reloadData];
+}
+
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+  [searchBar setShowsCancelButton:NO animated:YES];
   [searchBar resignFirstResponder];
 }
 
