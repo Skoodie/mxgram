@@ -670,6 +670,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.rowHeight = UITableViewAutomaticDimension;
   self.tableView.estimatedRowHeight = 64.0;
   self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+  self.tableView.contentInset = UIEdgeInsetsMake(-10, 0, 0, 0);
 
   [self.view addSubview:self.tableView];
 
@@ -686,7 +687,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 96)];
+      initWithFrame:CGRectMake(0, 0, w, 102)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -732,7 +733,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:2],
+    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:0],
     [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
     [badgeView.widthAnchor constraintEqualToConstant:42],
     [badgeView.heightAnchor constraintEqualToConstant:42],
@@ -740,7 +741,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [self.searchBar.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:6],
+    [self.searchBar.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:12],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -1113,7 +1114,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
             .height +
         14;
   }
-  CGFloat totalHeight = 96 + bannerHeight;
+  CGFloat totalHeight = 102 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
