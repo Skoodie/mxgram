@@ -2332,6 +2332,12 @@ class TLParser: NSObject {
             default:
                 break
             }
+        } else if let allStories = result as? Api.stories.AllStories,
+                  UserDefaults.standard.bool(forKey: "MxHideStories") {
+            if case let .allStories(data) = allStories {
+                newResult = Api.stories.AllStories.allStories(Api.stories.AllStories.Cons_allStories(flags: data.flags & ~(1 << 0), count: 0, state: data.state, peerStories: [], chats: [], users: [], stealthMode: data.stealthMode))
+                modified = true
+            }
         }
         
         if modified {

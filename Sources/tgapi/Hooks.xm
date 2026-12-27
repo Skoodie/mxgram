@@ -70,6 +70,8 @@ static BOOL mxNeedsResponsePatching(void) {
          [defaults boolForKey:kAntiRevoke] ||
          [defaults boolForKey:kShowSensitiveContent] ||
          [defaults boolForKey:kShowBlockedChats] ||
+         [defaults boolForKey:kHideStories] ||
+         [defaults boolForKey:kCustomStarsEnabled] ||
          [defaults boolForKey:kProfileChangesLog];
 }
 
