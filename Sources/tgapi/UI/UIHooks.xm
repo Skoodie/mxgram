@@ -1468,10 +1468,10 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
         const CGFloat buttonSize = 34.0;
         const CGFloat navBarTopOffset = 5.0;
+        const CGFloat leftStart = 60.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
         BOOL showEye = (peerId > 0 && !isOwnProfile);
-        const CGFloat rightMargin = isOwnProfile ? 108.0 : 56.0;
         if (!showEye) {
             if (existing) [existing removeFromSuperview];
         } else {
@@ -1482,7 +1482,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 button = [UIButton buttonWithType:UIButtonTypeSystem];
                 button.tag = kMxGhostExceptionButtonTag;
                 button.layer.zPosition = 9999;
-                button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                button.autoresizingMask = UIViewAutoresizingFlexibleRightMargin |
                                           UIViewAutoresizingFlexibleBottomMargin;
                 [button addTarget:[MxGhostExceptionButtonTarget shared]
                            action:@selector(handleTap:)
@@ -1500,13 +1500,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
             if (window) {
                 CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
+                    leftStart,
                     window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 button.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
+                button.frame = CGRectMake(leftStart,
                                           topInset + navBarTopOffset,
                                           buttonSize, buttonSize);
             }
@@ -1524,7 +1524,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 infoBtn = [UIButton buttonWithType:UIButtonTypeSystem];
                 infoBtn.tag = kMxPeerInfoButtonTag;
                 infoBtn.layer.zPosition = 9999;
-                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleRightMargin |
                                            UIViewAutoresizingFlexibleBottomMargin;
                 UIImage *icon = [UIImage systemImageNamed:@"number"];
                 UIImageSymbolConfiguration *cfg =
@@ -1546,16 +1546,16 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
+            CGFloat infoX = leftStart + (showEye ? (buttonSize + 4.0) : 0.0);
             if (window) {
                 CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
+                    infoX,
                     window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
+                infoBtn.frame = CGRectMake(infoX,
                                            topInset + navBarTopOffset,
                                            buttonSize, buttonSize);
             }
