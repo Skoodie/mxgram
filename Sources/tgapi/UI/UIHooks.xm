@@ -1466,9 +1466,9 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                      peerId, currentUserId ? currentUserId.longLongValue : -1, isOwnProfile);
         }
 
-        const CGFloat buttonSize = 34.0;
-        const CGFloat navBarTopOffset = 5.0;
-        const CGFloat leftStart = 60.0;
+        const CGFloat buttonSize = 30.0;
+        const CGFloat navBarTopOffset = 7.0;
+        const CGFloat rightMargin = isOwnProfile ? 122.0 : 94.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
         BOOL showEye = (peerId > 0 && !isOwnProfile);
@@ -1482,7 +1482,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 button = [UIButton buttonWithType:UIButtonTypeSystem];
                 button.tag = kMxGhostExceptionButtonTag;
                 button.layer.zPosition = 9999;
-                button.autoresizingMask = UIViewAutoresizingFlexibleRightMargin |
+                button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                                           UIViewAutoresizingFlexibleBottomMargin;
                 [button addTarget:[MxGhostExceptionButtonTarget shared]
                            action:@selector(handleTap:)
@@ -1500,13 +1500,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
             if (window) {
                 CGPoint desired = CGPointMake(
-                    leftStart,
+                    CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
                     window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 button.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                button.frame = CGRectMake(leftStart,
+                button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
                                           topInset + navBarTopOffset,
                                           buttonSize, buttonSize);
             }
@@ -1524,7 +1524,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 infoBtn = [UIButton buttonWithType:UIButtonTypeSystem];
                 infoBtn.tag = kMxPeerInfoButtonTag;
                 infoBtn.layer.zPosition = 9999;
-                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleRightMargin |
+                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                                            UIViewAutoresizingFlexibleBottomMargin;
                 UIImage *icon = [UIImage systemImageNamed:@"number"];
                 UIImageSymbolConfiguration *cfg =
@@ -1546,16 +1546,16 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGFloat infoX = leftStart + (showEye ? (buttonSize + 4.0) : 0.0);
+            CGFloat offsetFromRight = rightMargin + (showEye ? (buttonSize + 4.0) : 0.0);
             if (window) {
                 CGPoint desired = CGPointMake(
-                    infoX,
+                    CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
                     window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                infoBtn.frame = CGRectMake(infoX,
+                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
                                            topInset + navBarTopOffset,
                                            buttonSize, buttonSize);
             }
