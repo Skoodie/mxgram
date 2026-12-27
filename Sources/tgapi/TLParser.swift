@@ -107,7 +107,13 @@ class TLParser: NSObject {
             return _msgTextSnapshots["0:\(id)"]
         }
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
-        let peerName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : "Личный чат")
+        let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : "Личный чат")
+        let peerName: String
+        if let uname = info?["username"], !uname.isEmpty {
+            peerName = "\(baseName) (@\(uname))"
+        } else {
+            peerName = baseName
+        }
         let entry: [String: Any] = [
             "id": id,
             "peer": resolvedPeer,
