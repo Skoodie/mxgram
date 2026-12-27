@@ -1483,7 +1483,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
         const CGFloat buttonSize = 30.0;
         const CGFloat navBarTopOffset = 7.0;
-        const CGFloat rightMargin = isOwnProfile ? 122.0 : 94.0;
+        const CGFloat rightMargin = isOwnProfile ? 122.0 : 54.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
         BOOL showEye = (peerId > 0 && !isOwnProfile);
