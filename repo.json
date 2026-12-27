@@ -1,0 +1,22 @@
+{
+  "name": "MxGram Repo",
+  "identifier": "com.skoodie.mxgram.repo",
+  "subtitle": "Swiftgram + Mx Tweak",
+  "sourceURL": "https://raw.githubusercontent.com/Skoodie/mxgram/main/repo.json",
+  "apps": [
+    {
+      "name": "Swiftgram Mx",
+      "bundleIdentifier": "app.swiftgram.ios",
+      "developerName": "Skoodie / Mx",
+      "subtitle": "Swiftgram 13.5.1 + Mx Tweak",
+      "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
+      "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
+      "tintColor": "#0A84FF",
+      "version": "13.5.1",
+      "versionDate": "2026-12-27T23:30:00+01:00",
+      "versionDescription": "Swiftgram 13.5.1 (374) + Mx.dylib (Pro + уведомления + баннер удаления + журнал).",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx1/Swiftgram-13.5.1-Mx.ipa",
+      "size": 95060183
+    }
+  ]
+}
