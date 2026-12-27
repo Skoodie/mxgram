@@ -25,6 +25,9 @@
 - (void)requestSave;
 @end
 
+@interface _TtCC22StoryPeerListComponent22StoryPeerListComponent4View : UIView
+@end
+
 @interface _TtC14PeerInfoScreen18PeerInfoHeaderNode : ASDisplayNode
 @property (nonatomic, strong) id peer;
 @end
@@ -1925,6 +1928,28 @@ static Class mxChatControllerClass(void) {
 // menu, or saveToCameraRoll reached some other way. Left wired up so that route
 // only has to be filled in here.
 // ============================================================
+%hook _TtCC22StoryPeerListComponent22StoryPeerListComponent4View
+
+- (void)layoutSubviews {
+    %orig;
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideStories]) {
+        self.hidden = YES;
+        self.alpha = 0.0;
+        self.userInteractionEnabled = NO;
+    }
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideStories]) {
+        self.hidden = YES;
+        self.alpha = 0.0;
+        self.userInteractionEnabled = NO;
+    }
+}
+
+%end
+
 %hook _TtCC20StoryContainerScreen30StoryItemSetContainerComponent4View
 
 - (void)didMoveToWindow {
