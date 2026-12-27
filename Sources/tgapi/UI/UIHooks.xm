@@ -1411,7 +1411,6 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 static UIView *mxProfileRootContainer(UIView *headerView) {
     UIWindow *win = headerView.window ?: UIApplication.sharedApplication.keyWindow;
     CGFloat minH = win ? (CGRectGetHeight(win.bounds) * 0.7) : 400.0;
-    UIView *outermostVCView = nil;
     UIResponder *r = headerView.nextResponder;
     while (r) {
         NSString *cls = NSStringFromClass([r class]);
@@ -1423,12 +1422,12 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
         if ([r isKindOfClass:[UIViewController class]]) {
             UIView *v = ((UIViewController *)r).view;
             if (v && ![v isKindOfClass:[UIScrollView class]] && CGRectGetHeight(v.bounds) >= minH) {
-                outermostVCView = v;
+                return v;
             }
         }
         r = r.nextResponder;
     }
-    return outermostVCView;
+    return nil;
 }
 
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
