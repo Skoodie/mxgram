@@ -43,7 +43,7 @@
 
     // Apply Button (Checkmark icon matching main menu)
     UIButton *applyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImage *applyImage = [UIImage systemImageNamed:@"checkmark.square"];
+    UIImage *applyImage = [UIImage systemImageNamed:@"checkmark"];
     applyImage = [applyImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     applyButton.tintColor = [UIColor systemPinkColor];
     [applyButton setImage:applyImage forState:UIControlStateNormal];
