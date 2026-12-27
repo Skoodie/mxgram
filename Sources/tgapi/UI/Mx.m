@@ -426,12 +426,15 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   grad.endPoint = CGPointMake(1, 1);
   [badgeView.layer insertSublayer:grad atIndex:0];
 
-  UILabel *logoText = [[UILabel alloc] init];
-  logoText.translatesAutoresizingMaskIntoConstraints = NO;
-  logoText.text = @"Mx";
-  logoText.textColor = [UIColor whiteColor];
-  logoText.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
-  [badgeView addSubview:logoText];
+  UIImageView *logoIcon = [[UIImageView alloc] init];
+  logoIcon.translatesAutoresizingMaskIntoConstraints = NO;
+  UIImageSymbolConfiguration *logoCfg = [UIImageSymbolConfiguration
+      configurationWithPointSize:24.0
+                          weight:UIImageSymbolWeightSemibold];
+  logoIcon.image = [[UIImage systemImageNamed:@"sparkles" withConfiguration:logoCfg]
+      imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  logoIcon.tintColor = [UIColor whiteColor];
+  [badgeView addSubview:logoIcon];
 
   UILabel *subLabel = [[UILabel alloc] init];
   subLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -469,8 +472,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     [badgeView.widthAnchor constraintEqualToConstant:48],
     [badgeView.heightAnchor constraintEqualToConstant:48],
 
-    [logoText.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
-    [logoText.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
+    [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
+    [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
     [subLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:8],
     [subLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],

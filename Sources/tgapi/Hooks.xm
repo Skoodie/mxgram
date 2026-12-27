@@ -188,6 +188,7 @@ static BOOL mxNeedsResponsePatching(void) {
     handleStoriesReadReceipt(self, payload);
     break;
   case kGetSponsoredMessages:
+  case kMessagesGetSponsoredMessages:
     handleGetSponsoredMessages(self, payload);
     break;
   case kChannelsReadHistory:
@@ -240,6 +241,10 @@ static BOOL mxNeedsResponsePatching(void) {
       break;
     case kChannelsReadMessageContents:
       handleChannelsReadMessageContents(request, request.payload);
+      break;
+    case kGetSponsoredMessages:
+    case kMessagesGetSponsoredMessages:
+      handleGetSponsoredMessages(request, request.payload);
       break;
     default:
       break;
