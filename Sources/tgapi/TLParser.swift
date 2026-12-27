@@ -2338,6 +2338,30 @@ class TLParser: NSObject {
                 newResult = Api.stories.AllStories.allStories(Api.stories.AllStories.Cons_allStories(flags: data.flags & ~(1 << 0), count: 0, state: data.state, peerStories: [], chats: [], users: [], stealthMode: data.stealthMode))
                 modified = true
             }
+        } else if let peerStories = result as? Api.stories.PeerStories {
+            if case let .peerStories(data) = peerStories {
+                let (newChats, changed) = stripNoForwardsFromChats(data.chats)
+                if changed {
+                    newResult = Api.stories.PeerStories.peerStories(Api.stories.PeerStories.Cons_peerStories(stories: data.stories, chats: newChats, users: data.users))
+                    modified = true
+                }
+            }
+        } else if let storiesRes = result as? Api.stories.Stories {
+            if case let .stories(data) = storiesRes {
+                let (newChats, changed) = stripNoForwardsFromChats(data.chats)
+                if changed {
+                    newResult = Api.stories.Stories.stories(Api.stories.Stories.Cons_stories(flags: data.flags, count: data.count, stories: data.stories, pinnedToTop: data.pinnedToTop, chats: newChats, users: data.users))
+                    modified = true
+                }
+            }
+        } else if let participants = result as? Api.channels.ChannelParticipants {
+            if case let .channelParticipants(data) = participants {
+                let (newChats, changed) = stripNoForwardsFromChats(data.chats)
+                if changed {
+                    newResult = Api.channels.ChannelParticipants.channelParticipants(Api.channels.ChannelParticipants.Cons_channelParticipants(count: data.count, participants: data.participants, chats: newChats, users: data.users))
+                    modified = true
+                }
+            }
         }
         
         if modified {
