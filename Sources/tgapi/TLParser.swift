@@ -114,9 +114,18 @@ class TLParser: NSObject {
         } else {
             peerName = baseName
         }
+        let peerType: String
+        if resolvedPeer < -1_000_000_000_000 {
+            peerType = "channel"
+        } else if resolvedPeer < 0 {
+            peerType = "group"
+        } else {
+            peerType = "private"
+        }
         let entry: [String: Any] = [
             "id": id,
             "peer": resolvedPeer,
+            "peerType": peerType,
             "peerName": peerName,
             "text": cachedText ?? "(медиа или текст не успел кэшироваться)",
             "ts": Date().timeIntervalSince1970

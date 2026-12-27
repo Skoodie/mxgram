@@ -101,8 +101,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) NSArray<NSDictionary *> *allItems;
 @property(nonatomic, strong) NSArray<NSDictionary *> *filteredItems;
 @property(nonatomic, copy) void (^clearHandler)(void);
+@property(nonatomic, assign) BOOL showTypeFilter;
 @property(nonatomic, strong) UITableView *tableView;
 @property(nonatomic, strong) UISearchBar *searchBar;
+@property(nonatomic, strong) UISegmentedControl *typeControl;
 @end
 
 @implementation MxSearchableLogViewController
@@ -118,13 +120,28 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   self.tableView.delegate = self;
   self.tableView.estimatedRowHeight = 52.0;
 
-  UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 56)];
+  CGFloat headerH = self.showTypeFilter ? 96.0 : 56.0;
+  UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, headerH)];
   self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 2, 320, 44)];
   self.searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
   self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-  self.searchBar.placeholder = @"Поиск по записям…";
+  self.searchBar.placeholder = MxTxt(@"Поиск по записям…", @"Search entries…");
   self.searchBar.delegate = self;
   [searchWrap addSubview:self.searchBar];
+
+  if (self.showTypeFilter) {
+    self.typeControl = [[UISegmentedControl alloc] initWithItems:@[
+      MxTxt(@"Все", @"All"),
+      MxTxt(@"Чаты", @"Chats"),
+      MxTxt(@"Группы", @"Groups"),
+      MxTxt(@"Каналы", @"Channels")
+    ]];
+    self.typeControl.selectedSegmentIndex = 0;
+    self.typeControl.frame = CGRectMake(16, 50, 288, 32);
+    self.typeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [self.typeControl addTarget:self action:@selector(applyLogFilter) forControlEvents:UIControlEventValueChanged];
+    [searchWrap addSubview:self.typeControl];
+  }
   self.tableView.tableHeaderView = searchWrap;
 
   [self.view addSubview:self.tableView];
@@ -153,22 +170,30 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   [self.tableView reloadData];
 }
 
-- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
-  NSString *q = [[searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
-  if (q.length == 0) {
-    self.filteredItems = self.allItems ?: @[];
-  } else {
-    NSMutableArray *res = [NSMutableArray array];
-    for (NSDictionary *item in self.allItems) {
+- (void)applyLogFilter {
+  NSString *q = [[(self.searchBar.text ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+  NSInteger seg = self.showTypeFilter && self.typeControl ? self.typeControl.selectedSegmentIndex : 0;
+  NSString *wantType = nil;
+  if (seg == 1) wantType = @"private";
+  else if (seg == 2) wantType = @"group";
+  else if (seg == 3) wantType = @"channel";
+
+  NSMutableArray *res = [NSMutableArray array];
+  for (NSDictionary *item in self.allItems) {
+    if (wantType && ![item[@"type"] isEqualToString:wantType]) continue;
+    if (q.length > 0) {
       NSString *t = [item[@"title"] ?: @"" lowercaseString];
       NSString *s = [item[@"subtitle"] ?: @"" lowercaseString];
-      if ([t containsString:q] || [s containsString:q]) {
-        [res addObject:item];
-      }
+      if (![t containsString:q] && ![s containsString:q]) continue;
     }
-    self.filteredItems = res;
+    [res addObject:item];
   }
+  self.filteredItems = res;
   [self.tableView reloadData];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+  [self applyLogFilter];
 }
 
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
@@ -2090,11 +2115,13 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)presentLogScreenWithTitle:(NSString *)title
                        emptyMessage:(NSString *)emptyMessage
                               items:(NSArray<NSDictionary *> *)items
+                     showTypeFilter:(BOOL)showTypeFilter
                        clearHandler:(void (^)(void))clearHandler {
   MxSearchableLogViewController *vc = [[MxSearchableLogViewController alloc] init];
   vc.title = title;
   vc.emptyMessage = emptyMessage;
   vc.allItems = items;
+  vc.showTypeFilter = showTypeFilter;
   vc.clearHandler = clearHandler;
   if (self.navigationController) {
     [self.navigationController pushViewController:vc animated:YES];
@@ -2117,13 +2144,24 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   NSMutableArray<NSDictionary *> *mapped = [NSMutableArray arrayWithCapacity:raw.count];
   for (NSDictionary *entry in raw) {
     NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-    NSString *title = [NSString stringWithFormat:@"%@ · %@", entry[@"peerName"] ?: @"Чат", [df stringFromDate:dt]];
-    [mapped addObject:@{@"title": title, @"subtitle": entry[@"text"] ?: @""}];
+    NSString *ptype = entry[@"peerType"];
+    if (!ptype.length) {
+      long long p = [entry[@"peer"] longLongValue];
+      if (p < -1000000000000LL) ptype = @"channel";
+      else if (p < 0) ptype = @"group";
+      else ptype = @"private";
+    }
+    NSString *badge = [ptype isEqualToString:@"channel"]
+        ? MxTxt(@"[Канал]", @"[Channel]")
+        : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Чат]", @"[Chat]"));
+    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat"), [df stringFromDate:dt]];
+    [mapped addObject:@{@"title": title, @"subtitle": entry[@"text"] ?: @"", @"type": ptype}];
   }
   __weak typeof(self) weakSelf = self;
-  [self presentLogScreenWithTitle:@"Журнал удалений"
-                     emptyMessage:@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений."
+  [self presentLogScreenWithTitle:MxTxt(@"Журнал удалений", @"Deleted Messages Log")
+                     emptyMessage:MxTxt(@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений.", @"No deleted messages yet. Enable Save Deleted Messages.")
                             items:mapped
+                   showTypeFilter:YES
                      clearHandler:^{
                        [TLParser clearDeletedMessagesLog];
                        if (weakSelf.searchQuery.length > 0) {
@@ -2246,9 +2284,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     [mapped addObject:@{@"title": title, @"subtitle": entry[@"detail"] ?: @""}];
   }
   __weak typeof(self) weakSelf = self;
-  [self presentLogScreenWithTitle:@"Журнал профилей"
-                     emptyMessage:@"Изменений пока нет. Включите «Отслеживать профили» и откройте нужные чаты."
+  [self presentLogScreenWithTitle:MxTxt(@"Журнал профилей", @"Profile Changes Log")
+                     emptyMessage:MxTxt(@"Изменений пока нет. Включите «Отслеживать профили» и откройте нужные чаты.", @"No changes yet. Enable Track Profile Changes and open chats.")
                             items:mapped
+                   showTypeFilter:NO
                      clearHandler:^{
                        [TLParser clearProfileChanges];
                        if (weakSelf.searchQuery.length > 0) {
