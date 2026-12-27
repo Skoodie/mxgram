@@ -35,8 +35,19 @@ class TLParser: NSObject {
     /// Called from ObjC (Hooks.xm) before zeroing message IDs in anti-revoke.
     /// `peer` is cloudScope for the account-wide id sequence, or a channel's
     /// peer key as peerKey(_:) encodes it.
+    private static func isDeletedScopeAllowed(peer: Int64) -> Bool {
+        if peer < -1_000_000_000_000 {
+            return (UserDefaults.standard.object(forKey: "MxAntiRevokeChannels") as? Bool) ?? true
+        } else if peer < 0 {
+            return (UserDefaults.standard.object(forKey: "MxAntiRevokeGroups") as? Bool) ?? true
+        } else {
+            return (UserDefaults.standard.object(forKey: "MxAntiRevokePrivate") as? Bool) ?? true
+        }
+    }
+
     @objc static func addDeletedId(_ id: Int32, peer: Int64) {
         guard id != 0 else { return }
+        if !isDeletedScopeAllowed(peer: peer) { return }
         if peer != 0 && isPeerSkippedForDeleted(peer) { return }
         deletedQueue.async(flags: .barrier) {
             _deletedIds[id, default: []].insert(peer)
@@ -129,6 +140,7 @@ class TLParser: NSObject {
             return _msgTextSnapshots["0:\(id)"]
         }
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
+        if !isDeletedScopeAllowed(peer: resolvedPeer) { return }
         if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) { return }
         let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : "Личный чат")
         let uname = info?["username"] ?? ""

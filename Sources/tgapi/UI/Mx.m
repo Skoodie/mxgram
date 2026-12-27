@@ -529,8 +529,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
   [self setupTableView];
   [self setupIconAsHeader];
-  [self refreshHeaderStatusBadge];
   [self setupFooterView];
+  [self refreshHeaderStatusBadge];
   [self setupApplyButton];
   self.title = @"Mx";
   if (@available(iOS 11.0, *)) {
@@ -581,7 +581,16 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)setupFooterView {
   UIView *footerView = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, self.tableView.frame.size.width, 60)];
+      initWithFrame:CGRectMake(0, 0, self.tableView.frame.size.width, 96)];
+
+  self.statusBadgeLabel = [[UILabel alloc] init];
+  self.statusBadgeLabel.translatesAutoresizingMaskIntoConstraints = NO;
+  self.statusBadgeLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+  self.statusBadgeLabel.textAlignment = NSTextAlignmentCenter;
+  self.statusBadgeLabel.layer.cornerRadius = 10;
+  self.statusBadgeLabel.clipsToBounds = YES;
+  [footerView addSubview:self.statusBadgeLabel];
+
   UILabel *versionLabel = [[UILabel alloc] init];
   versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
   versionLabel.font = [UIFont systemFontOfSize:12];
@@ -598,8 +607,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [footerView addSubview:versionLabel];
 
   [NSLayoutConstraint activateConstraints:@[
-    [versionLabel.topAnchor constraintEqualToAnchor:footerView.topAnchor
-                                           constant:20],
+    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:footerView.topAnchor constant:8],
+    [self.statusBadgeLabel.centerXAnchor constraintEqualToAnchor:footerView.centerXAnchor],
+    [self.statusBadgeLabel.heightAnchor constraintEqualToConstant:22],
+    [self.statusBadgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:210],
+
+    [versionLabel.topAnchor constraintEqualToAnchor:self.statusBadgeLabel.bottomAnchor
+                                           constant:12],
     [versionLabel.centerXAnchor
         constraintEqualToAnchor:footerView.centerXAnchor],
     [versionLabel.leadingAnchor constraintEqualToAnchor:footerView.leadingAnchor
@@ -654,7 +668,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 120)];
+      initWithFrame:CGRectMake(0, 0, w, 96)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -684,13 +698,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   logoIcon.tintColor = [UIColor whiteColor];
   [badgeView addSubview:logoIcon];
 
-  self.statusBadgeLabel = [[UILabel alloc] init];
-  self.statusBadgeLabel.translatesAutoresizingMaskIntoConstraints = NO;
-  self.statusBadgeLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-  self.statusBadgeLabel.textAlignment = NSTextAlignmentCenter;
-  self.statusBadgeLabel.layer.cornerRadius = 10;
-  self.statusBadgeLabel.clipsToBounds = YES;
-
   self.searchBar = [[UISearchBar alloc] init];
   self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
   self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
@@ -698,7 +705,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.searchBar.delegate = self;
 
   [headerContainer addSubview:badgeView];
-  [headerContainer addSubview:self.statusBadgeLabel];
   [headerContainer addSubview:self.searchBar];
 
   // Announcements container (vertical stack below search bar)
@@ -716,12 +722,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:6],
-    [self.statusBadgeLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [self.statusBadgeLabel.heightAnchor constraintEqualToConstant:22],
-    [self.statusBadgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:210],
-
-    [self.searchBar.topAnchor constraintEqualToAnchor:self.statusBadgeLabel.bottomAnchor constant:4],
+    [self.searchBar.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:6],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -781,6 +782,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     @{@"title": TGLoc(@"ENABLE_FAKE_LOCATION_TITLE"), @"sub": TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE"), @"key": FAKE_LOCATION_ENABLED_KEY, @"icon": @"location.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": TGLoc(@"SELECT_FAKE_LOCATION_TITLE"), @"sub": @"Выбрать точку на карте", @"action": @"fakeLocation", @"icon": @"map.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": MxTxt(@"Журнал сообщений", @"Message Log"), @"sub": MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles"), @"action": @"deletedLog", @"icon": @"trash.circle.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": MxTxt(@"Где сохранять удалённые", @"Keep Deleted In"), @"sub": MxTxt(@"Личные чаты, группы и каналы", @"Private chats, groups & channels"), @"action": @"deletedScope", @"icon": @"line.3.horizontal.decrease.circle.fill", @"color": [UIColor systemPinkColor]},
     @{@"title": @"Своё устройство", @"sub": @"Подмена названия устройства в сессиях", @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
     @{@"title": @"Экспорт / Импорт настроек", @"sub": @"Перенести настройки через буфер обмена", @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
     @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
@@ -1075,7 +1077,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
             .height +
         14;
   }
-  CGFloat totalHeight = 120 + bannerHeight;
+  CGFloat totalHeight = 96 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -1203,7 +1205,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 10 : 0);
+    return 1 + (self.isMessagesExpanded ? 11 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 7 : 0);
   case MEDIA:
@@ -1475,7 +1477,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
       cell.detailTextLabel.text = self.isMessagesExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Анти-удаление, баннер, редактирование и журнал (10)", @"Anti-revoke, banner, edit history & log (10)");
+          : MxTxt(@"Анти-удаление, фильтры, баннер, редакт. и журнал (11)", @"Anti-revoke, filters, banner, edit & log (11)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       return cell;
@@ -1489,6 +1491,17 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.detailTextLabel.text = count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей: %lu", @"Entries: %lu"), (unsigned long)count]
           : MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles");
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+    if (mIdx == 10) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(@"line.3.horizontal.decrease.circle.fill", [UIColor systemPinkColor]);
+      cell.textLabel.text = MxTxt(@"Где сохранять удалённые", @"Keep Deleted In");
+      cell.detailTextLabel.text = [self deletedScopeSubtitle];
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -1849,6 +1862,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     NSString *act = item[@"action"];
     if ([act isEqualToString:@"profileLog"]) [self showProfileChangesLog];
     else if ([act isEqualToString:@"deletedLog"]) [self showDeletedMessagesLog];
+    else if ([act isEqualToString:@"deletedScope"]) [self showDeletedScopeSelector];
     else if ([act isEqualToString:@"fakeDevice"]) [self showFakeDevicePrompt];
     else if ([act isEqualToString:@"backupSettings"]) [self showSettingsBackupMenu];
     else if ([act isEqualToString:@"downloadBoost"]) [self showDownloadBoostSelector];
@@ -1887,6 +1901,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     }
     if (indexPath.row == 10) {
       [self showDeletedMessagesLog];
+    } else if (indexPath.row == 11) {
+      [self showDeletedScopeSelector];
     }
     return;
   }
@@ -2454,6 +2470,63 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     [self presentViewController:nav animated:YES completion:nil];
   }
+}
+
+- (NSString *)deletedScopeSubtitle {
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  BOOL p = [d objectForKey:kAntiRevokePrivate] ? [d boolForKey:kAntiRevokePrivate] : YES;
+  BOOL g = [d objectForKey:kAntiRevokeGroups] ? [d boolForKey:kAntiRevokeGroups] : YES;
+  BOOL c = [d objectForKey:kAntiRevokeChannels] ? [d boolForKey:kAntiRevokeChannels] : YES;
+  NSMutableArray *parts = [NSMutableArray array];
+  if (p) [parts addObject:MxTxt(@"Личные", @"Private")];
+  if (g) [parts addObject:MxTxt(@"Группы", @"Groups")];
+  if (c) [parts addObject:MxTxt(@"Каналы", @"Channels")];
+  if (parts.count == 0) return MxTxt(@"Выключено везде", @"Disabled everywhere");
+  return [parts componentsJoinedByString:@", "];
+}
+
+- (void)showDeletedScopeSelector {
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  BOOL p = [d objectForKey:kAntiRevokePrivate] ? [d boolForKey:kAntiRevokePrivate] : YES;
+  BOOL g = [d objectForKey:kAntiRevokeGroups] ? [d boolForKey:kAntiRevokeGroups] : YES;
+  BOOL c = [d objectForKey:kAntiRevokeChannels] ? [d boolForKey:kAntiRevokeChannels] : YES;
+
+  UIAlertController *sheet = [UIAlertController
+      alertControllerWithTitle:MxTxt(@"Где сохранять удалённые", @"Keep Deleted In")
+                       message:MxTxt(@"Выберите типы чатов, в которых сохраняются удалённые сообщения", @"Choose chat types where deleted messages are saved")
+                preferredStyle:UIAlertControllerStyleActionSheet];
+
+  __weak typeof(self) weakSelf = self;
+  void (^toggleKey)(NSString *, BOOL) = ^(NSString *key, BOOL cur) {
+    [d setBool:!cur forKey:key];
+    MxHapticLight();
+    if (weakSelf.searchQuery.length > 0) {
+      [weakSelf rebuildSearchResults];
+      [weakSelf.tableView reloadData];
+    } else {
+      [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
+                        withRowAnimation:UITableViewRowAnimationNone];
+    }
+    [weakSelf showDeletedScopeSelector];
+  };
+
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@  %@", p ? @"✓" : @"○", MxTxt(@"Личные чаты", @"Private Chats")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) { toggleKey(kAntiRevokePrivate, p); }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@  %@", g ? @"✓" : @"○", MxTxt(@"Группы", @"Groups")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) { toggleKey(kAntiRevokeGroups, g); }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@  %@", c ? @"✓" : @"○", MxTxt(@"Каналы", @"Channels")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) { toggleKey(kAntiRevokeChannels, c); }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Готово", @"Done")
+                                            style:UIAlertActionStyleCancel
+                                          handler:nil]];
+  if (sheet.popoverPresentationController) {
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+  }
+  [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)showDeletedMessagesLog {
