@@ -227,6 +227,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)sourceTabChanged {
+  MxHapticLight();
   [self syncActiveSourceItems];
 }
 
@@ -336,6 +337,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
   [tableView deselectRowAtIndexPath:indexPath animated:YES];
   if (self.filteredItems.count == 0) return;
+  MxHapticLight();
   [self openChatForEntry:self.filteredItems[indexPath.row]];
 }
 
@@ -345,6 +347,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   CGPoint pt = [gr locationInView:self.tableView];
   NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:pt];
   if (!indexPath || indexPath.row >= (NSInteger)self.filteredItems.count) return;
+  MxHapticMedium();
 
   NSDictionary *entry = self.filteredItems[indexPath.row];
   int64_t peer = [entry[@"peer"] longLongValue];
@@ -727,6 +730,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": @"Чёрно-серые иконки", @"sub": @"Переключить стиль иконок: цветные или чёрно-серые.", @"key": kMonochromeIcons, @"icon": @"circle.lefthalf.filled", @"color": [UIColor systemGrayColor]},
     @{@"title": @"Скрыть бейдж «Mx User»", @"sub": @"Убирает подпись Mx User в настройках и профиле.", @"key": kHideMxBadge, @"icon": @"tag.slash.fill", @"color": [UIColor systemGrayColor]},
+    @{@"title": MxTxt(@"Тактильный отклик", @"Haptic Feedback"), @"sub": MxTxt(@"Лёгкая вибрация при нажатии кнопок и тумблеров.", @"Subtle vibration when tapping buttons and switches."), @"key": kHapticFeedback, @"icon": @"hand.tap.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": @"Сменить язык", @"sub": @"Выбор языка интерфейса Mx", @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
   ];
 }
@@ -1150,7 +1154,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case MEDIA:
     return 1 + (self.isMediaExpanded ? 5 : 0);
   case TOOLS:
-    return 2 + (self.isToolsExpanded ? 8 : 0);
+    return 2 + (self.isToolsExpanded ? 9 : 0);
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -1644,13 +1648,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: инструменты", @"Details: Tools");
       cell.detailTextLabel.text = self.isToolsExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Файлы, локация, устройство, бэкап и иконки (8)", @"Files, location, device, backup & icons (8)");
+          : MxTxt(@"Файлы, локация, устройство, бэкап и отклик (9)", @"Files, location, device, backup & haptics (9)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       return cell;
     }
 
     NSInteger tRow = indexPath.row - 2;
-    if (tRow == 0 || tRow == 2 || tRow == 6 || tRow == 7) {
+    if (tRow == 0 || tRow == 2 || tRow == 6 || tRow == 7 || tRow == 8) {
       cell = [self switchCellFromTableView:tableView];
       cell.accessoryType = UITableViewCellAccessoryNone;
       if (tRow == 0) {
@@ -1665,10 +1669,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
         cell.imageView.image = mxBadgedIcon(@"circle.lefthalf.filled", [UIColor systemGrayColor]);
         cell.textLabel.text = MxTxt(@"Чёрно-серые иконки", @"Monochrome Icons");
         cell.detailTextLabel.text = MxTxt(@"Цветные или чёрно-серые иконки меню", @"Switch between colored and monochrome menu icons");
-      } else {
+      } else if (tRow == 7) {
         cell.imageView.image = mxBadgedIcon(@"tag.slash.fill", [UIColor systemGrayColor]);
         cell.textLabel.text = MxTxt(@"Скрыть бейдж «Mx User»", @"Hide «Mx User» Badge");
         cell.detailTextLabel.text = MxTxt(@"Убирает подпись Mx User в настройках и профиле", @"Hide the Mx User badge in settings and profile");
+      } else {
+        cell.imageView.image = mxBadgedIcon(@"hand.tap.fill", [UIColor systemIndigoColor]);
+        cell.textLabel.text = MxTxt(@"Тактильный отклик", @"Haptic Feedback");
+        cell.detailTextLabel.text = MxTxt(@"Лёгкая вибрация при нажатии кнопок и тумблеров", @"Subtle vibration when tapping buttons and switches");
       }
       UISwitch *toggle = (UISwitch *)cell.accessoryView;
       if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
@@ -1783,6 +1791,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)tableView:(UITableView *)tableView
     didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
   [tableView deselectRowAtIndexPath:indexPath animated:YES];
+  MxHapticLight();
 
   if (self.searchQuery.length > 0) {
     NSDictionary *item = self.filteredRows[indexPath.row];
@@ -2566,6 +2575,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)switchChanged:(UISwitch *)sender {
+  MxHapticLight();
   NSString *switchKey = objc_getAssociatedObject(sender, kMxSwitchKeyAssoc);
   if (!switchKey) {
     NSInteger adjustedTag = sender.tag - 1000;
@@ -2686,6 +2696,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     case 2: return FAKE_LOCATION_ENABLED_KEY;
     case 6: return kMonochromeIcons;
     case 7: return kHideMxBadge;
+    case 8: return kHapticFeedback;
     default: return nil;
     }
   default:

@@ -995,6 +995,30 @@ void MxOpenTelegramURL(NSURL *url) {
     [UIApplication.sharedApplication openURL:targetURL options:@{} completionHandler:nil];
 }
 
+void MxHapticLight(void) {
+    NSNumber *pref = [[NSUserDefaults standardUserDefaults] objectForKey:kHapticFeedback];
+    if (pref && !pref.boolValue) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ MxHapticLight(); });
+        return;
+    }
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [gen prepare];
+    [gen impactOccurred];
+}
+
+void MxHapticMedium(void) {
+    NSNumber *pref = [[NSUserDefaults standardUserDefaults] objectForKey:kHapticFeedback];
+    if (pref && !pref.boolValue) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ MxHapticMedium(); });
+        return;
+    }
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [gen prepare];
+    [gen impactOccurred];
+}
+
 void MxShowToast(NSString *text) {
     // Audio extraction reports progress from a background queue, so callers
     // cannot be trusted to already be on main.
@@ -1057,6 +1081,7 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
 
 @implementation MxDeleteBannerView
 - (void)mxTapped:(UITapGestureRecognizer *)gr {
+    MxHapticLight();
     NSURL *url = MxChatURLForPeer(self.peerId, self.username);
     [self mxDismiss];
     if (url) {
@@ -1187,6 +1212,7 @@ static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isExcept
 }
 
 - (void)handleTap:(UIButton *)sender {
+    MxHapticLight();
     NSNumber *peerId = objc_getAssociatedObject(sender, kMxGhostPeerIdKey);
     if (!peerId || peerId.longLongValue == 0) return;
 
@@ -1274,6 +1300,7 @@ static UIViewController *mxTopViewController(void) {
 }
 
 - (void)handleTap:(UIButton *)sender {
+    MxHapticLight();
     NSNumber *peerId = objc_getAssociatedObject(sender, kMxGhostPeerIdKey);
     if (!peerId || peerId.longLongValue == 0) return;
 
@@ -2140,6 +2167,7 @@ static void hook() {
         kDisableTypingStatus: @NO,
         kHideDisappearingLabel: @NO,
         kDeleteBanner: @NO,
+        kHapticFeedback: @YES,
         kConfirmCalls: @YES,
         kHideMxBadge: @YES
     }];
