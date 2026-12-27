@@ -406,7 +406,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 164)];
+      initWithFrame:CGRectMake(0, 0, w, 144)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -436,12 +436,6 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   logoIcon.tintColor = [UIColor whiteColor];
   [badgeView addSubview:logoIcon];
 
-  UILabel *subLabel = [[UILabel alloc] init];
-  subLabel.translatesAutoresizingMaskIntoConstraints = NO;
-  subLabel.text = @"Open Source · Telegram iOS";
-  subLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
-  subLabel.textColor = [UIColor secondaryLabelColor];
-
   self.statusBadgeLabel = [[UILabel alloc] init];
   self.statusBadgeLabel.translatesAutoresizingMaskIntoConstraints = NO;
   self.statusBadgeLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
@@ -456,7 +450,6 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   self.searchBar.delegate = self;
 
   [headerContainer addSubview:badgeView];
-  [headerContainer addSubview:subLabel];
   [headerContainer addSubview:self.statusBadgeLabel];
   [headerContainer addSubview:self.searchBar];
 
@@ -475,10 +468,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [subLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:8],
-    [subLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-
-    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:subLabel.bottomAnchor constant:6],
+    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:10],
     [self.statusBadgeLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
     [self.statusBadgeLabel.heightAnchor constraintEqualToConstant:22],
     [self.statusBadgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:210],
@@ -836,7 +826,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
             .height +
         14;
   }
-  CGFloat totalHeight = 164 + bannerHeight;
+  CGFloat totalHeight = 144 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
