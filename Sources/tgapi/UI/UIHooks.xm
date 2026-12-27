@@ -996,8 +996,6 @@ void MxOpenTelegramURL(NSURL *url) {
 }
 
 void MxHapticLight(void) {
-    NSNumber *pref = [[NSUserDefaults standardUserDefaults] objectForKey:kHapticFeedback];
-    if (pref && !pref.boolValue) return;
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ MxHapticLight(); });
         return;
@@ -1008,8 +1006,6 @@ void MxHapticLight(void) {
 }
 
 void MxHapticMedium(void) {
-    NSNumber *pref = [[NSUserDefaults standardUserDefaults] objectForKey:kHapticFeedback];
-    if (pref && !pref.boolValue) return;
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ MxHapticMedium(); });
         return;
@@ -1460,21 +1456,23 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         // Users only — GhostExceptions.h explains why groups and channels are
         // out of scope. Your own profile gets nothing either.
         BOOL isOwnProfile = NO;
-        BOOL ownIdKnown = NO;
         if (peerId > 0) {
             NSNumber *currentUserId = [TLParser getCurrentUserId];
-            ownIdKnown = (currentUserId != nil);
-            isOwnProfile = (ownIdKnown && currentUserId.longLongValue == peerId);
+            if (!currentUserId || currentUserId.longLongValue == 0) {
+                long long savedId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+                if (savedId > 0) currentUserId = @(savedId);
+            }
+            isOwnProfile = (currentUserId != nil && currentUserId.longLongValue == peerId);
             mxDiag("ghost-button peer=%lld me=%lld own=%d",
-                     peerId, ownIdKnown ? currentUserId.longLongValue : -1, isOwnProfile);
+                     peerId, currentUserId ? currentUserId.longLongValue : -1, isOwnProfile);
         }
 
         const CGFloat buttonSize = 34.0;
         const CGFloat navBarTopOffset = 5.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
-        BOOL showEye = !(peerId <= 0 || isOwnProfile || !ownIdKnown);
-        const CGFloat rightMargin = isOwnProfile ? 68.0 : 56.0;
+        BOOL showEye = (peerId > 0 && !isOwnProfile);
+        const CGFloat rightMargin = isOwnProfile ? 108.0 : 56.0;
         if (!showEye) {
             if (existing) [existing removeFromSuperview];
         } else {
@@ -2167,7 +2165,6 @@ static void hook() {
         kDisableTypingStatus: @NO,
         kHideDisappearingLabel: @NO,
         kDeleteBanner: @NO,
-        kHapticFeedback: @YES,
         kConfirmCalls: @YES,
         kHideMxBadge: @YES
     }];
