@@ -1443,11 +1443,11 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         const CGFloat buttonSize = 34.0;
-        const CGFloat rightMargin = 12.0;
-        const CGFloat belowNavBar = 52.0;
+        const CGFloat navBarTopOffset = 5.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
         BOOL showEye = !(peerId <= 0 || isOwnProfile || !ownIdKnown);
+        const CGFloat rightMargin = isOwnProfile ? 68.0 : 56.0;
         if (!showEye) {
             if (existing) [existing removeFromSuperview];
         } else {
@@ -1477,13 +1477,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             if (window) {
                 CGPoint desired = CGPointMake(
                     CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
-                    window.safeAreaInsets.top + belowNavBar);
+                    window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 button.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
-                                          topInset + belowNavBar,
+                                          topInset + navBarTopOffset,
                                           buttonSize, buttonSize);
             }
             updateGhostExceptionButtonAppearance(button, isException);
@@ -1526,13 +1526,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             if (window) {
                 CGPoint desired = CGPointMake(
                     CGRectGetWidth(window.bounds) - buttonSize - offsetFromRight,
-                    window.safeAreaInsets.top + belowNavBar);
+                    window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - offsetFromRight,
-                                           topInset + belowNavBar,
+                                           topInset + navBarTopOffset,
                                            buttonSize, buttonSize);
             }
             [container bringSubviewToFront:infoBtn];
