@@ -1072,26 +1072,22 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 }
 
 static UIView *mxProfileRootContainer(UIView *headerView) {
-    UIView *firstVCView = nil;
+    UIView *outermostVCView = nil;
     UIResponder *r = headerView.nextResponder;
     while (r) {
+        if ([r isKindOfClass:[UINavigationController class]] ||
+            [r isKindOfClass:[UITabBarController class]]) {
+            break;
+        }
         if ([r isKindOfClass:[UIViewController class]]) {
-            NSString *clsName = NSStringFromClass([r class]);
             UIView *v = ((UIViewController *)r).view;
             if (v && ![v isKindOfClass:[UIScrollView class]]) {
-                if ([clsName containsString:@"PeerInfoScreen"]) {
-                    return v;
-                }
-                if (!firstVCView &&
-                    ![r isKindOfClass:[UINavigationController class]] &&
-                    ![r isKindOfClass:[UITabBarController class]]) {
-                    firstVCView = v;
-                }
+                outermostVCView = v;
             }
         }
         r = r.nextResponder;
     }
-    return firstVCView;
+    return outermostVCView;
 }
 
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
