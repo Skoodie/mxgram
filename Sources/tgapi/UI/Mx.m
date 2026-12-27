@@ -1893,10 +1893,33 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   BOOL screensOk = okPeerHdr && okChatCtrl && okASNode && okStory;
   BOOL allGood = okMTReq && okMTSvc && screensOk;
 
+  UIImage *(^statusBox)(NSString *, UIColor *, UIColor *) = ^UIImage *(NSString *symName, UIColor *bg, UIColor *fg) {
+    CGFloat sz = 28.0;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(sz, sz)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+      UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, sz, sz) cornerRadius:7.0];
+      [bg setFill];
+      [p fill];
+      UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightBold];
+      UIImage *sym = [UIImage systemImageNamed:symName withConfiguration:cfg];
+      if (sym) {
+        UIImage *t = [sym imageWithTintColor:fg renderingMode:UIImageRenderingModeAlwaysOriginal];
+        CGSize s = t.size;
+        [t drawInRect:CGRectMake((sz - s.width) / 2.0, (sz - s.height) / 2.0, s.width, s.height)];
+      }
+    }];
+  };
+
+  UIColor *okBg = [UIColor labelColor];
+  UIColor *okFg = [UIColor systemBackgroundColor];
+  UIColor *mutedBg = [UIColor systemGray4Color];
+  UIColor *mutedFg = [UIColor secondaryLabelColor];
+
   NSArray *summaryRows = @[
     @{
-      @"icon": mxBadgedIcon(allGood ? @"checkmark.shield.fill" : @"exclamationmark.shield.fill",
-                            allGood ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]),
+      @"icon": statusBox(allGood ? @"checkmark.shield" : @"exclamationmark.shield",
+                         allGood ? okBg : [UIColor systemOrangeColor],
+                         okFg),
       @"label": [NSString stringWithFormat:@"%@ %@ (%@)", appName, appVer, buildVer],
       @"value": allGood ? @"Проблем не найдено" : @"Обнаружены проблемы с хуками",
       @"color": allGood ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
@@ -1905,14 +1928,15 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
   NSArray *checkRows = @[
     @{
-      @"icon": mxBadgedIcon(@"checkmark", [UIColor systemGreenColor]),
+      @"icon": statusBox(@"checkmark", okBg, okFg),
       @"label": @"Версия API",
       @"value": [NSString stringWithFormat:@"API 236, Mx %@ поддерживает.", kMxTweakVersion],
       @"color": [UIColor secondaryLabelColor]
     },
     @{
-      @"icon": mxBadgedIcon(netOk ? @"checkmark" : @"questionmark",
-                            netOk ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]),
+      @"icon": statusBox(netOk ? @"checkmark" : @"questionmark",
+                         netOk ? okBg : mutedBg,
+                         netOk ? okFg : mutedFg),
       @"label": @"Сетевые хуки",
       @"value": netOk
           ? [NSString stringWithFormat:@"Работают: %ld запр., %ld заблок. (голос: %ld).", (long)netReq, (long)outBlk, (long)voiceBlk]
@@ -1920,8 +1944,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       @"color": netOk ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
     },
     @{
-      @"icon": mxBadgedIcon(parsedResp > 0 ? @"checkmark" : @"questionmark",
-                            parsedResp > 0 ? [UIColor systemGreenColor] : [UIColor systemGrayColor]),
+      @"icon": statusBox(parsedResp > 0 ? @"checkmark" : @"questionmark",
+                         parsedResp > 0 ? okBg : mutedBg,
+                         parsedResp > 0 ? okFg : mutedFg),
       @"label": @"Разбор ответов",
       @"value": parsedResp > 0
           ? [NSString stringWithFormat:@"Обработано ответов: %ld.", (long)parsedResp]
@@ -1929,8 +1954,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       @"color": [UIColor secondaryLabelColor]
     },
     @{
-      @"icon": mxBadgedIcon(screensOk ? @"checkmark" : @"xmark",
-                            screensOk ? [UIColor systemGreenColor] : [UIColor systemRedColor]),
+      @"icon": statusBox(screensOk ? @"checkmark" : @"xmark",
+                         screensOk ? okBg : [UIColor systemRedColor],
+                         okFg),
       @"label": @"Экраны Telegram",
       @"value": screensOk
           ? @"Профиль и чат найдены, кнопки Mx на месте."
@@ -1938,8 +1964,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       @"color": screensOk ? [UIColor secondaryLabelColor] : [UIColor systemRedColor]
     },
     @{
-      @"icon": mxBadgedIcon(ownId != nil ? @"checkmark" : @"questionmark",
-                            ownId != nil ? [UIColor systemGreenColor] : [UIColor systemGrayColor]),
+      @"icon": statusBox(ownId != nil ? @"checkmark" : @"questionmark",
+                         ownId != nil ? okBg : mutedBg,
+                         ownId != nil ? okFg : mutedFg),
       @"label": @"Профиль и метки",
       @"value": [NSString stringWithFormat:@"User ID: %@ · Исключений: %lu · Лог: %lu",
                  ownId ? ownId.stringValue : @"не определён",
@@ -1954,9 +1981,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     return hookOk ? @"Активно и работает" : @"Включено, но хук не активен";
   };
   UIImage *(^featIcon)(BOOL, BOOL) = ^UIImage *(BOOL enabled, BOOL hookOk) {
-    if (!enabled) return mxBadgedIcon(@"minus", [UIColor systemGrayColor]);
-    return mxBadgedIcon(hookOk ? @"checkmark" : @"exclamationmark",
-                        hookOk ? [UIColor systemGreenColor] : [UIColor systemOrangeColor]);
+    if (!enabled) return statusBox(@"minus", mutedBg, mutedFg);
+    return statusBox(hookOk ? @"checkmark" : @"exclamationmark",
+                     hookOk ? okBg : [UIColor systemOrangeColor],
+                     okFg);
   };
 
   NSArray *funcRows = @[
