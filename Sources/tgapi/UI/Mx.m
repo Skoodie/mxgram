@@ -251,7 +251,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.title = @"Совместимость";
+  self.title = MxTxt(@"Совместимость", @"Compatibility");
   self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
 
   UITableView *tv = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
@@ -275,7 +275,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
 - (void)copyReportTapped {
   UIPasteboard.generalPasteboard.string = self.fullReport ?: @"";
-  MxShowToast(@"Отчёт скопирован");
+  MxShowToast(MxTxt(@"Отчёт скопирован", @"Report copied"));
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -1999,7 +1999,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
                          allGood ? okBg : [UIColor systemOrangeColor],
                          okFg),
       @"label": [NSString stringWithFormat:@"%@ %@ (%@)", appName, appVer, buildVer],
-      @"value": allGood ? @"Проблем не найдено" : @"Обнаружены проблемы с хуками",
+      @"value": allGood ? MxTxt(@"Проблем не найдено", @"No problems found") : MxTxt(@"Обнаружены проблемы с хуками", @"Hook issues detected"),
       @"color": allGood ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
     }
   ];
@@ -2007,47 +2007,47 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   NSArray *checkRows = @[
     @{
       @"icon": statusBox(@"checkmark", okBg, okFg),
-      @"label": @"Версия API",
-      @"value": [NSString stringWithFormat:@"API 236, Mx %@ поддерживает.", kMxTweakVersion],
+      @"label": MxTxt(@"Версия API", @"API Version"),
+      @"value": [NSString stringWithFormat:MxTxt(@"API 236, Mx %@ поддерживает.", @"API 236, supported by Mx %@."), kMxTweakVersion],
       @"color": [UIColor secondaryLabelColor]
     },
     @{
       @"icon": statusBox(netOk ? @"checkmark" : @"questionmark",
                          netOk ? okBg : mutedBg,
                          netOk ? okFg : mutedFg),
-      @"label": @"Сетевые хуки",
+      @"label": MxTxt(@"Сетевые хуки", @"Network Hooks"),
       @"value": netOk
-          ? [NSString stringWithFormat:@"Работают: %ld запр., %ld заблок. (голос: %ld).", (long)netReq, (long)outBlk, (long)voiceBlk]
-          : @"0 запросов — проверьте Rust MTProto в Debug-меню.",
+          ? [NSString stringWithFormat:MxTxt(@"Работают: %ld запр., %ld заблок. (голос: %ld).", @"Working: %ld req, %ld blocked (voice: %ld)."), (long)netReq, (long)outBlk, (long)voiceBlk]
+          : MxTxt(@"0 запросов — проверьте Rust MTProto в Debug-меню.", @"0 requests — check Rust MTProto in Debug menu."),
       @"color": netOk ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
     },
     @{
       @"icon": statusBox(parsedResp > 0 ? @"checkmark" : @"questionmark",
                          parsedResp > 0 ? okBg : mutedBg,
                          parsedResp > 0 ? okFg : mutedFg),
-      @"label": @"Разбор ответов",
+      @"label": MxTxt(@"Разбор ответов", @"Response Parsing"),
       @"value": parsedResp > 0
-          ? [NSString stringWithFormat:@"Обработано ответов: %ld.", (long)parsedResp]
-          : @"Пока нечего проверять: включите функцию из Сообщений или Контента.",
+          ? [NSString stringWithFormat:MxTxt(@"Обработано ответов: %ld.", @"Parsed %ld responses."), (long)parsedResp]
+          : MxTxt(@"Пока нечего проверять: включите функцию из Сообщений или Контента.", @"Nothing to check yet: enable a feature in Messages or Content."),
       @"color": [UIColor secondaryLabelColor]
     },
     @{
       @"icon": statusBox(screensOk ? @"checkmark" : @"xmark",
                          screensOk ? okBg : [UIColor systemRedColor],
                          okFg),
-      @"label": @"Экраны Telegram",
+      @"label": MxTxt(@"Экраны Telegram", @"Telegram Screens"),
       @"value": screensOk
-          ? @"Профиль и чат найдены, кнопки Mx на месте."
-          : @"Некоторые классы экранов не найдены.",
+          ? MxTxt(@"Профиль и чат найдены, кнопки Mx на месте.", @"Profile and chat found, Mx buttons are in place.")
+          : MxTxt(@"Некоторые классы экранов не найдены.", @"Some screen classes were not found."),
       @"color": screensOk ? [UIColor secondaryLabelColor] : [UIColor systemRedColor]
     },
     @{
       @"icon": statusBox(ownId != nil ? @"checkmark" : @"questionmark",
                          ownId != nil ? okBg : mutedBg,
                          ownId != nil ? okFg : mutedFg),
-      @"label": @"Профиль и метки",
-      @"value": [NSString stringWithFormat:@"User ID: %@ · Исключений: %lu · Лог: %lu",
-                 ownId ? ownId.stringValue : @"не определён",
+      @"label": MxTxt(@"Профиль и метки", @"Profile & Labels"),
+      @"value": [NSString stringWithFormat:MxTxt(@"User ID: %@ · Исключений: %lu · Лог: %lu", @"User ID: %@ · Exceptions: %lu · Log: %lu"),
+                 ownId ? ownId.stringValue : MxTxt(@"не определён", @"unknown"),
                  (unsigned long)ghostExCount,
                  (unsigned long)profileChangesCount],
       @"color": [UIColor secondaryLabelColor]
@@ -2055,8 +2055,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   ];
 
   NSString *(^feat)(BOOL, BOOL) = ^NSString *(BOOL enabled, BOOL hookOk) {
-    if (!enabled) return @"Выключено";
-    return hookOk ? @"Активно и работает" : @"Включено, но хук не активен";
+    if (!enabled) return MxTxt(@"Выключено", @"Off");
+    return hookOk ? MxTxt(@"Активно и работает", @"Active & working") : MxTxt(@"Включено, но хук не активен", @"On, but hook not active yet");
   };
   UIImage *(^featIcon)(BOOL, BOOL) = ^UIImage *(BOOL enabled, BOOL hookOk) {
     if (!enabled) return statusBox(@"minus", mutedBg, mutedFg);
@@ -2066,36 +2066,37 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   };
 
   NSArray *funcRows = @[
-    @{@"icon": featIcon(antiShotOn, okMTReq), @"label": @"Анти-скриншот", @"value": feat(antiShotOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(readReceiptOff, netOk), @"label": @"Не читать сообщения", @"value": feat(readReceiptOff, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(voiceUnplayedOn, netOk && voiceBlk > 0), @"label": @"Голосовые и кружочки", @"value": [NSString stringWithFormat:@"%@ (блок: %ld)", feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk], @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(onlineHidden, netOk), @"label": @"Скрыть онлайн", @"value": feat(onlineHidden, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiRevokeOn, netOk), @"label": @"Анти-удаление (Anti-Revoke)", @"value": feat(antiRevokeOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiShotOn, okMTReq), @"label": MxTxt(@"Анти-скриншот", @"Anti-Screenshot"), @"value": feat(antiShotOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(readReceiptOff, netOk), @"label": MxTxt(@"Не читать сообщения", @"Disable Read Receipts"), @"value": feat(readReceiptOff, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(voiceUnplayedOn, netOk && voiceBlk > 0), @"label": MxTxt(@"Голосовые и кружочки", @"Keep Voice Unplayed"), @"value": [NSString stringWithFormat:MxTxt(@"%@ (блок: %ld)", @"%@ (blocked: %ld)"), feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk], @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(onlineHidden, netOk), @"label": MxTxt(@"Скрыть онлайн", @"Hide Online"), @"value": feat(onlineHidden, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiRevokeOn, netOk), @"label": MxTxt(@"Анти-удаление (Anti-Revoke)", @"Save Deleted (Anti-Revoke)"), @"value": feat(antiRevokeOn, netOk), @"color": [UIColor secondaryLabelColor]},
     @{@"icon": featIcon(antiAutoDelOn, netOk), @"label": @"Save Auto-Delete", @"value": feat(antiAutoDelOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiEditOn, netOk), @"label": @"История редактирования", @"value": feat(antiEditOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(sensitiveOn, netOk), @"label": @"Контент 18+", @"value": feat(sensitiveOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(blockedOn, netOk), @"label": @"Скрытые App Store чаты", @"value": feat(blockedOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": @"Защищённый контент", @"value": feat(fwdUnlockOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": @"Пересылка без автора", @"value": feat(fwdDropAuthorOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": @"ID / год / DC (#)", @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(profLogOn, netOk), @"label": @"Лог профилей", @"value": [NSString stringWithFormat:@"%@ (записей: %lu)", feat(profLogOn, netOk), (unsigned long)profileChangesCount], @"color": [UIColor secondaryLabelColor]}
+    @{@"icon": featIcon(antiEditOn, netOk), @"label": MxTxt(@"История редактирования", @"Edit History"), @"value": feat(antiEditOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(sensitiveOn, netOk), @"label": MxTxt(@"Контент 18+", @"18+ Content"), @"value": feat(sensitiveOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(blockedOn, netOk), @"label": MxTxt(@"Скрытые App Store чаты", @"Blocked Chats"), @"value": feat(blockedOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": MxTxt(@"Защищённый контент", @"Protected Content"), @"value": feat(fwdUnlockOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"value": feat(fwdDropAuthorOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": MxTxt(@"ID / год / DC (#)", @"ID / Year / DC (#)"), @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(profLogOn, netOk), @"label": MxTxt(@"Лог профилей", @"Profile Log"), @"value": [NSString stringWithFormat:MxTxt(@"%@ (записей: %lu)", @"%@ (entries: %lu)"), feat(profLogOn, netOk), (unsigned long)profileChangesCount], @"color": [UIColor secondaryLabelColor]}
   ];
 
   NSMutableString *full = [NSMutableString string];
-  [full appendFormat:@"Клиент: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
+  [full appendFormat:@"Client: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
   for (NSDictionary *r in checkRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
-  [full appendString:@"\n— Функции —\n"];
+  [full appendString:@"\n— Features —\n"];
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
-  [full appendFormat:@"\nПоследние RPC: %@\n", mxRecentFunctionIDs()];
+  [full appendFormat:@"\nRecent RPC: %@\n", mxRecentFunctionIDs()];
 
   MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
   vc.sections = @[
     @{@"rows": summaryRows},
     @{
       @"rows": checkRows,
-      @"footer": @"Проверки работают в реальном времени; часть данных заполняется через пару минут. Кнопка сверху копирует отчёт."
+      @"footer": MxTxt(@"Проверки работают в реальном времени; часть данных заполняется через пару минут. Кнопка сверху копирует отчёт.",
+                       @"These checks run live; some fill in after a couple of minutes. The button at the top copies a report.")
     },
-    @{@"title": @"Функции", @"rows": funcRows}
+    @{@"title": MxTxt(@"Функции", @"Features"), @"rows": funcRows}
   ];
   vc.fullReport = full;
 
