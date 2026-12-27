@@ -466,7 +466,7 @@ void showUI() {
     }
 }
 
-%new
+%new(v@:@)
 - (void)__handleMxLongPress:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan) {
         showUI();
