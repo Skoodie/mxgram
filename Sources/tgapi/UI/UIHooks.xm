@@ -569,10 +569,6 @@ static void showWelcomeAlertIfNeeded() {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     if ([defaults boolForKey:@"MxWelcomeShown"]) return;
 
-    UIWindow *window = UIApplication.sharedApplication.keyWindow;
-    UIViewController *rootVC = window.rootViewController;
-    if (!rootVC) return;
-
     // Spelling out the row by name, in the host's own language, because this is
     // the only screen that tells a new user how to get in at all — and the way
     // in is not the same in every client.
@@ -606,38 +602,207 @@ static void showWelcomeAlertIfNeeded() {
             mxLocalizedRowName(@"Settings.Support", @"Ask a Question")];
     }
 
-    UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:@"Mx"
-        message:[NSString stringWithFormat:MxLoc(@"WELCOME_BODY"), howTo]
-        preferredStyle:UIAlertControllerStyleAlert];
+    UIViewController *presenter = mxTopViewController();
+    if (!presenter) return;
 
     void (^markShown)(void) = ^{
         [defaults setBool:YES forKey:@"MxWelcomeShown"];
         [defaults synchronize];
     };
 
-    UIAlertAction *channelAction = [UIAlertAction
-        actionWithTitle:MxLoc(@"WELCOME_JOIN_CHANNEL")
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) {
+    UIViewController *welcomeVC = [[UIViewController alloc] init];
+    welcomeVC.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    welcomeVC.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    welcomeVC.view.backgroundColor = [UIColor clearColor];
+
+    UIVisualEffectView *blurBg = [[UIVisualEffectView alloc]
+        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    blurBg.frame = welcomeVC.view.bounds;
+    blurBg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    blurBg.alpha = 0.0;
+    [welcomeVC.view addSubview:blurBg];
+
+    UIView *card = [[UIView alloc] init];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    card.layer.cornerRadius = 24.0;
+    card.layer.shadowColor = [UIColor blackColor].CGColor;
+    card.layer.shadowOpacity = 0.25;
+    card.layer.shadowRadius = 24.0;
+    card.layer.shadowOffset = CGSizeMake(0, 10);
+    card.alpha = 0.0;
+    card.transform = CGAffineTransformMakeScale(0.84, 0.84);
+    [welcomeVC.view addSubview:card];
+
+    UIView *badge = [[UIView alloc] init];
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    badge.layer.cornerRadius = 16.0;
+    badge.clipsToBounds = YES;
+    CAGradientLayer *grad = [CAGradientLayer layer];
+    grad.frame = CGRectMake(0, 0, 56, 56);
+    grad.colors = @[
+        (id)[[UIColor colorWithRed:0.04 green:0.52 blue:1.0 alpha:1.0] CGColor],
+        (id)[[UIColor colorWithRed:0.37 green:0.36 blue:0.90 alpha:1.0] CGColor]
+    ];
+    grad.startPoint = CGPointMake(0, 0);
+    grad.endPoint = CGPointMake(1, 1);
+    [badge.layer insertSublayer:grad atIndex:0];
+
+    UIImageView *sparkle = [[UIImageView alloc] init];
+    sparkle.translatesAutoresizingMaskIntoConstraints = NO;
+    UIImageSymbolConfiguration *sCfg = [UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightSemibold];
+    sparkle.image = [[UIImage systemImageNamed:@"sparkles" withConfiguration:sCfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    sparkle.tintColor = [UIColor whiteColor];
+    [badge addSubview:sparkle];
+    [card addSubview:badge];
+
+    UILabel *titleLbl = [[UILabel alloc] init];
+    titleLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    titleLbl.text = @"Добро пожаловать в Mx";
+    titleLbl.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    titleLbl.textColor = [UIColor labelColor];
+    titleLbl.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:titleLbl];
+
+    UIStackView *featuresStack = [[UIStackView alloc] init];
+    featuresStack.translatesAutoresizingMaskIntoConstraints = NO;
+    featuresStack.axis = UILayoutConstraintAxisVertical;
+    featuresStack.spacing = 10.0;
+    [card addSubview:featuresStack];
+
+    NSArray<NSArray *> *items = @[
+        @[@"theatermasks.fill", [UIColor systemIndigoColor], @"Режим невидимки и голосовые без отметки"],
+        @[@"trash.slash.fill", [UIColor systemPinkColor], @"Сохранение удалённых, редактирований и 18+"],
+        @[@"checkmark.shield.fill", [UIColor systemGreenColor], @"Встроенная проверка совместимости и журналы"]
+    ];
+    NSMutableArray<UIView *> *rowViews = [NSMutableArray array];
+    for (NSArray *it in items) {
+        UIView *row = [[UIView alloc] init];
+        row.alpha = 0.0;
+        row.transform = CGAffineTransformMakeTranslation(0, 10);
+
+        UIImageView *iv = [[UIImageView alloc] init];
+        iv.translatesAutoresizingMaskIntoConstraints = NO;
+        iv.image = [[UIImage systemImageNamed:it[0]] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        iv.tintColor = it[1];
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+
+        UILabel *lbl = [[UILabel alloc] init];
+        lbl.translatesAutoresizingMaskIntoConstraints = NO;
+        lbl.text = it[2];
+        lbl.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+        lbl.textColor = [UIColor labelColor];
+        lbl.numberOfLines = 0;
+
+        [row addSubview:iv];
+        [row addSubview:lbl];
+        [NSLayoutConstraint activateConstraints:@[
+            [iv.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+            [iv.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [iv.widthAnchor constraintEqualToConstant:22],
+            [iv.heightAnchor constraintEqualToConstant:22],
+            [lbl.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:10],
+            [lbl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+            [lbl.topAnchor constraintEqualToAnchor:row.topAnchor constant:2],
+            [lbl.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-2]
+        ]];
+        [featuresStack addArrangedSubview:row];
+        [rowViews addObject:row];
+    }
+
+    UILabel *howToLbl = [[UILabel alloc] init];
+    howToLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    howToLbl.text = howTo;
+    howToLbl.font = [UIFont systemFontOfSize:12.5];
+    howToLbl.textColor = [UIColor secondaryLabelColor];
+    howToLbl.textAlignment = NSTextAlignmentCenter;
+    howToLbl.numberOfLines = 0;
+    [card addSubview:howToLbl];
+
+    UIButton *startBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    startBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [startBtn setTitle:@"Начать" forState:UIControlStateNormal];
+    startBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    startBtn.backgroundColor = [UIColor systemBlueColor];
+    [startBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    startBtn.layer.cornerRadius = 12.0;
+    [startBtn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
         markShown();
-        NSURL *url = [NSURL URLWithString:kMxChannelURL];
-        if ([[UIApplication sharedApplication] canOpenURL:url]) {
-            [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+        [UIView animateWithDuration:0.22 animations:^{
+            blurBg.alpha = 0.0;
+            card.alpha = 0.0;
+            card.transform = CGAffineTransformMakeScale(0.92, 0.92);
+        } completion:^(BOOL finished) {
+            [welcomeVC dismissViewControllerAnimated:NO completion:nil];
+        }];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:startBtn];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerYAnchor constraintEqualToAnchor:welcomeVC.view.centerYAnchor],
+        [card.leadingAnchor constraintEqualToAnchor:welcomeVC.view.leadingAnchor constant:24],
+        [card.trailingAnchor constraintEqualToAnchor:welcomeVC.view.trailingAnchor constant:-24],
+
+        [badge.topAnchor constraintEqualToAnchor:card.topAnchor constant:22],
+        [badge.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],
+        [badge.widthAnchor constraintEqualToConstant:56],
+        [badge.heightAnchor constraintEqualToConstant:56],
+        [sparkle.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+        [sparkle.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor],
+
+        [titleLbl.topAnchor constraintEqualToAnchor:badge.bottomAnchor constant:14],
+        [titleLbl.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [titleLbl.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+
+        [featuresStack.topAnchor constraintEqualToAnchor:titleLbl.bottomAnchor constant:16],
+        [featuresStack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
+        [featuresStack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
+
+        [howToLbl.topAnchor constraintEqualToAnchor:featuresStack.bottomAnchor constant:14],
+        [howToLbl.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [howToLbl.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+
+        [startBtn.topAnchor constraintEqualToAnchor:howToLbl.bottomAnchor constant:18],
+        [startBtn.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [startBtn.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
+        [startBtn.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18],
+        [startBtn.heightAnchor constraintEqualToConstant:46]
+    ]];
+
+    [presenter presentViewController:welcomeVC animated:NO completion:^{
+        [UIView animateWithDuration:0.28 animations:^{
+            blurBg.alpha = 1.0;
+        }];
+        [UIView animateWithDuration:0.52
+                              delay:0.05
+             usingSpringWithDamping:0.78
+              initialSpringVelocity:0.6
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+            card.alpha = 1.0;
+            card.transform = CGAffineTransformIdentity;
+        } completion:nil];
+
+        CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        pulse.fromValue = @(1.0);
+        pulse.toValue = @(1.07);
+        pulse.duration = 1.1;
+        pulse.autoreverses = YES;
+        pulse.repeatCount = HUGE_VALF;
+        pulse.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [badge.layer addAnimation:pulse forKey:@"mxWelcomePulse"];
+
+        for (NSUInteger idx = 0; idx < rowViews.count; idx++) {
+            UIView *rv = rowViews[idx];
+            [UIView animateWithDuration:0.35
+                                  delay:0.18 + idx * 0.09
+                                options:UIViewAnimationOptionCurveEaseOut
+                             animations:^{
+                rv.alpha = 1.0;
+                rv.transform = CGAffineTransformIdentity;
+            } completion:nil];
         }
     }];
-
-    UIAlertAction *okAction = [UIAlertAction
-        actionWithTitle:MxLoc(@"OK")
-                  style:UIAlertActionStyleCancel
-                handler:^(UIAlertAction *action) {
-        markShown();
-    }];
-
-    [alert addAction:channelAction];
-    [alert addAction:okAction];
-
-    [rootVC presentViewController:alert animated:YES completion:nil];
 }
 
 #import "../Headers.h"
