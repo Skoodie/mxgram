@@ -1897,7 +1897,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   BOOL profLogOn = [d boolForKey:kProfileChangesLog];
 
   BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
-  BOOL screensOk = okPeerHdr && okChatCtrl && okASNode;
+  BOOL screensOk = okPeerHdr && okChatCtrl && okASNode && okStory;
   BOOL allGood = okMTReq && okMTSvc && screensOk;
 
   UIImage *(^statusBox)(NSString *, BOOL) = ^UIImage *(NSString *symName, BOOL muted) {
@@ -1990,7 +1990,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     @{@"icon": featIcon(blockedOn, netOk), @"label": @"Скрытые App Store чаты", @"value": feat(blockedOn, netOk), @"color": [UIColor secondaryLabelColor]},
     @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": @"Защищённый контент", @"value": feat(fwdUnlockOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
     @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": @"Пересылка без автора", @"value": feat(fwdDropAuthorOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": @"ID / год / DC (#)", @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]}
+    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": @"ID / год / DC (#)", @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(profLogOn, netOk), @"label": @"Лог профилей", @"value": [NSString stringWithFormat:@"%@ (записей: %lu)", feat(profLogOn, netOk), (unsigned long)profileChangesCount], @"color": [UIColor secondaryLabelColor]}
   ];
 
   NSMutableString *full = [NSMutableString string];
