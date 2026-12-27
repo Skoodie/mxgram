@@ -76,6 +76,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) UIView *announcementsContainer;
 @property(nonatomic, strong) NSArray *announcementsData;
 @property(nonatomic, assign) BOOL isGhostModeExpanded;
+@property(nonatomic, assign) BOOL isMessagesExpanded;
 @property(nonatomic, assign) BOOL isContentExpanded;
 @property(nonatomic, assign) BOOL isMediaExpanded;
 @property(nonatomic, assign) BOOL isToolsExpanded;
@@ -293,6 +294,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
 - (void)viewDidLoad {
   self.isGhostModeExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:kGhostDetailsToggle];
+  self.isMessagesExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxMessagesExpanded"];
   self.isContentExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxContentExpanded"];
   self.isMediaExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxMediaExpanded"];
   self.isToolsExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxToolsExpanded"];
@@ -413,7 +415,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 144)];
+      initWithFrame:CGRectMake(0, 0, w, 134)];
 
   // Clean compact Mx icon badge
   UIView *badgeView = [[UIView alloc] init];
@@ -424,7 +426,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   badgeView.tag = 100;
 
   CAGradientLayer *grad = [CAGradientLayer layer];
-  grad.frame = CGRectMake(0, 0, 48, 48);
+  grad.frame = CGRectMake(0, 0, 42, 42);
   grad.colors = @[
     (id)[[UIColor colorWithRed:0.04 green:0.52 blue:1.0 alpha:1.0] CGColor],
     (id)[[UIColor colorWithRed:0.37 green:0.36 blue:0.90 alpha:1.0] CGColor]
@@ -467,15 +469,15 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:10],
+    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:8],
     [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [badgeView.widthAnchor constraintEqualToConstant:48],
-    [badgeView.heightAnchor constraintEqualToConstant:48],
+    [badgeView.widthAnchor constraintEqualToConstant:42],
+    [badgeView.heightAnchor constraintEqualToConstant:42],
 
     [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
     [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
 
-    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:10],
+    [self.statusBadgeLabel.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:8],
     [self.statusBadgeLabel.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
     [self.statusBadgeLabel.heightAnchor constraintEqualToConstant:22],
     [self.statusBadgeLabel.widthAnchor constraintGreaterThanOrEqualToConstant:210],
@@ -833,7 +835,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
             .height +
         14;
   }
-  CGFloat totalHeight = 144 + bannerHeight;
+  CGFloat totalHeight = 134 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -961,7 +963,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 9;
+    return 1 + (self.isMessagesExpanded ? 9 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 7 : 0);
   case MEDIA:
@@ -1015,7 +1017,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
 - (CGFloat)tableView:(UITableView *)tableView
     heightForHeaderInSection:(NSInteger)section {
-  return 38.0;
+  return 30.0;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView
@@ -1023,7 +1025,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   if (self.searchQuery.length == 0 && section == GHOST_EXCEPTIONS) {
     return UITableViewAutomaticDimension;
   }
-  return 10.0;
+  return 6.0;
 }
 
 - (UITableViewCell *)switchCellFromTableView:(UITableView *)tableView {
@@ -1222,7 +1224,19 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     return cell;
 
   } else if (indexPath.section == MESSAGES) {
-    if (indexPath.row == 8) {
+    if (indexPath.row == 0) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemPinkColor]);
+      cell.textLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
+      cell.detailTextLabel.text = self.isMessagesExpanded
+          ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
+          : MxTxt(@"Анти-удаление, редактирование, скриншот и журнал (9)", @"Anti-revoke, edit history, screenshot & log (9)");
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      return cell;
+    }
+    NSInteger mIdx = indexPath.row - 1;
+    if (mIdx == 8) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = mxBadgedIcon(@"trash.circle.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Журнал удалений", @"Deleted Messages Log");
@@ -1240,35 +1254,35 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     cell = [self switchCellFromTableView:tableView];
     cell.accessoryType = UITableViewCellAccessoryNone;
 
-    if (indexPath.row == 0) {
+    if (mIdx == 0) {
       cell.imageView.image = mxBadgedIcon(@"trash.slash.fill", [UIColor systemPinkColor]);
       cell.textLabel.text = TGLoc(@"ANTI_REVOKE_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_REVOKE_SUBTITLE");
-    } else if (indexPath.row == 1) {
+    } else if (mIdx == 1) {
       cell.imageView.image = mxBadgedIcon(@"pencil.slash", [UIColor systemOrangeColor]);
       cell.textLabel.text = TGLoc(@"ANTI_EDIT_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_EDIT_SUBTITLE");
-    } else if (indexPath.row == 2) {
+    } else if (mIdx == 2) {
       cell.imageView.image = mxBadgedIcon(@"clock.arrow.circlepath", [UIColor systemPurpleColor]);
       cell.textLabel.text = TGLoc(@"ANTI_AUTO_DELETE_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE");
-    } else if (indexPath.row == 3) {
+    } else if (mIdx == 3) {
       cell.imageView.image = mxBadgedIcon(@"flame.fill", [UIColor systemRedColor]);
       cell.textLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE");
-    } else if (indexPath.row == 4) {
+    } else if (mIdx == 4) {
       cell.imageView.image = mxBadgedIcon(@"text.badge.xmark", [UIColor systemGrayColor]);
       cell.textLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE");
       cell.detailTextLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE");
-    } else if (indexPath.row == 5) {
+    } else if (mIdx == 5) {
       cell.imageView.image = mxBadgedIcon(@"lock.open.fill", [UIColor systemOrangeColor]);
       cell.textLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE");
-    } else if (indexPath.row == 6) {
+    } else if (mIdx == 6) {
       cell.imageView.image = mxBadgedIcon(@"arrowshape.turn.up.right.fill", [UIColor systemTealColor]);
       cell.textLabel.text = MxTxt(@"Пересылка без автора", @"Forward Without Author");
       cell.detailTextLabel.text = MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts.");
-    } else if (indexPath.row == 7) {
+    } else if (mIdx == 7) {
       cell.imageView.image = mxBadgedIcon(@"camera.fill", [UIColor systemTealColor]);
       cell.textLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
@@ -1601,8 +1615,17 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     return;
   }
 
-  if (indexPath.section == MESSAGES && indexPath.row == 8) {
-    [self showDeletedMessagesLog];
+  if (indexPath.section == MESSAGES) {
+    if (indexPath.row == 0) {
+      self.isMessagesExpanded = !self.isMessagesExpanded;
+      [[NSUserDefaults standardUserDefaults] setBool:self.isMessagesExpanded forKey:@"MxMessagesExpanded"];
+      [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
+                    withRowAnimation:UITableViewRowAnimationAutomatic];
+      return;
+    }
+    if (indexPath.row == 9) {
+      [self showDeletedMessagesLog];
+    }
     return;
   }
 
@@ -2368,7 +2391,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     return keys[ghostRow];
   }
   case MESSAGES:
-    switch (indexPath.row) {
+    if (indexPath.row == 0) return nil;
+    switch (indexPath.row - 1) {
     case 0: return kAntiRevoke;
     case 1: return kAntiEdit;
     case 2: return kAntiAutoDelete;
