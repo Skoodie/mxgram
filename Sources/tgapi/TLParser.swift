@@ -63,7 +63,11 @@ class TLParser: NSObject {
     }
 
     private static let kDeletedLogKey = "MxDeletedMessagesLog"
+    private static let kMsgSnapshotsKey = "MxMsgSnapshots"
     private static var _msgTextSnapshots = [String: String]()
+    private static var _msgTextById: [String: [String: Any]] = {
+        return (UserDefaults.standard.dictionary(forKey: kMsgSnapshotsKey) as? [String: [String: Any]]) ?? [:]
+    }()
 
     private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String) {
         guard id != 0, !text.isEmpty else { return }
@@ -74,19 +78,39 @@ class TLParser: NSObject {
                     _msgTextSnapshots.removeValue(forKey: k)
                 }
             }
+            _msgTextById["\(id)"] = ["peer": peer, "text": text]
+            if _msgTextById.count > 300 {
+                for k in _msgTextById.keys.prefix(60) {
+                    _msgTextById.removeValue(forKey: k)
+                }
+            }
+            UserDefaults.standard.set(_msgTextById, forKey: kMsgSnapshotsKey)
         }
     }
 
     private static func recordDeletedLogEntry(id: Int32, peer: Int64) {
-        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") else { return }
+        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
+        var resolvedPeer = peer
         let cachedText: String? = deletedQueue.sync {
-            return _msgTextSnapshots["\(peer):\(id)"] ?? _msgTextSnapshots["0:\(id)"]
+            if let direct = _msgTextSnapshots["\(peer):\(id)"] {
+                return direct
+            }
+            if peer == 0, let entry = _msgTextById["\(id)"] {
+                if let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                    resolvedPeer = p
+                }
+                if let t = entry["text"] as? String {
+                    return t
+                }
+            }
+            return _msgTextSnapshots["0:\(id)"]
         }
-        let info = cachedPeerInfo(forId: NSNumber(value: peer))
-        let peerName = info?["name"] ?? (peer != 0 ? "ID \(peer)" : "Личный чат")
+        let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
+        let peerName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : "Личный чат")
         let entry: [String: Any] = [
             "id": id,
-            "peer": peer,
+            "peer": resolvedPeer,
             "peerName": peerName,
             "text": cachedText ?? "(медиа или текст не успел кэшироваться)",
             "ts": Date().timeIntervalSince1970
@@ -522,7 +546,8 @@ class TLParser: NSObject {
     /// missing them meant Anti-Edit never recorded anything in the very case it
     /// exists for. `out` sits at flags bit 1 in every one of these forms.
     private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64) {
-        if UserDefaults.standard.bool(forKey: "MxAntiRevoke") {
+        if UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+           UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") {
             cacheMessageSnapshot(id: id, peer: peer, text: text)
         }
         guard isAntiEditEnabled else { return }
