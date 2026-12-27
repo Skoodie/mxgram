@@ -37,6 +37,7 @@ class TLParser: NSObject {
     /// peer key as peerKey(_:) encodes it.
     @objc static func addDeletedId(_ id: Int32, peer: Int64) {
         guard id != 0 else { return }
+        if peer != 0 && isPeerSkippedForDeleted(peer) { return }
         deletedQueue.async(flags: .barrier) {
             _deletedIds[id, default: []].insert(peer)
             // Written from the in-memory map rather than read back and appended
@@ -63,11 +64,32 @@ class TLParser: NSObject {
     }
 
     private static let kDeletedLogKey = "MxDeletedMessagesLog"
+    private static let kEditedLogKey = "MxEditedMessagesLog"
+    private static let kSkipDeletedPeersKey = "MxSkipDeletedPeers"
     private static let kMsgSnapshotsKey = "MxMsgSnapshots"
     private static var _msgTextSnapshots = [String: String]()
     private static var _msgTextById: [String: [String: Any]] = {
         return (UserDefaults.standard.dictionary(forKey: kMsgSnapshotsKey) as? [String: [String: Any]]) ?? [:]
     }()
+
+    @objc static func isPeerSkippedForDeleted(_ peer: Int64) -> Bool {
+        guard peer != 0 else { return false }
+        let arr = (UserDefaults.standard.array(forKey: kSkipDeletedPeersKey) as? [NSNumber]) ?? []
+        return arr.contains { $0.int64Value == peer }
+    }
+
+    @objc static func toggleSkipPeerForDeleted(_ peer: Int64) {
+        guard peer != 0 else { return }
+        deletedQueue.async(flags: .barrier) {
+            var arr = (UserDefaults.standard.array(forKey: kSkipDeletedPeersKey) as? [NSNumber]) ?? []
+            if let idx = arr.firstIndex(where: { $0.int64Value == peer }) {
+                arr.remove(at: idx)
+            } else {
+                arr.append(NSNumber(value: peer))
+            }
+            UserDefaults.standard.set(arr, forKey: kSkipDeletedPeersKey)
+        }
+    }
 
     private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String) {
         guard id != 0, !text.isEmpty else { return }
@@ -107,9 +129,11 @@ class TLParser: NSObject {
             return _msgTextSnapshots["0:\(id)"]
         }
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
+        if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) { return }
         let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : "Личный чат")
+        let uname = info?["username"] ?? ""
         let peerName: String
-        if let uname = info?["username"], !uname.isEmpty {
+        if !uname.isEmpty {
             peerName = "\(baseName) (@\(uname))"
         } else {
             peerName = baseName
@@ -122,12 +146,14 @@ class TLParser: NSObject {
         } else {
             peerType = "private"
         }
+        let textValue = cachedText ?? "(медиа или текст не успел кэшироваться)"
         let entry: [String: Any] = [
             "id": id,
             "peer": resolvedPeer,
             "peerType": peerType,
             "peerName": peerName,
-            "text": cachedText ?? "(медиа или текст не успел кэшироваться)",
+            "username": uname,
+            "text": textValue,
             "ts": Date().timeIntervalSince1970
         ]
         deletedQueue.async(flags: .barrier) {
@@ -135,6 +161,24 @@ class TLParser: NSObject {
             log.insert(entry, at: 0)
             if log.count > 200 { log = Array(log.prefix(200)) }
             UserDefaults.standard.set(log, forKey: kDeletedLogKey)
+        }
+        if UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
+            let bName = baseName
+            let bText = textValue
+            let bPeer = resolvedPeer
+            let bUser = uname
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(
+                    name: NSNotification.Name("MxShowDeleteBanner"),
+                    object: nil,
+                    userInfo: [
+                        "peerName": bName,
+                        "text": bText,
+                        "peer": NSNumber(value: bPeer),
+                        "username": bUser
+                    ]
+                )
+            }
         }
     }
 
@@ -147,6 +191,18 @@ class TLParser: NSObject {
     @objc static func clearDeletedMessagesLog() {
         deletedQueue.async(flags: .barrier) {
             UserDefaults.standard.removeObject(forKey: kDeletedLogKey)
+        }
+    }
+
+    @objc static func allEditedMessagesLog() -> [[String: Any]] {
+        return deletedQueue.sync {
+            return (UserDefaults.standard.array(forKey: kEditedLogKey) as? [[String: Any]]) ?? []
+        }
+    }
+
+    @objc static func clearEditedMessagesLog() {
+        deletedQueue.async(flags: .barrier) {
+            UserDefaults.standard.removeObject(forKey: kEditedLogKey)
         }
     }
 
@@ -495,9 +551,11 @@ class TLParser: NSObject {
     private static func appendEditedText(_ text: String, forId id: Int32, peer: Int64) {
         guard id != 0, peer != 0 else { return }
         let key = EditKey(peer: peer, id: id)
+        var prevText: String?
         editQueue.sync(flags: .barrier) {
             guard var versions = _editHistory[key] else { return }
             guard versions.last != text else { return }
+            prevText = versions.last
             versions.append(text)
             if versions.count > maxVersionsPerMessage {
                 // Drop the middle, never element 0 — that is the original.
@@ -510,6 +568,36 @@ class TLParser: NSObject {
             // being killed is lost for good. Recording originals stays batched;
             // this is rare enough to pay for immediately.
             writeEditHistoryLocked()
+        }
+        if let oldText = prevText {
+            let info = cachedPeerInfo(forId: NSNumber(value: peer))
+            let baseName = info?["name"] ?? "ID \(peer)"
+            let uname = info?["username"] ?? ""
+            let peerName = uname.isEmpty ? baseName : "\(baseName) (@\(uname))"
+            let peerType: String
+            if peer < -1_000_000_000_000 {
+                peerType = "channel"
+            } else if peer < 0 {
+                peerType = "group"
+            } else {
+                peerType = "private"
+            }
+            let entry: [String: Any] = [
+                "id": id,
+                "peer": peer,
+                "peerType": peerType,
+                "peerName": peerName,
+                "username": uname,
+                "oldText": oldText,
+                "newText": text,
+                "ts": Date().timeIntervalSince1970
+            ]
+            deletedQueue.async(flags: .barrier) {
+                var log = (UserDefaults.standard.array(forKey: kEditedLogKey) as? [[String: Any]]) ?? []
+                log.insert(entry, at: 0)
+                if log.count > 200 { log = Array(log.prefix(200)) }
+                UserDefaults.standard.set(log, forKey: kEditedLogKey)
+            }
         }
     }
 

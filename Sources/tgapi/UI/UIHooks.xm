@@ -1036,6 +1036,133 @@ void MxShowToast(NSString *text) {
     }];
 }
 
+static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
+    if (username.length > 0) {
+        return [NSURL URLWithString:[NSString stringWithFormat:@"tg://resolve?domain=%@", username]];
+    }
+    if (peer > 0) {
+        return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?user_id=%lld", peer]];
+    }
+    if (peer < 0) {
+        long long cid = (peer < -1000000000000LL) ? (-peer - 1000000000000LL) : (-peer);
+        return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?chat_id=%lld", cid]];
+    }
+    return nil;
+}
+
+@interface MxDeleteBannerView : UIVisualEffectView
+@property(nonatomic, assign) int64_t peerId;
+@property(nonatomic, copy) NSString *username;
+@end
+
+@implementation MxDeleteBannerView
+- (void)mxTapped:(UITapGestureRecognizer *)gr {
+    NSURL *url = MxChatURLForPeer(self.peerId, self.username);
+    [self mxDismiss];
+    if (url) {
+        MxOpenTelegramURL(url);
+    }
+}
+- (void)mxDismiss {
+    [UIView animateWithDuration:0.22 animations:^{
+        self.alpha = 0.0;
+        self.transform = CGAffineTransformMakeTranslation(0, -24);
+    } completion:^(BOOL finished) {
+        [self removeFromSuperview];
+    }];
+}
+@end
+
+static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ MxShowDeleteBannerFromInfo(info); });
+        return;
+    }
+    UIWindow *window = nil;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (scene.activationState == UISceneActivationStateForegroundActive &&
+                [scene isKindOfClass:[UIWindowScene class]]) {
+                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                    if (w.isKeyWindow) { window = w; break; }
+                }
+                if (window) break;
+            }
+        }
+    }
+    if (!window) window = UIApplication.sharedApplication.keyWindow;
+    if (!window) return;
+
+    UIView *old = [window viewWithTag:998877];
+    if (old) [old removeFromSuperview];
+
+    NSString *peerName = info[@"peerName"] ?: @"Telegram";
+    NSString *text = info[@"text"] ?: @"";
+    int64_t peerId = [info[@"peer"] longLongValue];
+    NSString *username = info[@"username"] ?: @"";
+
+    MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    banner.tag = 998877;
+    banner.peerId = peerId;
+    banner.username = username;
+    banner.layer.cornerRadius = 16;
+    banner.layer.masksToBounds = YES;
+    banner.layer.borderWidth = 0.5;
+    banner.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
+    banner.layer.zPosition = 99998;
+
+    CGFloat topInset = window.safeAreaInsets.top;
+    CGFloat maxW = MIN(window.bounds.size.width - 24.0, 420.0);
+    CGFloat bannerX = (window.bounds.size.width - maxW) / 2.0;
+
+    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"trash.circle.fill"]];
+    iconView.tintColor = [UIColor systemRedColor];
+    iconView.contentMode = UIViewContentModeScaleAspectFit;
+    iconView.frame = CGRectMake(12, 14, 28, 28);
+    [banner.contentView addSubview:iconView];
+
+    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(48, 10, maxW - 60, 18)];
+    titleLbl.text = [NSString stringWithFormat:@"%@ · %@", peerName,
+                     [[[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"] isEqualToString:@"en"] ? @"deleted" : @"удалено"];
+    titleLbl.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+    titleLbl.textColor = [UIColor labelColor];
+    titleLbl.lineBreakMode = NSLineBreakByTruncatingTail;
+    [banner.contentView addSubview:titleLbl];
+
+    UILabel *bodyLbl = [[UILabel alloc] init];
+    bodyLbl.text = text;
+    bodyLbl.font = [UIFont systemFontOfSize:13.0];
+    bodyLbl.textColor = [UIColor secondaryLabelColor];
+    bodyLbl.numberOfLines = 2;
+    CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(maxW - 60, 40)];
+    CGFloat bodyH = MAX(16.0, MIN(36.0, bodySize.height));
+    bodyLbl.frame = CGRectMake(48, 30, maxW - 60, bodyH);
+    [banner.contentView addSubview:bodyLbl];
+
+    CGFloat bannerH = MAX(56.0, 38.0 + bodyH);
+    banner.frame = CGRectMake(bannerX, topInset + 6.0, maxW, bannerH);
+    banner.alpha = 0.0;
+    banner.transform = CGAffineTransformMakeTranslation(0, -32);
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:banner action:@selector(mxTapped:)];
+    [banner addGestureRecognizer:tap];
+    UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
+    swipe.direction = UISwipeGestureRecognizerDirectionUp;
+    [banner addGestureRecognizer:swipe];
+
+    [window addSubview:banner];
+    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
+        banner.alpha = 1.0;
+        banner.transform = CGAffineTransformIdentity;
+    } completion:nil];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (banner.superview) {
+            [banner mxDismiss];
+        }
+    });
+}
+
 static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isException) {
     UIImage *icon = [UIImage systemImageNamed:isException ? @"eye.fill" : @"eye.slash.fill"];
     UIImageSymbolConfiguration *cfg =
@@ -1428,6 +1555,9 @@ static NSHashTable *activeMessageNodes = nil;
         // run again on its own just because a message changed underneath.
         [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(handleMessagesChanged:) name:@"MxMessageDeletedRealtime" object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(handleMessagesChanged:) name:@"MxMessageEditedRealtime" object:nil];
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"MxShowDeleteBanner" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+            MxShowDeleteBannerFromInfo(note.userInfo);
+        }];
     });
     return instance;
 }
@@ -2009,6 +2139,7 @@ static void hook() {
         kDisableOnlineStatus: @NO,
         kDisableTypingStatus: @NO,
         kHideDisappearingLabel: @NO,
+        kDeleteBanner: @NO,
         kConfirmCalls: @YES,
         kHideMxBadge: @YES
     }];

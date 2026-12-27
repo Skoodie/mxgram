@@ -17,6 +17,10 @@
 + (void)clearProfileChanges;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;
 + (void)clearDeletedMessagesLog;
++ (NSArray<NSDictionary *> *)allEditedMessagesLog;
++ (void)clearEditedMessagesLog;
++ (BOOL)isPeerSkippedForDeleted:(int64_t)peer;
++ (void)toggleSkipPeerForDeleted:(int64_t)peer;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;
 + (NSString *)getDebugDumpFromNode:(id)node;

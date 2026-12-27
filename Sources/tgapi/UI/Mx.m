@@ -99,20 +99,42 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @interface MxSearchableLogViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
 @property(nonatomic, copy) NSString *emptyMessage;
 @property(nonatomic, strong) NSArray<NSDictionary *> *allItems;
+@property(nonatomic, strong) NSArray<NSDictionary *> *deletedItems;
+@property(nonatomic, strong) NSArray<NSDictionary *> *editedItems;
+@property(nonatomic, strong) NSArray<NSDictionary *> *profileItems;
 @property(nonatomic, strong) NSArray<NSDictionary *> *filteredItems;
 @property(nonatomic, copy) void (^clearHandler)(void);
+@property(nonatomic, copy) void (^clearTabHandler)(NSInteger tabIndex);
 @property(nonatomic, assign) BOOL showTypeFilter;
+@property(nonatomic, assign) BOOL unifiedMode;
+@property(nonatomic, assign) NSInteger initialTab;
 @property(nonatomic, strong) UITableView *tableView;
 @property(nonatomic, strong) UISearchBar *searchBar;
+@property(nonatomic, strong) UISegmentedControl *sourceControl;
 @property(nonatomic, strong) UISegmentedControl *typeControl;
 @end
+
+static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
+  NSString *username = entry[@"username"];
+  int64_t peer = [entry[@"peer"] longLongValue];
+  if ([username isKindOfClass:[NSString class]] && username.length > 0) {
+    return [NSURL URLWithString:[NSString stringWithFormat:@"tg://resolve?domain=%@", username]];
+  }
+  if (peer > 0) {
+    return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?user_id=%lld", peer]];
+  }
+  if (peer < 0) {
+    long long cid = (peer < -1000000000000LL) ? (-peer - 1000000000000LL) : (-peer);
+    return [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?chat_id=%lld", cid]];
+  }
+  return nil;
+}
 
 @implementation MxSearchableLogViewController
 
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
-  self.filteredItems = self.allItems ?: @[];
 
   self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -120,24 +142,45 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   self.tableView.delegate = self;
   self.tableView.estimatedRowHeight = 52.0;
 
-  CGFloat headerH = self.showTypeFilter ? 96.0 : 56.0;
+  UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+  lp.minimumPressDuration = 0.45;
+  [self.tableView addGestureRecognizer:lp];
+
+  CGFloat headerH = self.unifiedMode ? 136.0 : (self.showTypeFilter ? 96.0 : 56.0);
   UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, headerH)];
-  self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 2, 320, 44)];
+  CGFloat y = 4.0;
+
+  if (self.unifiedMode) {
+    self.sourceControl = [[UISegmentedControl alloc] initWithItems:@[
+      MxTxt(@"Удалённые", @"Deleted"),
+      MxTxt(@"Изменённые", @"Edited"),
+      MxTxt(@"Профили", @"Profiles")
+    ]];
+    self.sourceControl.selectedSegmentIndex = MAX(0, MIN(2, self.initialTab));
+    self.sourceControl.frame = CGRectMake(16, y, 288, 32);
+    self.sourceControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [self.sourceControl addTarget:self action:@selector(sourceTabChanged) forControlEvents:UIControlEventValueChanged];
+    [searchWrap addSubview:self.sourceControl];
+    y += 40.0;
+  }
+
+  self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, y, 320, 44)];
   self.searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
   self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
   self.searchBar.placeholder = MxTxt(@"Поиск по записям…", @"Search entries…");
   self.searchBar.delegate = self;
   [searchWrap addSubview:self.searchBar];
+  y += 48.0;
 
-  if (self.showTypeFilter) {
+  if (self.showTypeFilter || self.unifiedMode) {
     self.typeControl = [[UISegmentedControl alloc] initWithItems:@[
       MxTxt(@"Все", @"All"),
-      MxTxt(@"Чаты", @"Chats"),
+      MxTxt(@"Личные", @"Private"),
       MxTxt(@"Группы", @"Groups"),
       MxTxt(@"Каналы", @"Channels")
     ]];
     self.typeControl.selectedSegmentIndex = 0;
-    self.typeControl.frame = CGRectMake(16, 50, 288, 32);
+    self.typeControl.frame = CGRectMake(16, y, 288, 32);
     self.typeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.typeControl addTarget:self action:@selector(applyLogFilter) forControlEvents:UIControlEventValueChanged];
     [searchWrap addSubview:self.typeControl];
@@ -152,17 +195,51 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
   ]];
 
-  if (self.allItems.count > 0 && self.clearHandler) {
+  [self syncActiveSourceItems];
+}
+
+- (NSArray<NSDictionary *> *)activeSourceItems {
+  if (!self.unifiedMode) return self.allItems ?: @[];
+  NSInteger tab = self.sourceControl ? self.sourceControl.selectedSegmentIndex : 0;
+  if (tab == 1) return self.editedItems ?: @[];
+  if (tab == 2) return self.profileItems ?: @[];
+  return self.deletedItems ?: @[];
+}
+
+- (void)syncActiveSourceItems {
+  NSArray<NSDictionary *> *src = [self activeSourceItems];
+  if (self.unifiedMode && self.typeControl) {
+    BOOL isProfiles = (self.sourceControl.selectedSegmentIndex == 2);
+    self.typeControl.enabled = !isProfiles;
+    self.typeControl.alpha = isProfiles ? 0.45 : 1.0;
+  }
+  if (src.count > 0 && (self.clearTabHandler || self.clearHandler)) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:@"Очистить"
+        initWithTitle:MxTxt(@"Очистить", @"Clear")
                 style:UIBarButtonItemStylePlain
                target:self
                action:@selector(mxClearTapped)];
     self.navigationItem.rightBarButtonItem.tintColor = [UIColor systemRedColor];
+  } else {
+    self.navigationItem.rightBarButtonItem = nil;
   }
+  [self applyLogFilter];
+}
+
+- (void)sourceTabChanged {
+  [self syncActiveSourceItems];
 }
 
 - (void)mxClearTapped {
+  if (self.unifiedMode && self.clearTabHandler) {
+    NSInteger tab = self.sourceControl ? self.sourceControl.selectedSegmentIndex : 0;
+    self.clearTabHandler(tab);
+    if (tab == 1) self.editedItems = @[];
+    else if (tab == 2) self.profileItems = @[];
+    else self.deletedItems = @[];
+    [self syncActiveSourceItems];
+    return;
+  }
   if (self.clearHandler) self.clearHandler();
   self.allItems = @[];
   self.filteredItems = @[];
@@ -172,14 +249,15 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
 - (void)applyLogFilter {
   NSString *q = [[(self.searchBar.text ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
-  NSInteger seg = self.showTypeFilter && self.typeControl ? self.typeControl.selectedSegmentIndex : 0;
+  BOOL useType = (self.showTypeFilter || (self.unifiedMode && self.sourceControl.selectedSegmentIndex != 2)) && self.typeControl;
+  NSInteger seg = useType ? self.typeControl.selectedSegmentIndex : 0;
   NSString *wantType = nil;
   if (seg == 1) wantType = @"private";
   else if (seg == 2) wantType = @"group";
   else if (seg == 3) wantType = @"channel";
 
   NSMutableArray *res = [NSMutableArray array];
-  for (NSDictionary *item in self.allItems) {
+  for (NSDictionary *item in [self activeSourceItems]) {
     if (wantType && ![item[@"type"] isEqualToString:wantType]) continue;
     if (q.length > 0) {
       NSString *t = [item[@"title"] ?: @"" lowercaseString];
@@ -210,7 +288,18 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"logCell"];
   }
   if (self.filteredItems.count == 0) {
-    cell.textLabel.text = self.searchBar.text.length > 0 ? @"Ничего не найдено" : (self.emptyMessage ?: @"Записей нет");
+    NSString *empty = self.emptyMessage ?: MxTxt(@"Записей нет", @"No entries");
+    if (self.unifiedMode) {
+      NSInteger tab = self.sourceControl ? self.sourceControl.selectedSegmentIndex : 0;
+      if (tab == 1) {
+        empty = MxTxt(@"Изменённых сообщений пока нет. Включите «Анти-редактирование».", @"No edited messages yet. Enable Anti-Edit.");
+      } else if (tab == 2) {
+        empty = MxTxt(@"Изменений профилей пока нет. Включите «Отслеживать профили».", @"No profile changes yet. Enable Track Profile Changes.");
+      } else {
+        empty = MxTxt(@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений.", @"No deleted messages yet. Enable Save Deleted Messages.");
+      }
+    }
+    cell.textLabel.text = self.searchBar.text.length > 0 ? MxTxt(@"Ничего не найдено", @"Nothing found") : empty;
     cell.detailTextLabel.text = nil;
     cell.textLabel.font = [UIFont systemFontOfSize:14];
     cell.textLabel.textColor = [UIColor secondaryLabelColor];
@@ -231,13 +320,79 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   return cell;
 }
 
+- (void)openChatForEntry:(NSDictionary *)entry {
+  NSURL *url = MxLogChatURLForEntry(entry);
+  if (!url) {
+    NSString *txt = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
+    UIPasteboard.generalPasteboard.string = txt;
+    MxShowToast(MxTxt(@"Скопировано", @"Copied"));
+    return;
+  }
+  [self dismissViewControllerAnimated:YES completion:^{
+    MxOpenTelegramURL(url);
+  }];
+}
+
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
   [tableView deselectRowAtIndexPath:indexPath animated:YES];
   if (self.filteredItems.count == 0) return;
+  [self openChatForEntry:self.filteredItems[indexPath.row]];
+}
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gr {
+  if (gr.state != UIGestureRecognizerStateBegan) return;
+  if (self.filteredItems.count == 0) return;
+  CGPoint pt = [gr locationInView:self.tableView];
+  NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:pt];
+  if (!indexPath || indexPath.row >= (NSInteger)self.filteredItems.count) return;
+
   NSDictionary *entry = self.filteredItems[indexPath.row];
-  NSString *txt = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
-  UIPasteboard.generalPasteboard.string = txt;
-  MxShowToast(@"Скопировано");
+  int64_t peer = [entry[@"peer"] longLongValue];
+  NSURL *chatURL = MxLogChatURLForEntry(entry);
+
+  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"title"]
+                                                               message:nil
+                                                        preferredStyle:UIAlertControllerStyleActionSheet];
+  [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Копировать", @"Copy")
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) {
+    NSString *txt = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
+    UIPasteboard.generalPasteboard.string = txt;
+    MxShowToast(MxTxt(@"Скопировано", @"Copied"));
+  }]];
+
+  if (chatURL) {
+    [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Открыть чат", @"Open Chat")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+      [self openChatForEntry:entry];
+    }]];
+  }
+
+  if (peer != 0) {
+    BOOL skipped = [TLParser isPeerSkippedForDeleted:peer];
+    NSString *skipTitle = skipped
+        ? MxTxt(@"Сохранять удалённые из этого чата", @"Keep deleted from this chat")
+        : MxTxt(@"Не сохранять удалённые из этого чата", @"Don't keep deleted from this chat");
+    [sheet addAction:[UIAlertAction actionWithTitle:skipTitle
+                                              style:skipped ? UIAlertActionStyleDefault : UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction *a) {
+      [TLParser toggleSkipPeerForDeleted:peer];
+      MxShowToast(skipped
+                  ? MxTxt(@"Удалённые снова сохраняются", @"Keeping deleted messages again")
+                  : MxTxt(@"Чат добавлен в исключения", @"Excluded from deleted log"));
+    }]];
+  }
+
+  [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Отмена", @"Cancel")
+                                            style:UIAlertActionStyleCancel
+                                          handler:nil]];
+  if (sheet.popoverPresentationController) {
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+    sheet.popoverPresentationController.sourceView = cell ?: self.tableView;
+    sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : CGRectMake(pt.x, pt.y, 1, 1);
+  }
+  [self presentViewController:sheet animated:YES completion:nil];
 }
 
 @end
@@ -549,6 +704,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": @"Пересылка без автора", @"sub": @"Убирать имя автора при пересылке сообщений и постов.", @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
     @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать баннер с именем и текстом при удалении сообщения.", @"Shows a banner with the name and text when someone deletes a message."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"DISABLE_ALL_ADS_TITLE"), @"sub": TGLoc(@"DISABLE_ALL_ADS_SUBTITLE"), @"key": kDisableAllAds, @"icon": @"nosign", @"color": [UIColor systemRedColor]},
     @{@"title": @"Показывать контент 18+", @"sub": @"Включает показ материалов деликатного характера на iOS.", @"key": kShowSensitiveContent, @"icon": @"eye.trianglebadge.exclamationmark", @"color": [UIColor systemPinkColor]},
     @{@"title": @"Скрытые App Store чаты", @"sub": @"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
@@ -565,7 +721,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     @{@"title": TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE"), @"sub": TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE"), @"action": @"clearCache", @"icon": @"trash.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"ENABLE_FAKE_LOCATION_TITLE"), @"sub": TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE"), @"key": FAKE_LOCATION_ENABLED_KEY, @"icon": @"location.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": TGLoc(@"SELECT_FAKE_LOCATION_TITLE"), @"sub": @"Выбрать точку на карте", @"action": @"fakeLocation", @"icon": @"map.fill", @"color": [UIColor systemGreenColor]},
-    @{@"title": @"Журнал удалений", @"sub": @"Все недавно удалённые сообщения", @"action": @"deletedLog", @"icon": @"trash.circle.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": MxTxt(@"Журнал сообщений", @"Message Log"), @"sub": MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles"), @"action": @"deletedLog", @"icon": @"trash.circle.fill", @"color": [UIColor systemRedColor]},
     @{@"title": @"Своё устройство", @"sub": @"Подмена названия устройства в сессиях", @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
     @{@"title": @"Экспорт / Импорт настроек", @"sub": @"Перенести настройки через буфер обмена", @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
     @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
@@ -988,7 +1144,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 9 : 0);
+    return 1 + (self.isMessagesExpanded ? 10 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 7 : 0);
   case MEDIA:
@@ -1260,20 +1416,20 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       cell.textLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
       cell.detailTextLabel.text = self.isMessagesExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Анти-удаление, редактирование, скриншот и журнал (9)", @"Anti-revoke, edit history, screenshot & log (9)");
+          : MxTxt(@"Анти-удаление, баннер, редактирование и журнал (10)", @"Anti-revoke, banner, edit history & log (10)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       return cell;
     }
     NSInteger mIdx = indexPath.row - 1;
-    if (mIdx == 8) {
+    if (mIdx == 9) {
       cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"trash.circle.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = MxTxt(@"Журнал удалений", @"Deleted Messages Log");
-      NSUInteger count = [TLParser allDeletedMessagesLog].count;
+      cell.imageView.image = mxBadgedIcon(@"tray.full.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = MxTxt(@"Журнал сообщений", @"Message Log");
+      NSUInteger count = [TLParser allDeletedMessagesLog].count + [TLParser allEditedMessagesLog].count;
       cell.detailTextLabel.text = count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей: %lu", @"Entries: %lu"), (unsigned long)count]
-          : MxTxt(@"Список недавно удалённых сообщений", @"Recently deleted messages");
+          : MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -1316,6 +1472,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
       cell.imageView.image = mxBadgedIcon(@"camera.fill", [UIColor systemTealColor]);
       cell.textLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
       cell.detailTextLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
+    } else if (mIdx == 8) {
+      cell.imageView.image = mxBadgedIcon(@"bell.badge.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = MxTxt(@"Баннер при удалении", @"Delete Banner");
+      cell.detailTextLabel.text = MxTxt(@"Показывать баннер с именем и текстом при удалении сообщения.", @"Shows a banner with the name and text when someone deletes a message.");
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -1665,7 +1825,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
                     withRowAnimation:UITableViewRowAnimationAutomatic];
       return;
     }
-    if (indexPath.row == 9) {
+    if (indexPath.row == 10) {
       [self showDeletedMessagesLog];
     }
     return;
@@ -2137,13 +2297,14 @@ static NSString *const kMxTweakVersion = @"1.2.0";
   }
 }
 
-- (void)showDeletedMessagesLog {
-  NSArray<NSDictionary *> *raw = [TLParser allDeletedMessagesLog];
+- (void)showUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
   NSDateFormatter *df = [[NSDateFormatter alloc] init];
   df.dateStyle = NSDateFormatterShortStyle;
   df.timeStyle = NSDateFormatterShortStyle;
-  NSMutableArray<NSDictionary *> *mapped = [NSMutableArray arrayWithCapacity:raw.count];
-  for (NSDictionary *entry in raw) {
+
+  NSArray<NSDictionary *> *rawDeleted = [TLParser allDeletedMessagesLog];
+  NSMutableArray<NSDictionary *> *deletedMapped = [NSMutableArray arrayWithCapacity:rawDeleted.count];
+  for (NSDictionary *entry in rawDeleted) {
     NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
     NSString *ptype = entry[@"peerType"];
     if (!ptype.length) {
@@ -2154,25 +2315,87 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     }
     NSString *badge = [ptype isEqualToString:@"channel"]
         ? MxTxt(@"[Канал]", @"[Channel]")
-        : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Чат]", @"[Chat]"));
+        : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
     NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat"), [df stringFromDate:dt]];
-    [mapped addObject:@{@"title": title, @"subtitle": entry[@"text"] ?: @"", @"type": ptype}];
+    [deletedMapped addObject:@{
+      @"title": title,
+      @"subtitle": entry[@"text"] ?: @"",
+      @"type": ptype,
+      @"peer": entry[@"peer"] ?: @0,
+      @"username": entry[@"username"] ?: @""
+    }];
   }
+
+  NSArray<NSDictionary *> *rawEdited = [TLParser allEditedMessagesLog];
+  NSMutableArray<NSDictionary *> *editedMapped = [NSMutableArray arrayWithCapacity:rawEdited.count];
+  for (NSDictionary *entry in rawEdited) {
+    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+    NSString *ptype = entry[@"peerType"] ?: @"private";
+    NSString *badge = [ptype isEqualToString:@"channel"]
+        ? MxTxt(@"[Канал]", @"[Channel]")
+        : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
+    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat"), [df stringFromDate:dt]];
+    NSString *sub = [NSString stringWithFormat:@"%@ → %@", entry[@"oldText"] ?: @"", entry[@"newText"] ?: @""];
+    [editedMapped addObject:@{
+      @"title": title,
+      @"subtitle": sub,
+      @"type": ptype,
+      @"peer": entry[@"peer"] ?: @0,
+      @"username": entry[@"username"] ?: @""
+    }];
+  }
+
+  NSArray<NSDictionary *> *rawProfiles = [TLParser allProfileChanges];
+  NSMutableArray<NSDictionary *> *profileMapped = [NSMutableArray arrayWithCapacity:rawProfiles.count];
+  for (NSDictionary *entry in rawProfiles) {
+    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+    NSString *title = [NSString stringWithFormat:@"%@ · %@", entry[@"name"] ?: @"?", [df stringFromDate:dt]];
+    [profileMapped addObject:@{
+      @"title": title,
+      @"subtitle": entry[@"detail"] ?: @"",
+      @"peer": entry[@"peerId"] ?: @0,
+      @"username": @""
+    }];
+  }
+
   __weak typeof(self) weakSelf = self;
-  [self presentLogScreenWithTitle:MxTxt(@"Журнал удалений", @"Deleted Messages Log")
-                     emptyMessage:MxTxt(@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений.", @"No deleted messages yet. Enable Save Deleted Messages.")
-                            items:mapped
-                   showTypeFilter:YES
-                     clearHandler:^{
-                       [TLParser clearDeletedMessagesLog];
-                       if (weakSelf.searchQuery.length > 0) {
-                         [weakSelf rebuildSearchResults];
-                         [weakSelf.tableView reloadData];
-                       } else {
-                         [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
-                                           withRowAnimation:UITableViewRowAnimationNone];
-                       }
-                     }];
+  MxSearchableLogViewController *vc = [[MxSearchableLogViewController alloc] init];
+  vc.title = MxTxt(@"Журнал сообщений", @"Message Log");
+  vc.unifiedMode = YES;
+  vc.initialTab = initialTab;
+  vc.deletedItems = deletedMapped;
+  vc.editedItems = editedMapped;
+  vc.profileItems = profileMapped;
+  vc.clearTabHandler = ^(NSInteger tabIndex) {
+    if (tabIndex == 1) [TLParser clearEditedMessagesLog];
+    else if (tabIndex == 2) [TLParser clearProfileChanges];
+    else [TLParser clearDeletedMessagesLog];
+    if (weakSelf.searchQuery.length > 0) {
+      [weakSelf rebuildSearchResults];
+      [weakSelf.tableView reloadData];
+    } else {
+      [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
+                        withRowAnimation:UITableViewRowAnimationNone];
+      [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
+                        withRowAnimation:UITableViewRowAnimationNone];
+    }
+  };
+
+  if (self.navigationController) {
+    [self.navigationController pushViewController:vc animated:YES];
+  } else {
+    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:MxTxt(@"Закрыть", @"Close")
+                style:UIBarButtonItemStyleDone
+               target:self
+               action:@selector(mxDismissPresentedModal)];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+  }
+}
+
+- (void)showDeletedMessagesLog {
+  [self showUnifiedMessageLogWithInitialTab:0];
 }
 
 - (void)showFakeDevicePrompt {
@@ -2274,31 +2497,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 }
 
 - (void)showProfileChangesLog {
-  NSArray<NSDictionary *> *raw = [TLParser allProfileChanges];
-  NSDateFormatter *df = [[NSDateFormatter alloc] init];
-  df.dateStyle = NSDateFormatterShortStyle;
-  df.timeStyle = NSDateFormatterShortStyle;
-  NSMutableArray<NSDictionary *> *mapped = [NSMutableArray arrayWithCapacity:raw.count];
-  for (NSDictionary *entry in raw) {
-    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-    NSString *title = [NSString stringWithFormat:@"%@ · %@", entry[@"name"] ?: @"?", [df stringFromDate:dt]];
-    [mapped addObject:@{@"title": title, @"subtitle": entry[@"detail"] ?: @""}];
-  }
-  __weak typeof(self) weakSelf = self;
-  [self presentLogScreenWithTitle:MxTxt(@"Журнал профилей", @"Profile Changes Log")
-                     emptyMessage:MxTxt(@"Изменений пока нет. Включите «Отслеживать профили» и откройте нужные чаты.", @"No changes yet. Enable Track Profile Changes and open chats.")
-                            items:mapped
-                   showTypeFilter:NO
-                     clearHandler:^{
-                       [TLParser clearProfileChanges];
-                       if (weakSelf.searchQuery.length > 0) {
-                         [weakSelf rebuildSearchResults];
-                         [weakSelf.tableView reloadData];
-                       } else {
-                         [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
-                                           withRowAnimation:UITableViewRowAnimationNone];
-                       }
-                     }];
+  [self showUnifiedMessageLogWithInitialTab:2];
 }
 
 - (void)showCustomStarsPrompt {
@@ -2458,6 +2657,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
     case 5: return kDisableForwardRestriction;
     case 6: return kForwardDropAuthor;
     case 7: return kDisableScreenshotNotification;
+    case 8: return kDeleteBanner;
     default: return nil;
     }
   case CONTENT:
