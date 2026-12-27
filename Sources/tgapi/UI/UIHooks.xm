@@ -1468,6 +1468,18 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         if (!isOwnProfile && [headerNode respondsToSelector:@selector(peer)] && [headerNode performSelector:@selector(peer)] == nil) {
             isOwnProfile = YES;
         }
+        if (!isOwnProfile) {
+            UIResponder *pr = container.nextResponder;
+            while (pr) {
+                NSString *pcls = NSStringFromClass([pr class]);
+                if ([pcls containsString:@"NavigationController"]) break;
+                if ([pcls containsString:@"RootController"] || [pcls containsString:@"TabBar"]) {
+                    isOwnProfile = YES;
+                    break;
+                }
+                pr = pr.nextResponder;
+            }
+        }
 
         const CGFloat buttonSize = 30.0;
         const CGFloat navBarTopOffset = 7.0;
