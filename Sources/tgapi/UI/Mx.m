@@ -887,7 +887,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 
 - (void)setupApplyButton {
   UIButton *applyChangesButton = [UIButton buttonWithType:UIButtonTypeSystem];
-  UIImage *applyImage = [UIImage systemImageNamed:@"checkmark.square"];
+  UIImage *applyImage = [UIImage systemImageNamed:@"checkmark"];
   applyImage =
       [applyImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
   applyChangesButton.tintColor = [UIColor systemPinkColor];
