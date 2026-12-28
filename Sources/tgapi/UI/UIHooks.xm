@@ -1139,10 +1139,10 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"trash.circle.fill"]];
     iconView.tintColor = [UIColor systemRedColor];
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.frame = CGRectMake(12, 14, 28, 28);
+    iconView.frame = CGRectMake(16, 14, 28, 28);
     [banner.contentView addSubview:iconView];
 
-    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(48, 10, maxW - 60, 18)];
+    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(52, 10, maxW - 64, 18)];
     titleLbl.text = [NSString stringWithFormat:@"%@ · %@", peerName,
                      [[[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"] isEqualToString:@"en"] ? @"deleted" : @"удалено"];
     titleLbl.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
@@ -1155,21 +1155,32 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     bodyLbl.font = [UIFont systemFontOfSize:13.0];
     bodyLbl.textColor = [UIColor secondaryLabelColor];
     bodyLbl.numberOfLines = 2;
-    CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(maxW - 60, 40)];
+    CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(maxW - 64, 40)];
     CGFloat bodyH = MAX(16.0, MIN(36.0, bodySize.height));
-    bodyLbl.frame = CGRectMake(48, 30, maxW - 60, bodyH);
+    bodyLbl.frame = CGRectMake(52, 30, maxW - 64, bodyH);
     [banner.contentView addSubview:bodyLbl];
 
     CGFloat bannerH = MAX(56.0, 38.0 + bodyH);
+    UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(6, 10, 3.5, bannerH - 20)];
+    accentBar.backgroundColor = [UIColor systemRedColor];
+    accentBar.layer.cornerRadius = 1.75;
+    [banner.contentView addSubview:accentBar];
+
     banner.frame = CGRectMake(bannerX, topInset + 6.0, maxW, bannerH);
     banner.alpha = 0.0;
     banner.transform = CGAffineTransformMakeTranslation(0, -32);
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:banner action:@selector(mxTapped:)];
     [banner addGestureRecognizer:tap];
-    UISwipeGestureRecognizer *swipe = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
-    swipe.direction = UISwipeGestureRecognizerDirectionUp;
-    [banner addGestureRecognizer:swipe];
+    UISwipeGestureRecognizer *swipeUp = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
+    swipeUp.direction = UISwipeGestureRecognizerDirectionUp;
+    [banner addGestureRecognizer:swipeUp];
+    UISwipeGestureRecognizer *swipeLeft = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
+    swipeLeft.direction = UISwipeGestureRecognizerDirectionLeft;
+    [banner addGestureRecognizer:swipeLeft];
+    UISwipeGestureRecognizer *swipeRight = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
+    swipeRight.direction = UISwipeGestureRecognizerDirectionRight;
+    [banner addGestureRecognizer:swipeRight];
 
     [window addSubview:banner];
     [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
@@ -1481,10 +1492,25 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             }
         }
 
-        const CGFloat buttonSize = 30.0;
-        const CGFloat navBarTopOffset = 7.0;
+        const CGFloat buttonSize = 34.0;
+        const CGFloat navBarTopOffset = 5.0;
         const CGFloat rightMargin = isOwnProfile ? 122.0 : 54.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
+
+        void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
+            if ([btn viewWithTag:887766]) return;
+            UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+            blur.tag = 887766;
+            blur.frame = CGRectMake(0, 0, buttonSize, buttonSize);
+            blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            blur.userInteractionEnabled = NO;
+            blur.layer.cornerRadius = buttonSize / 2.0;
+            blur.clipsToBounds = YES;
+            blur.layer.borderWidth = 0.5;
+            blur.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+            [btn insertSubview:blur atIndex:0];
+            if (btn.imageView) [btn bringSubviewToFront:btn.imageView];
+        };
 
         BOOL showEye = (peerId > 0 && !isOwnProfile);
         if (!showEye) {
@@ -1499,6 +1525,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 button.layer.zPosition = 9999;
                 button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                                           UIViewAutoresizingFlexibleBottomMargin;
+                applyGlassCircle(button);
                 [button addTarget:[MxGhostExceptionButtonTarget shared]
                            action:@selector(handleTap:)
                  forControlEvents:UIControlEventTouchUpInside];
@@ -1541,13 +1568,15 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 infoBtn.layer.zPosition = 9999;
                 infoBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                                            UIViewAutoresizingFlexibleBottomMargin;
+                applyGlassCircle(infoBtn);
                 UIImage *icon = [UIImage systemImageNamed:@"number"];
                 UIImageSymbolConfiguration *cfg =
-                    [UIImageSymbolConfiguration configurationWithPointSize:16
+                    [UIImageSymbolConfiguration configurationWithPointSize:15
                                                                     weight:UIImageSymbolWeightSemibold];
                 if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
                 [infoBtn setImage:icon forState:UIControlStateNormal];
                 infoBtn.tintColor = [UIColor systemBlueColor];
+                if (infoBtn.imageView) [infoBtn bringSubviewToFront:infoBtn.imageView];
                 [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
                             action:@selector(handleTap:)
                   forControlEvents:UIControlEventTouchUpInside];

@@ -353,8 +353,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
         empty = MxTxt(@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений.", @"No deleted messages yet. Enable Save Deleted Messages.");
       }
     }
+    cell.textLabel.attributedText = nil;
     cell.textLabel.text = self.searchBar.text.length > 0 ? MxTxt(@"Ничего не найдено", @"Nothing found") : empty;
+    cell.detailTextLabel.attributedText = nil;
     cell.detailTextLabel.text = nil;
+    cell.accessoryView = nil;
     cell.textLabel.font = [UIFont systemFontOfSize:14];
     cell.textLabel.textColor = [UIColor secondaryLabelColor];
     cell.textLabel.numberOfLines = 0;
@@ -362,14 +365,71 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     return cell;
   }
   NSDictionary *entry = self.filteredItems[indexPath.row];
-  cell.textLabel.text = entry[@"title"];
-  cell.detailTextLabel.text = entry[@"subtitle"];
-  cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-  cell.textLabel.textColor = [UIColor labelColor];
+  NSString *ptype = entry[@"type"];
+  NSString *peerName = entry[@"peerName"];
+  if (ptype.length && peerName.length) {
+    UIColor *tagColor = [ptype isEqualToString:@"channel"]
+        ? [UIColor systemOrangeColor]
+        : ([ptype isEqualToString:@"group"] ? [UIColor systemGreenColor] : [UIColor systemBlueColor]);
+    NSString *tagText = [ptype isEqualToString:@"channel"]
+        ? MxTxt(@"Канал", @"Channel")
+        : ([ptype isEqualToString:@"group"] ? MxTxt(@"Группа", @"Group") : MxTxt(@"Личный", @"Private"));
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@"%@  ", tagText]
+            attributes:@{
+              NSFontAttributeName: [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold],
+              NSForegroundColorAttributeName: tagColor
+            }];
+    [attr appendAttributedString:[[NSAttributedString alloc]
+        initWithString:peerName
+            attributes:@{
+              NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
+              NSForegroundColorAttributeName: [UIColor labelColor]
+            }]];
+    cell.textLabel.attributedText = attr;
+  } else {
+    cell.textLabel.attributedText = nil;
+    cell.textLabel.text = entry[@"title"];
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    cell.textLabel.textColor = [UIColor labelColor];
+  }
   cell.textLabel.numberOfLines = 2;
-  cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
-  cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+
+  NSString *oldText = entry[@"oldText"];
+  NSString *newText = entry[@"newText"];
+  if (oldText && newText) {
+    NSMutableAttributedString *subAttr = [[NSMutableAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@"%@: %@\n", MxTxt(@"Было", @"Was"), oldText]
+            attributes:@{
+              NSFontAttributeName: [UIFont systemFontOfSize:12.5],
+              NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
+            }];
+    [subAttr appendAttributedString:[[NSAttributedString alloc]
+        initWithString:[NSString stringWithFormat:@"%@: %@", MxTxt(@"Стало", @"Now"), newText]
+            attributes:@{
+              NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightMedium],
+              NSForegroundColorAttributeName: [UIColor labelColor]
+            }]];
+    cell.detailTextLabel.attributedText = subAttr;
+  } else {
+    cell.detailTextLabel.attributedText = nil;
+    cell.detailTextLabel.text = entry[@"subtitle"];
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+  }
   cell.detailTextLabel.numberOfLines = 0;
+
+  NSString *timeStr = entry[@"timeStr"];
+  if (timeStr.length) {
+    UILabel *tLbl = [[UILabel alloc] init];
+    tLbl.text = timeStr;
+    tLbl.font = [UIFont systemFontOfSize:11.5];
+    tLbl.textColor = [UIColor tertiaryLabelColor];
+    [tLbl sizeToFit];
+    cell.accessoryView = tLbl;
+  } else {
+    cell.accessoryView = nil;
+  }
   cell.selectionStyle = UITableViewCellSelectionStyleDefault;
   return cell;
 }
@@ -2410,9 +2470,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     NSString *badge = [ptype isEqualToString:@"channel"]
         ? MxTxt(@"[Канал]", @"[Channel]")
         : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
-    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat"), [df stringFromDate:dt]];
+    NSString *timeStr = [df stringFromDate:dt];
+    NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
+    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, pName, timeStr];
     [deletedMapped addObject:@{
       @"title": title,
+      @"peerName": pName,
+      @"timeStr": timeStr,
       @"subtitle": entry[@"text"] ?: @"",
       @"type": ptype,
       @"peer": entry[@"peer"] ?: @0,
@@ -2429,10 +2493,18 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     NSString *badge = [ptype isEqualToString:@"channel"]
         ? MxTxt(@"[Канал]", @"[Channel]")
         : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
-    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat"), [df stringFromDate:dt]];
-    NSString *sub = [NSString stringWithFormat:@"%@ → %@", entry[@"oldText"] ?: @"", entry[@"newText"] ?: @""];
+    NSString *timeStr = [df stringFromDate:dt];
+    NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
+    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, pName, timeStr];
+    NSString *oldT = entry[@"oldText"] ?: @"";
+    NSString *newT = entry[@"newText"] ?: @"";
+    NSString *sub = [NSString stringWithFormat:@"%@ → %@", oldT, newT];
     [editedMapped addObject:@{
       @"title": title,
+      @"peerName": pName,
+      @"timeStr": timeStr,
+      @"oldText": oldT,
+      @"newText": newT,
       @"subtitle": sub,
       @"type": ptype,
       @"peer": entry[@"peer"] ?: @0,
@@ -2445,9 +2517,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   NSMutableArray<NSDictionary *> *profileMapped = [NSMutableArray arrayWithCapacity:rawProfiles.count];
   for (NSDictionary *entry in rawProfiles) {
     NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-    NSString *title = [NSString stringWithFormat:@"%@ · %@", entry[@"name"] ?: @"?", [df stringFromDate:dt]];
+    NSString *timeStr = [df stringFromDate:dt];
+    NSString *pName = entry[@"name"] ?: @"?";
+    NSString *title = [NSString stringWithFormat:@"%@ · %@", pName, timeStr];
     [profileMapped addObject:@{
       @"title": title,
+      @"peerName": pName,
+      @"timeStr": timeStr,
       @"subtitle": entry[@"detail"] ?: @"",
       @"peer": entry[@"peerId"] ?: @0,
       @"username": @""
