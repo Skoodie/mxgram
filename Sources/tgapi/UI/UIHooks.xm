@@ -1443,6 +1443,23 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     return nil;
 }
 
+static void mxScanWindowRightNav(UIView *view, UIWindow *win, CGFloat topInset, CGFloat winW, int depth, CGFloat *minXOut) {
+    if (!view || view.hidden || view.alpha < 0.05 || depth > 8) return;
+    if (view.tag == kMxGhostExceptionButtonTag || view.tag == kMxPeerInfoButtonTag) return;
+    CGRect r = [view convertRect:view.bounds toView:win];
+    if (CGRectGetWidth(r) >= 28.0 && CGRectGetWidth(r) <= 110.0 &&
+        CGRectGetHeight(r) >= 28.0 && CGRectGetHeight(r) <= 46.0 &&
+        CGRectGetMinY(r) >= topInset - 4.0 && CGRectGetMaxY(r) <= topInset + 50.0 &&
+        CGRectGetMinX(r) > winW * 0.60 && CGRectGetMaxX(r) <= winW + 2.0) {
+        if (CGRectGetMinX(r) < *minXOut) {
+            *minXOut = CGRectGetMinX(r);
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        mxScanWindowRightNav(sub, win, topInset, winW, depth + 1, minXOut);
+    }
+}
+
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1495,13 +1512,22 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         const CGFloat buttonSize = 34.0;
-        const CGFloat navBarTopOffset = 50.0;
-        const CGFloat rightMargin = 16.0;
+        const CGFloat navBarTopOffset = isOwnProfile ? 50.0 : 5.0;
+        CGFloat rightMargin = isOwnProfile ? 22.0 : 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
         BOOL hideOnScroll = NO;
         if (window) {
-            CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
-            hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
+            if (isOwnProfile) {
+                CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
+                hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
+            } else {
+                CGFloat winW = CGRectGetWidth(window.bounds);
+                CGFloat minObstructionX = winW - 16.0;
+                mxScanWindowRightNav(window, window, window.safeAreaInsets.top, winW, 0, &minObstructionX);
+                if (minObstructionX < winW - 20.0) {
+                    rightMargin = MIN(120.0, (winW - minObstructionX) + 8.0);
+                }
+            }
         }
 
         void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
