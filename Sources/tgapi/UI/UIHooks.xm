@@ -1443,23 +1443,6 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     return nil;
 }
 
-static void mxScanContainerRightNav(UIView *view, UIView *container, CGFloat topInset, CGFloat contW, int depth, CGFloat *minXOut) {
-    if (!view || view.hidden || view.alpha < 0.05 || depth > 8) return;
-    if (view.tag == kMxGhostExceptionButtonTag || view.tag == kMxPeerInfoButtonTag) return;
-    CGRect r = [view convertRect:view.bounds toView:container];
-    if (CGRectGetWidth(r) >= 28.0 && CGRectGetWidth(r) <= 120.0 &&
-        CGRectGetHeight(r) >= 24.0 && CGRectGetHeight(r) <= 48.0 &&
-        CGRectGetMinY(r) >= topInset - 6.0 && CGRectGetMaxY(r) <= topInset + 54.0 &&
-        CGRectGetMinX(r) > contW * 0.55 && CGRectGetMaxX(r) <= contW + 4.0) {
-        if (CGRectGetMinX(r) < *minXOut) {
-            *minXOut = CGRectGetMinX(r);
-        }
-    }
-    for (UIView *sub in view.subviews) {
-        mxScanContainerRightNav(sub, container, topInset, contW, depth + 1, minXOut);
-    }
-}
-
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1512,30 +1495,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         const CGFloat buttonSize = 34.0;
-        const CGFloat navBarTopOffset = isOwnProfile ? 50.0 : 5.0;
-        CGFloat rightMargin = isOwnProfile ? 22.0 : 16.0;
+        const CGFloat navBarTopOffset = 50.0;
+        const CGFloat rightMargin = 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
         BOOL hideOnScroll = NO;
         if (window) {
-            if (isOwnProfile) {
-                CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
-                hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
-            } else {
-                CGFloat contW = CGRectGetWidth(container.bounds);
-                if (contW <= 0) contW = CGRectGetWidth(window.bounds);
-                CGFloat topIn = window.safeAreaInsets.top;
-                CGFloat minObstructionX = contW - 16.0;
-                mxScanContainerRightNav(container, container, topIn, contW, 0, &minObstructionX);
-                if (minObstructionX < contW - 20.0) {
-                    rightMargin = MIN(120.0, (contW - minObstructionX) + 8.0);
-                } else if (!objc_getAssociatedObject(container, "MxDelayedScanScheduled")) {
-                    objc_setAssociatedObject(container, "MxDelayedScanScheduled", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    __weak ASDisplayNode *weakHdr = headerNode;
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        if (weakHdr) injectGhostExceptionButton(weakHdr, peerId);
-                    });
-                }
-            }
+            CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
+            hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
         }
 
         void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
@@ -2174,6 +2140,22 @@ static Class mxChatControllerClass(void) {
 // menu, or saveToCameraRoll reached some other way. Left wired up so that route
 // only has to be filled in here.
 // ============================================================
+%hook UIScrollView
+- (void)setContentOffset:(CGPoint)contentOffset {
+    %orig;
+    UIView *p1 = self.superview;
+    UIView *p2 = p1.superview;
+    UIView *host = ([p1 viewWithTag:kMxPeerInfoButtonTag] || [p1 viewWithTag:kMxGhostExceptionButtonTag]) ? p1
+                 : (([p2 viewWithTag:kMxPeerInfoButtonTag] || [p2 viewWithTag:kMxGhostExceptionButtonTag]) ? p2 : nil);
+    if (!host) return;
+    UIView *eyeBtn = [host viewWithTag:kMxGhostExceptionButtonTag];
+    UIView *infoBtn = [host viewWithTag:kMxPeerInfoButtonTag];
+    BOOL shouldHide = (contentOffset.y + self.contentInset.top > 25.0);
+    if (eyeBtn) eyeBtn.hidden = shouldHide;
+    if (infoBtn) infoBtn.hidden = shouldHide;
+}
+%end
+
 %hook _TtCC22StoryPeerListComponent22StoryPeerListComponent4View
 
 - (void)layoutSubviews {
