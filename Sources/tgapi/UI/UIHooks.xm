@@ -1490,6 +1490,15 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
 
 static const void *kMxScrolledHiddenKey = &kMxScrolledHiddenKey;
 static const void *kMxGlassEffectSigKey = &kMxGlassEffectSigKey;
+static const void *kMxNavRetryScheduledKey = &kMxNavRetryScheduledKey;
+
+static BOOL mxIsGlassBackgroundView(UIView *view) {
+    if (!view) return NO;
+    NSString *clsName = NSStringFromClass([view class]);
+    return (clsName &&
+            [clsName containsString:@"GlassBackgroundView"] &&
+            ![clsName containsString:@"Container"]);
+}
 
 static BOOL mxIsGlassEffectView(UIView *view) {
     if (!view || ![view isKindOfClass:[UIVisualEffectView class]]) return NO;
@@ -1599,7 +1608,7 @@ static void mxFindProfileNavPills(UIView *view,
                                   UIVisualEffectView *__autoreleasing *rightGlassView,
                                   CGRect *backGlassRect,
                                   UIVisualEffectView *__autoreleasing *backGlassView) {
-    if (!view || view.hidden || view.alpha < 0.05 || depth > 12) return;
+    if (!view || view.hidden || view.alpha < 0.05 || depth > 24) return;
     if (view.tag == kMxPeerInfoButtonTag || view.tag == kMxGhostExceptionButtonTag) return;
 
     if (!*foundEditLabel && [view isKindOfClass:[UILabel class]]) {
@@ -1619,10 +1628,10 @@ static void mxFindProfileNavPills(UIView *view,
                     ph >= 30.0 && ph <= 58.0 &&
                     CGRectGetMinX(pr) > winW * 0.50 &&
                     CGRectGetMaxX(pr) <= winW + 4.0 &&
-                    CGRectGetMinY(pr) >= topIn - 8.0 &&
-                    CGRectGetMaxY(pr) <= topIn + 72.0) {
+                    CGRectGetMinY(pr) >= topIn - 10.0 &&
+                    CGRectGetMaxY(pr) <= topIn + 76.0) {
                     bestAncestorRect = pr;
-                    UIVisualEffectView *gv = mxFindGlassViewInSubtree(p, 0, 3);
+                    UIVisualEffectView *gv = mxFindGlassViewInSubtree(p, 0, 4);
                     if (gv) {
                         CGRect gr = [gv convertRect:gv.bounds toView:win];
                         if (CGRectGetWidth(gr) >= 48.0 && CGRectGetWidth(gr) <= 125.0 &&
@@ -1650,29 +1659,36 @@ static void mxFindProfileNavPills(UIView *view,
         }
     }
 
-    if (mxIsGlassEffectView(view)) {
+    // Match Swiftgram's NavigationBarComponent pills directly via GlassBackgroundView
+    // (works even when the text is an ImmediateTextNode/TextNode instead of UILabel,
+    // or when the native UIGlassEffect is mid-transition) as well as pure UIKit glass views.
+    BOOL isGlassBg = mxIsGlassBackgroundView(view);
+    BOOL isGlassEff = !isGlassBg && mxIsGlassEffectView(view);
+    if (isGlassBg || isGlassEff) {
         CGRect r = [view convertRect:view.bounds toView:win];
         CGFloat rw = CGRectGetWidth(r);
         CGFloat rh = CGRectGetHeight(r);
         if (rh >= 34.0 && rh <= 58.0 &&
-            CGRectGetMinY(r) >= topIn - 8.0 && CGRectGetMaxY(r) <= topIn + 72.0) {
-            if (!*foundEditLabel && rw >= 38.0 && rw <= 125.0 &&
-                CGRectGetMinX(r) > winW * 0.60 && CGRectGetMaxX(r) <= winW + 4.0) {
+            CGRectGetMinY(r) >= topIn - 10.0 && CGRectGetMaxY(r) <= topIn + 76.0) {
+            UIVisualEffectView *gv = isGlassEff ? (UIVisualEffectView *)view : mxFindGlassViewInSubtree(view, 0, 4);
+            if (!*foundEditLabel && rw >= 38.0 && rw <= 140.0 &&
+                CGRectGetMinX(r) > winW * 0.55 && CGRectGetMaxX(r) <= winW + 4.0) {
                 if (CGRectIsEmpty(*rightGlassRect) ||
                     CGRectGetMaxY(r) > CGRectGetMaxY(*rightGlassRect) + 1.0 ||
                     (fabs(CGRectGetMaxY(r) - CGRectGetMaxY(*rightGlassRect)) <= 1.0 &&
                      rw > CGRectGetWidth(*rightGlassRect))) {
                     *rightGlassRect = r;
-                    *rightGlassView = (UIVisualEffectView *)view;
+                    if (gv) *rightGlassView = gv;
                 }
             } else if (rw >= 36.0 && rw <= 84.0 &&
                        CGRectGetMinX(r) >= -4.0 && CGRectGetMinX(r) < winW * 0.25) {
                 if (CGRectIsEmpty(*backGlassRect) ||
                     CGRectGetMinX(r) < CGRectGetMinX(*backGlassRect)) {
                     *backGlassRect = r;
-                    *backGlassView = (UIVisualEffectView *)view;
+                    if (gv) *backGlassView = gv;
                 }
             }
+            if (isGlassBg) return;
         }
     }
 
@@ -1801,6 +1817,16 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 rightMargin = MAX(8.0, CGRectGetMinX(backGlassRect));
                 topStart = CGRectGetMinY(backGlassRect) - topIn;
                 refGlassView = backGlassView;
+                if (!objc_getAssociatedObject(container, kMxNavRetryScheduledKey)) {
+                    objc_setAssociatedObject(container, kMxNavRetryScheduledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    __weak ASDisplayNode *weakHeader = headerNode;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        ASDisplayNode *strongHeader = weakHeader;
+                        if (strongHeader && strongHeader.view.window) {
+                            injectGhostExceptionButton(strongHeader, peerId);
+                        }
+                    });
+                }
             }
         }
         BOOL hideOnScroll = NO;
