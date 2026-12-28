@@ -1512,7 +1512,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             }
         }
 
-        const CGFloat buttonW = 54.0;
+        const CGFloat buttonW = 68.0;
         const CGFloat buttonH = 34.0;
         const CGFloat topStart = 52.0;
         const CGFloat rowGap = 8.0;
