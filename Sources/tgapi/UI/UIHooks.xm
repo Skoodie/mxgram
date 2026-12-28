@@ -1332,20 +1332,21 @@ static UIViewController *mxTopViewController(void) {
     NSDictionary *summary = [TLParser peerInfoSummaryForId:peerId];
     NSString *name = summary[@"name"];
     NSString *username = summary[@"username"];
-    if (!name.length && !username.length) {
+    NSString *dcRegion = summary[@"dcRegion"];
+    if (!name.length || !username.length || !dcRegion.length) {
         MxWeakBox *box = objc_getAssociatedObject(sender, kMxGhostNodeBoxKey);
         if (box.object) {
             @try {
                 NSDictionary *info = [TLParser getPeerDisplayInfoFromNode:box.object];
-                name = info[@"name"];
-                username = info[@"username"];
+                if (!name.length) name = info[@"name"];
+                if (!username.length) username = info[@"username"];
+                if (!dcRegion.length) dcRegion = info[@"dcRegion"];
             } @catch (NSException *e) {}
         }
     }
 
     NSString *idStr = summary[@"id"] ?: [NSString stringWithFormat:@"%lld", peerId.longLongValue];
     NSString *regEst = summary[@"regEstimate"];
-    NSString *dcRegion = summary[@"dcRegion"];
 
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];

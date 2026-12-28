@@ -1356,7 +1356,36 @@ class TLParser: NSObject {
             result["name"] = title
         }
 
+        if let dc = findDcIdByReflection(node, depth: 0), dc > 0 {
+            result["dcId"] = "\(dc)"
+            result["dcRegion"] = regionForDC(dc)
+        }
+
         return result
+    }
+
+    private static func findDcIdByReflection(_ value: Any, depth: Int) -> Int? {
+        guard depth < 7 else { return nil }
+        let mirror = Mirror(reflecting: value)
+        for child in mirror.children {
+            if child.label == "dcId" || child.label == "datacenterId" {
+                let unwrapped = unwrapOptional(child.value)
+                if let n = unwrapped as? Int32, n >= 1, n <= 5 { return Int(n) }
+                if let n = unwrapped as? Int, n >= 1, n <= 5 { return n }
+                if let n = unwrapped as? NSNumber, n.intValue >= 1, n.intValue <= 5 { return n.intValue }
+            }
+        }
+        for child in mirror.children {
+            let lbl = child.label ?? ""
+            let interesting = lbl == "peer" || lbl == "_peer" || lbl == "photo" ||
+                              lbl == "profileImageRepresentations" || lbl == "representations" ||
+                              lbl == "resource" || lbl == "state" || lbl == "some" ||
+                              lbl == "avatar" || lbl == "avatarNode" || lbl == "info" ||
+                              lbl.isEmpty
+            guard interesting || mirror.displayStyle == .optional || mirror.displayStyle == .collection else { continue }
+            if let dc = findDcIdByReflection(child.value, depth: depth + 1) { return dc }
+        }
+        return nil
     }
 
     /// Finds the concrete peer under a node and returns its name-ish fields.
@@ -1479,11 +1508,15 @@ class TLParser: NSObject {
             if let users = child.value as? [Api.User] {
                 noteOwnUser(in: users)
                 notePeerNames(in: users)
+            } else if let chats = child.value as? [Api.Chat] {
+                noteChatNames(in: chats)
             }
             for sub in Mirror(reflecting: child.value).children {
                 if let users = sub.value as? [Api.User] {
                     noteOwnUser(in: users)
                     notePeerNames(in: users)
+                } else if let chats = sub.value as? [Api.Chat] {
+                    noteChatNames(in: chats)
                 }
             }
         }
@@ -1491,17 +1524,86 @@ class TLParser: NSObject {
 
     // MARK: - Peer names
 
-    /// id -> ["name": …, "username": …], learned from any users vector that
-    /// passes through.
-    ///
-    /// Ghost Exceptions used to read the name by reflecting over the profile
-    /// header node. That works only while the host app hands the tweak a peer
-    /// object it can walk, which on this fork it does not — so entries were
-    /// filed with no name and the list showed a bare numeric ID. The wire
-    /// carries the same two fields and needs no cooperation from the app.
+    /// id -> ["name": …, "username": …, "dcId": …], learned from any users/chats
+    /// vector that passes through.
     private static let peerNameQueue = DispatchQueue(label: "com.mx.peerNames",
                                                      attributes: .concurrent)
-    private static var _peerNames = [Int64: [String: String]]()
+    private static var _peerNamesPersistScheduled = false
+    private static var _peerNames: [Int64: [String: String]] = {
+        let raw = mxLoadJSON("peer_names.json", udKey: "MxPeerNamesCache", as: [String: [String: String]].self, fallback: [:])
+        var out = [Int64: [String: String]]()
+        for (k, v) in raw {
+            if let id = Int64(k) { out[id] = v }
+        }
+        return out
+    }()
+
+    private static func schedulePeerNamesPersistLocked() {
+        guard !_peerNamesPersistScheduled else { return }
+        _peerNamesPersistScheduled = true
+        peerNameQueue.asyncAfter(deadline: .now() + 5.0, flags: .barrier) {
+            _peerNamesPersistScheduled = false
+            var out = [String: [String: String]]()
+            for (k, v) in _peerNames.prefix(500) {
+                out["\(k)"] = v
+            }
+            mxSaveJSON(out, name: "peer_names.json")
+        }
+    }
+
+    private static func mergePeerBatch(_ batch: [Int64: [String: String]]) {
+        guard !batch.isEmpty else { return }
+        peerNameQueue.async(flags: .barrier) {
+            for (id, info) in batch {
+                var merged = _peerNames[id] ?? [String: String]()
+                for (k, v) in info { merged[k] = v }
+                _peerNames[id] = merged
+            }
+            if _peerNames.count > 2000 {
+                for k in _peerNames.keys.prefix(500) {
+                    _peerNames.removeValue(forKey: k)
+                }
+            }
+            schedulePeerNamesPersistLocked()
+        }
+    }
+
+    private static func noteChatNames(in chats: [Api.Chat]) {
+        var batch = [Int64: [String: String]]()
+        for chat in chats {
+            switch chat {
+            case let .channel(data):
+                var info = [String: String]()
+                if !data.title.isEmpty { info["name"] = data.title }
+                if let username = data.username, !username.isEmpty {
+                    info["username"] = username
+                } else if let extra = data.usernames {
+                    for case let .username(entry) in extra where !entry.username.isEmpty {
+                        info["username"] = entry.username
+                        break
+                    }
+                }
+                if case let .chatPhoto(photoData) = data.photo, photoData.dcId > 0 {
+                    info["dcId"] = "\(photoData.dcId)"
+                }
+                if !info.isEmpty {
+                    batch[-(1_000_000_000_000 + data.id)] = info
+                }
+            case let .chat(data):
+                var info = [String: String]()
+                if !data.title.isEmpty { info["name"] = data.title }
+                if case let .chatPhoto(photoData) = data.photo, photoData.dcId > 0 {
+                    info["dcId"] = "\(photoData.dcId)"
+                }
+                if !info.isEmpty {
+                    batch[-data.id] = info
+                }
+            default:
+                break
+            }
+        }
+        mergePeerBatch(batch)
+    }
 
     private static func notePeerNames(in users: [Api.User]) {
         var batch = [Int64: [String: String]]()
@@ -1532,15 +1634,7 @@ class TLParser: NSObject {
         if isProfileLogEnabled {
             recordProfileChanges(in: users)
         }
-        guard !batch.isEmpty else { return }
-        peerNameQueue.async(flags: .barrier) {
-            for (id, info) in batch { _peerNames[id] = info }
-            // Nothing here is worth persisting — the name is copied into the
-            // exception entry the moment one is created, and the cache refills
-            // from the next response. Drop it wholesale rather than grow
-            // without bound.
-            if _peerNames.count > 2000 { _peerNames.removeAll(keepingCapacity: true) }
-        }
+        mergePeerBatch(batch)
     }
 
     // MARK: - Registration Estimate & Profile Change Log
