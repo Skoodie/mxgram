@@ -687,35 +687,19 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 102)];
+      initWithFrame:CGRectMake(0, 0, w, 106)];
 
-  // Clean compact Mx icon badge
-  UIView *badgeView = [[UIView alloc] init];
-  badgeView.translatesAutoresizingMaskIntoConstraints = NO;
-  badgeView.layer.cornerRadius = 12;
-  badgeView.clipsToBounds = YES;
-  badgeView.backgroundColor = [UIColor systemBlueColor];
-  badgeView.tag = 100;
-
-  CAGradientLayer *grad = [CAGradientLayer layer];
-  grad.frame = CGRectMake(0, 0, 42, 42);
-  grad.colors = @[
-    (id)[[UIColor colorWithRed:0.04 green:0.52 blue:1.0 alpha:1.0] CGColor],
-    (id)[[UIColor colorWithRed:0.37 green:0.36 blue:0.90 alpha:1.0] CGColor]
-  ];
-  grad.startPoint = CGPointMake(0, 0);
-  grad.endPoint = CGPointMake(1, 1);
-  [badgeView.layer insertSublayer:grad atIndex:0];
-
+  // Clean standalone paperplane logo (no square background)
   UIImageView *logoIcon = [[UIImageView alloc] init];
   logoIcon.translatesAutoresizingMaskIntoConstraints = NO;
+  logoIcon.tag = 100;
   UIImageSymbolConfiguration *logoCfg = [UIImageSymbolConfiguration
-      configurationWithPointSize:24.0
+      configurationWithPointSize:32.0
                           weight:UIImageSymbolWeightSemibold];
   logoIcon.image = [[UIImage systemImageNamed:@"paperplane.fill" withConfiguration:logoCfg]
       imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-  logoIcon.tintColor = [UIColor whiteColor];
-  [badgeView addSubview:logoIcon];
+  logoIcon.tintColor = [UIColor systemBlueColor];
+  logoIcon.contentMode = UIViewContentModeScaleAspectFit;
 
   self.searchBar = [[UISearchBar alloc] init];
   self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -723,7 +707,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.searchBar.placeholder = MxTxt(@"Поиск по настройкам…", @"Search settings…");
   self.searchBar.delegate = self;
 
-  [headerContainer addSubview:badgeView];
+  [headerContainer addSubview:logoIcon];
   [headerContainer addSubview:self.searchBar];
 
   // Announcements container (vertical stack below search bar)
@@ -733,15 +717,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [badgeView.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:0],
-    [badgeView.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [badgeView.widthAnchor constraintEqualToConstant:42],
-    [badgeView.heightAnchor constraintEqualToConstant:42],
+    [logoIcon.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:2],
+    [logoIcon.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
+    [logoIcon.widthAnchor constraintEqualToConstant:38],
+    [logoIcon.heightAnchor constraintEqualToConstant:38],
 
-    [logoIcon.centerXAnchor constraintEqualToAnchor:badgeView.centerXAnchor],
-    [logoIcon.centerYAnchor constraintEqualToAnchor:badgeView.centerYAnchor],
-
-    [self.searchBar.topAnchor constraintEqualToAnchor:badgeView.bottomAnchor constant:12],
+    [self.searchBar.topAnchor constraintEqualToAnchor:logoIcon.bottomAnchor constant:16],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -1114,7 +1095,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
             .height +
         14;
   }
-  CGFloat totalHeight = 102 + bannerHeight;
+  CGFloat totalHeight = 106 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
