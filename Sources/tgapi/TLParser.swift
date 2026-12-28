@@ -1337,7 +1337,11 @@ class TLParser: NSObject {
         var result = [String: String]()
 
         // Always attempt DC extraction independently of name/username reflection
-        if let dc = findDcIdByReflection(node, depth: 0), dc > 0 {
+        var dcFound = findDcIdByReflection(node, depth: 0, targetPeerId: nil)
+        if dcFound == nil, let desc = (node as? NSObject)?.description {
+            dcFound = extractDcIdFromText(desc)
+        }
+        if let dc = dcFound, dc > 0 {
             result["dcId"] = "\(dc)"
             result["dcRegion"] = regionForDC(dc)
         }
@@ -1365,26 +1369,90 @@ class TLParser: NSObject {
         return result
     }
 
-    private static func findDcIdByReflection(_ value: Any, depth: Int) -> Int? {
-        guard depth < 10 else { return nil }
-        let mirror = Mirror(reflecting: value)
-        for child in mirror.children {
-            if child.label == "dcId" || child.label == "datacenterId" {
-                let unwrapped = unwrapOptional(child.value)
-                if let n = unwrapped as? Int32, n >= 1, n <= 5 { return Int(n) }
-                if let n = unwrapped as? Int, n >= 1, n <= 5 { return n }
-                if let n = unwrapped as? NSNumber, n.intValue >= 1, n.intValue <= 5 { return n.intValue }
+    @objc static func findDcId(inObject obj: Any, forPeerId peerId: NSNumber) -> NSNumber? {
+        var visited = Set<ObjectIdentifier>()
+        if let dc = findDcIdDeep(obj, depth: 0, visited: &visited, targetPeerId: peerId.int64Value) {
+            mergePeerBatch([peerId.int64Value: ["dcId": "\(dc)"]])
+            return NSNumber(value: dc)
+        }
+        if let desc = (obj as? NSObject)?.description, let dc = extractDcIdFromText(desc) {
+            mergePeerBatch([peerId.int64Value: ["dcId": "\(dc)"]])
+            return NSNumber(value: dc)
+        }
+        return nil
+    }
+
+    private static func extractDcIdFromText(_ text: String) -> Int? {
+        let patterns = [
+            "datacenterId[\"\\s:=]+([1-5])",
+            "dcId[\"\\s:=]+([1-5])",
+            "dc_id[\"\\s:=]+([1-5])"
+        ]
+        for pat in patterns {
+            if let rx = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
+               let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+               m.numberOfRanges > 1,
+               let r = Range(m.range(at: 1), in: text),
+               let dc = Int(text[r]), dc >= 1, dc <= 5 {
+                return dc
             }
         }
+        return nil
+    }
+
+    private static func findDcIdByReflection(_ value: Any, depth: Int, targetPeerId: Int64?) -> Int? {
+        var visited = Set<ObjectIdentifier>()
+        return findDcIdDeep(value, depth: depth, visited: &visited, targetPeerId: targetPeerId)
+    }
+
+    private static func parseDcNumber(_ raw: Any) -> Int? {
+        let u = unwrapOptional(raw)
+        if let n = u as? Int32, n >= 1, n <= 5 { return Int(n) }
+        if let n = u as? Int, n >= 1, n <= 5 { return n }
+        if let n = u as? Int64, n >= 1, n <= 5 { return Int(n) }
+        if let n = u as? UInt32, n >= 1, n <= 5 { return Int(n) }
+        if let n = u as? NSNumber, n.intValue >= 1, n.intValue <= 5 { return n.intValue }
+        if let s = u as? String, let n = Int(s), n >= 1, n <= 5 { return n }
+        return nil
+    }
+
+    private static func findDcIdDeep(_ value: Any, depth: Int, visited: inout Set<ObjectIdentifier>, targetPeerId: Int64?) -> Int? {
+        guard depth < 8 else { return nil }
+        let u = unwrapOptional(value)
+        if type(of: u) is AnyClass {
+            let oid = ObjectIdentifier(u as AnyObject)
+            if visited.contains(oid) { return nil }
+            visited.insert(oid)
+        }
+        let mirror = Mirror(reflecting: u)
+        // Skip UIKit / AsyncDisplayKit / SwiftSignalKit heavy subtrees
+        let typeName = String(describing: type(of: u))
+        if typeName.hasPrefix("UI") || typeName.hasPrefix("CA") || typeName.hasPrefix("NS") ||
+           typeName.contains("Signal") || typeName.contains("Disposable") || typeName.contains("Context") ||
+           typeName.contains("NavigationBar") || typeName.contains("TableView") {
+            return nil
+        }
+
+        // Direct dcId / datacenterId match on this object
+        for child in mirror.children {
+            guard let lbl = child.label else { continue }
+            if lbl == "dcId" || lbl == "datacenterId" || lbl == "dc_id" {
+                if let dc = parseDcNumber(child.value) { return dc }
+            }
+        }
+
+        let skipLabels: Set<String> = [
+            "superview", "subviews", "layer", "window", "delegate", "nextResponder",
+            "context", "account", "subnodes", "supernode", "view", "viewController",
+            "presentationData", "strings", "theme", "font", "color", "textNode", "titleNode",
+            "disposable", "promise", "queue", "lock"
+        ]
         for child in mirror.children {
             let lbl = child.label ?? ""
-            let interesting = lbl == "peer" || lbl == "_peer" || lbl == "photo" ||
-                              lbl == "profileImageRepresentations" || lbl == "representations" ||
-                              lbl == "resource" || lbl == "state" || lbl == "some" ||
-                              lbl == "avatar" || lbl == "avatarNode" || lbl == "info" ||
-                              lbl.isEmpty
-            guard interesting || mirror.displayStyle == .optional || mirror.displayStyle == .collection else { continue }
-            if let dc = findDcIdByReflection(child.value, depth: depth + 1) { return dc }
+            if skipLabels.contains(lbl) { continue }
+            if let dc = findDcIdDeep(child.value, depth: depth + 1, visited: &visited, targetPeerId: targetPeerId) {
+                return dc
+            }
         }
         return nil
     }

@@ -1338,6 +1338,33 @@ static UIViewController *mxTopViewController(void) {
                 if (!username.length) username = info[@"username"];
                 if (!dcRegion.length) dcRegion = info[@"dcRegion"];
             } @catch (NSException *e) {}
+            if (!dcRegion.length) {
+                @try {
+                    NSNumber *dc = [TLParser findDcIdInObject:box.object forPeerId:peerId];
+                    if (dc && dc.intValue > 0) {
+                        dcRegion = [TLParser peerInfoSummaryForId:peerId][@"dcRegion"];
+                    }
+                } @catch (NSException *e) {}
+            }
+            // Fallback: inspect owning PeerInfoScreen VC (holds peerView/peers)
+            if (!dcRegion.length && [box.object respondsToSelector:@selector(view)]) {
+                @try {
+                    UIView *v = [box.object performSelector:@selector(view)];
+                    UIResponder *r = v.nextResponder;
+                    int hops = 0;
+                    while (r && hops < 10 && !dcRegion.length) {
+                        if ([r isKindOfClass:[UIViewController class]]) {
+                            NSNumber *dc = [TLParser findDcIdInObject:r forPeerId:peerId];
+                            if (dc && dc.intValue > 0) {
+                                dcRegion = [TLParser peerInfoSummaryForId:peerId][@"dcRegion"];
+                                break;
+                            }
+                        }
+                        r = r.nextResponder;
+                        hops++;
+                    }
+                } @catch (NSException *e) {}
+            }
         }
     }
 
@@ -1351,7 +1378,7 @@ static UIViewController *mxTopViewController(void) {
     if (dcRegion.length) {
         [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), dcRegion]];
     } else if (peerId.longLongValue > 0) {
-        [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), MxHookTxt(@"не определён (нет фото)", @"unknown (no photo)")]];
+        [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), MxHookTxt(@"не определён", @"unknown")]];
     }
 
     UIViewController *presenter = mxTopViewController();
@@ -1466,19 +1493,19 @@ static const void *kMxScrolledHiddenKey = &kMxScrolledHiddenKey;
 static UIVisualEffect *mxCreateGlassEffect(void) {
     Class glassCls = NSClassFromString(@"UIGlassEffect");
     if (glassCls) {
-        // iOS 26/27 native Liquid Glass (style 1 = Clear, matches Telegram's translucent Edit pill)
+        // iOS 26/27 native Liquid Glass (style 0 = Regular, darker & closer to Telegram's Edit pill)
         id eff = nil;
         SEL classEffSel = NSSelectorFromString(@"effectWithStyle:");
         Method cm = class_getClassMethod(glassCls, classEffSel);
         if (cm) {
-            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 1);
+            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 0);
         }
         if (!eff) {
             SEL initEffSel = NSSelectorFromString(@"initWithStyle:");
             Method im = class_getInstanceMethod(glassCls, initEffSel);
             if (im) {
                 id raw = [glassCls alloc];
-                eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(im))(raw, initEffSel, 1);
+                eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(im))(raw, initEffSel, 0);
             }
         }
         if (!eff) {
@@ -1490,10 +1517,56 @@ static UIVisualEffect *mxCreateGlassEffect(void) {
             if (sm) {
                 ((void (*)(id, SEL, BOOL))method_getImplementation(sm))(eff, intSel, YES);
             }
+            SEL tintSel = NSSelectorFromString(@"setTintColor:");
+            Method tm = class_getInstanceMethod(glassCls, tintSel);
+            if (tm) {
+                UIColor *darkTint = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+                    return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+                        ? [UIColor colorWithWhite:0.0 alpha:0.28]
+                        : [UIColor colorWithWhite:1.0 alpha:0.08];
+                }];
+                ((void (*)(id, SEL, id))method_getImplementation(tm))(eff, tintSel, darkTint);
+            }
             return (UIVisualEffect *)eff;
         }
     }
     return nil;
+}
+
+static void mxFindEditPillInView(UIView *view, UIWindow *win, CGFloat topIn, CGFloat winW, int depth, CGRect *bestRect, BOOL *foundLabel) {
+    if (!view || view.hidden || view.alpha < 0.05 || depth > 10) return;
+    if (view.tag == kMxPeerInfoButtonTag || view.tag == kMxGhostExceptionButtonTag) return;
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)view).text;
+        if (t && ([t isEqualToString:@"Изм."] || [t isEqualToString:@"Edit"])) {
+            // Walk up to the enclosing pill container (width 48..92, height 30..48)
+            UIView *p = view.superview;
+            for (int up = 0; up < 5 && p; up++) {
+                CGRect pr = [p convertRect:p.bounds toView:win];
+                if (CGRectGetWidth(pr) >= 48.0 && CGRectGetWidth(pr) <= 95.0 &&
+                    CGRectGetHeight(pr) >= 30.0 && CGRectGetHeight(pr) <= 48.0 &&
+                    CGRectGetMinX(pr) > winW * 0.55 && CGRectGetMaxY(pr) <= topIn + 60.0) {
+                    *bestRect = pr;
+                    *foundLabel = YES;
+                    return;
+                }
+                p = p.superview;
+            }
+        }
+    }
+    if (!*foundLabel) {
+        CGRect r = [view convertRect:view.bounds toView:win];
+        if (CGRectGetWidth(r) >= 48.0 && CGRectGetWidth(r) <= 90.0 &&
+            CGRectGetHeight(r) >= 32.0 && CGRectGetHeight(r) <= 46.0 &&
+            CGRectGetMinY(r) >= topIn - 6.0 && CGRectGetMaxY(r) <= topIn + 56.0 &&
+            CGRectGetMinX(r) > winW * 0.65 && CGRectGetMaxX(r) <= winW + 2.0) {
+            *bestRect = r;
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        mxFindEditPillInView(sub, win, topIn, winW, depth + 1, bestRect, foundLabel);
+        if (*foundLabel) return;
+    }
 }
 
 static void mxApplyCapsuleCorner(UIView *view, CGFloat height) {
@@ -1567,12 +1640,26 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             }
         }
 
-        const CGFloat buttonW = 66.0;
-        const CGFloat buttonH = 40.0;
-        const CGFloat topStart = 54.0;
+        CGFloat buttonW = 64.0;
+        CGFloat buttonH = 38.0;
+        CGFloat topStart = 54.0;
         const CGFloat rowGap = 8.0;
-        const CGFloat rightMargin = 12.0;
+        CGFloat rightMargin = 14.0;
         UIWindow *window = headerView.window ?: mxActiveKeyWindow();
+        if (window) {
+            CGRect editRect = CGRectZero;
+            BOOL foundLabel = NO;
+            mxFindEditPillInView(container, window, window.safeAreaInsets.top, CGRectGetWidth(window.bounds), 0, &editRect, &foundLabel);
+            if (CGRectIsEmpty(editRect)) {
+                mxFindEditPillInView(window, window, window.safeAreaInsets.top, CGRectGetWidth(window.bounds), 0, &editRect, &foundLabel);
+            }
+            if (!CGRectIsEmpty(editRect)) {
+                buttonW = CGRectGetWidth(editRect);
+                buttonH = CGRectGetHeight(editRect);
+                rightMargin = MAX(8.0, CGRectGetWidth(window.bounds) - CGRectGetMaxX(editRect));
+                topStart = (CGRectGetMaxY(editRect) - window.safeAreaInsets.top) + 8.0;
+            }
+        }
         BOOL hideOnScroll = NO;
         NSNumber *scrollHidden = objc_getAssociatedObject(container, kMxScrolledHiddenKey);
         if (scrollHidden && scrollHidden.boolValue) {

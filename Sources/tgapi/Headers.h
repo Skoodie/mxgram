@@ -22,6 +22,7 @@
 + (BOOL)isPeerSkippedForDeleted:(int64_t)peer;
 + (void)toggleSkipPeerForDeleted:(int64_t)peer;
 + (BOOL)shouldKeepDeletedId:(int32_t)msgId peer:(int64_t)peer;
++ (NSNumber *)findDcIdInObject:(id)obj forPeerId:(NSNumber *)peerId;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;
 + (NSString *)getDebugDumpFromNode:(id)node;
