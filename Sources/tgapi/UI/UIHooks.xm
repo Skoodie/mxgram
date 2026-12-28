@@ -1443,6 +1443,23 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     return nil;
 }
 
+static void mxScanRightNavObstruction(UIView *view, UIView *root, UIWindow *win, CGFloat topInset, CGFloat winW, int depth, CGFloat *minXOut) {
+    if (!view || view.hidden || view.alpha < 0.05 || depth > 6) return;
+    if (view.tag == kMxGhostExceptionButtonTag || view.tag == kMxPeerInfoButtonTag) return;
+    CGRect r = [view convertRect:view.bounds toView:win];
+    if (CGRectGetWidth(r) >= 24.0 && CGRectGetWidth(r) <= 120.0 &&
+        CGRectGetHeight(r) >= 24.0 && CGRectGetHeight(r) <= 48.0 &&
+        CGRectGetMinY(r) >= topInset - 4.0 && CGRectGetMaxY(r) <= topInset + 54.0 &&
+        CGRectGetMinX(r) > winW * 0.55) {
+        if (CGRectGetMinX(r) < *minXOut) {
+            *minXOut = CGRectGetMinX(r);
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        mxScanRightNavObstruction(sub, root, win, topInset, winW, depth + 1, minXOut);
+    }
+}
+
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1496,8 +1513,16 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
         const CGFloat buttonSize = 34.0;
         const CGFloat navBarTopOffset = 5.0;
-        const CGFloat rightMargin = isOwnProfile ? 122.0 : 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
+        CGFloat rightMargin = isOwnProfile ? 122.0 : 16.0;
+        if (!isOwnProfile && window) {
+            CGFloat winW = CGRectGetWidth(window.bounds);
+            CGFloat minObstructionX = winW - 16.0;
+            mxScanRightNavObstruction(container, container, window, window.safeAreaInsets.top, winW, 0, &minObstructionX);
+            if (minObstructionX < winW - 20.0) {
+                rightMargin = (winW - minObstructionX) + 8.0;
+            }
+        }
 
         void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
             if ([btn viewWithTag:887766]) return;
