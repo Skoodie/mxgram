@@ -2487,8 +2487,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)showUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
   NSDateFormatter *df = [[NSDateFormatter alloc] init];
-  df.dateStyle = NSDateFormatterShortStyle;
-  df.timeStyle = NSDateFormatterShortStyle;
+  df.dateFormat = @"dd.MM.yy HH:mm:ss";
 
   NSArray<NSDictionary *> *rawDeleted = [TLParser allDeletedMessagesLog];
   NSMutableArray<NSDictionary *> *deletedMapped = [NSMutableArray arrayWithCapacity:rawDeleted.count];

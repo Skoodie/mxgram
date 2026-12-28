@@ -105,10 +105,58 @@ class TLParser: NSObject {
     private static let kEditedLogKey = "MxEditedMessagesLog"
     private static let kSkipDeletedPeersKey = "MxSkipDeletedPeers"
     private static let kMsgSnapshotsKey = "MxMsgSnapshots"
+    private static var _snapshotPersistScheduled = false
+
+    private static let mxDataDir: URL? = {
+        let fm = FileManager.default
+        guard let appSup = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let dir = appSup.appendingPathComponent("mx_data", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }()
+
+    private static func mxLoadJSON<T>(_ name: String, udKey: String, as type: T.Type, fallback: T) -> T {
+        if let url = mxDataDir?.appendingPathComponent(name),
+           let data = try? Data(contentsOf: url),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? T {
+            return obj
+        }
+        if let udObj = UserDefaults.standard.object(forKey: udKey) as? T {
+            mxSaveJSON(udObj, name: name)
+            UserDefaults.standard.removeObject(forKey: udKey)
+            return udObj
+        }
+        return fallback
+    }
+
+    private static func mxSaveJSON(_ obj: Any, name: String) {
+        guard let url = mxDataDir?.appendingPathComponent(name),
+              JSONSerialization.isValidJSONObject(obj),
+              let data = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
     private static var _msgTextSnapshots = [String: String]()
     private static var _msgTextById: [String: [String: Any]] = {
-        return (UserDefaults.standard.dictionary(forKey: kMsgSnapshotsKey) as? [String: [String: Any]]) ?? [:]
+        return mxLoadJSON("msg_snapshots.json", udKey: kMsgSnapshotsKey, as: [String: [String: Any]].self, fallback: [:])
     }()
+    private static var _deletedLogCache: [[String: Any]] = {
+        return mxLoadJSON("deleted_log.json", udKey: kDeletedLogKey, as: [[String: Any]].self, fallback: [])
+    }()
+    private static var _editedLogCache: [[String: Any]] = {
+        return mxLoadJSON("edited_log.json", udKey: kEditedLogKey, as: [[String: Any]].self, fallback: [])
+    }()
+
+    private static func scheduleSnapshotPersistLocked() {
+        guard !_snapshotPersistScheduled else { return }
+        _snapshotPersistScheduled = true
+        deletedQueue.asyncAfter(deadline: .now() + 3.0, flags: .barrier) {
+            _snapshotPersistScheduled = false
+            mxSaveJSON(_msgTextById, name: "msg_snapshots.json")
+        }
+    }
 
     @objc static func isPeerSkippedForDeleted(_ peer: Int64) -> Bool {
         guard peer != 0 else { return false }
@@ -144,7 +192,7 @@ class TLParser: NSObject {
                     _msgTextById.removeValue(forKey: k)
                 }
             }
-            UserDefaults.standard.set(_msgTextById, forKey: kMsgSnapshotsKey)
+            scheduleSnapshotPersistLocked()
         }
     }
 
@@ -196,10 +244,9 @@ class TLParser: NSObject {
             "ts": Date().timeIntervalSince1970
         ]
         deletedQueue.async(flags: .barrier) {
-            var log = (UserDefaults.standard.array(forKey: kDeletedLogKey) as? [[String: Any]]) ?? []
-            log.insert(entry, at: 0)
-            if log.count > 200 { log = Array(log.prefix(200)) }
-            UserDefaults.standard.set(log, forKey: kDeletedLogKey)
+            _deletedLogCache.insert(entry, at: 0)
+            if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
+            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
         }
         if UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
             let bName = baseName
@@ -222,25 +269,25 @@ class TLParser: NSObject {
     }
 
     @objc static func allDeletedMessagesLog() -> [[String: Any]] {
-        return deletedQueue.sync {
-            return (UserDefaults.standard.array(forKey: kDeletedLogKey) as? [[String: Any]]) ?? []
-        }
+        return deletedQueue.sync { return _deletedLogCache }
     }
 
     @objc static func clearDeletedMessagesLog() {
         deletedQueue.async(flags: .barrier) {
+            _deletedLogCache = []
+            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
             UserDefaults.standard.removeObject(forKey: kDeletedLogKey)
         }
     }
 
     @objc static func allEditedMessagesLog() -> [[String: Any]] {
-        return deletedQueue.sync {
-            return (UserDefaults.standard.array(forKey: kEditedLogKey) as? [[String: Any]]) ?? []
-        }
+        return deletedQueue.sync { return _editedLogCache }
     }
 
     @objc static func clearEditedMessagesLog() {
         deletedQueue.async(flags: .barrier) {
+            _editedLogCache = []
+            mxSaveJSON(_editedLogCache, name: "edited_log.json")
             UserDefaults.standard.removeObject(forKey: kEditedLogKey)
         }
     }
@@ -632,10 +679,9 @@ class TLParser: NSObject {
                 "ts": Date().timeIntervalSince1970
             ]
             deletedQueue.async(flags: .barrier) {
-                var log = (UserDefaults.standard.array(forKey: kEditedLogKey) as? [[String: Any]]) ?? []
-                log.insert(entry, at: 0)
-                if log.count > 200 { log = Array(log.prefix(200)) }
-                UserDefaults.standard.set(log, forKey: kEditedLogKey)
+                _editedLogCache.insert(entry, at: 0)
+                if _editedLogCache.count > 200 { _editedLogCache = Array(_editedLogCache.prefix(200)) }
+                mxSaveJSON(_editedLogCache, name: "edited_log.json")
             }
         }
     }

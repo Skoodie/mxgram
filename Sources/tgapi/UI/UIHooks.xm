@@ -1377,8 +1377,7 @@ static UIViewController *mxTopViewController(void) {
             [body appendString:MxHookTxt(@"Для этого профиля изменений пока не записано.", @"No changes recorded for this profile yet.")];
         } else {
             NSDateFormatter *df = [[NSDateFormatter alloc] init];
-            df.dateStyle = NSDateFormatterShortStyle;
-            df.timeStyle = NSDateFormatterShortStyle;
+            df.dateFormat = @"dd.MM.yy HH:mm:ss";
             NSUInteger limit = MIN(changes.count, (NSUInteger)20);
             for (NSUInteger i = 0; i < limit; i++) {
                 NSDictionary *entry = changes[i];
@@ -1586,13 +1585,20 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                     CGRectGetWidth(window.bounds) - buttonW - rightMargin,
                     window.safeAreaInsets.top + topStart);
                 CGPoint local = [container convertPoint:desired fromView:nil];
+                infoBtn.transform = CGAffineTransformIdentity;
                 infoBtn.frame = CGRectMake(local.x, local.y, buttonW, buttonH);
-                infoBtn.hidden = hideOnScroll;
+                infoBtn.alpha = hideOnScroll ? 0.0 : 1.0;
+                infoBtn.transform = hideOnScroll ? CGAffineTransformMakeScale(0.88, 0.88) : CGAffineTransformIdentity;
+                infoBtn.userInteractionEnabled = !hideOnScroll;
+                infoBtn.hidden = NO;
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonW - rightMargin,
                                            topInset + topStart,
                                            buttonW, buttonH);
+                infoBtn.alpha = 1.0;
+                infoBtn.transform = CGAffineTransformIdentity;
+                infoBtn.userInteractionEnabled = YES;
                 infoBtn.hidden = NO;
             }
             [container bringSubviewToFront:infoBtn];
@@ -1633,13 +1639,20 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                     CGRectGetWidth(window.bounds) - buttonW - rightMargin,
                     window.safeAreaInsets.top + eyeTop);
                 CGPoint local = [container convertPoint:desired fromView:nil];
+                button.transform = CGAffineTransformIdentity;
                 button.frame = CGRectMake(local.x, local.y, buttonW, buttonH);
-                button.hidden = hideOnScroll;
+                button.alpha = hideOnScroll ? 0.0 : 1.0;
+                button.transform = hideOnScroll ? CGAffineTransformMakeScale(0.88, 0.88) : CGAffineTransformIdentity;
+                button.userInteractionEnabled = !hideOnScroll;
+                button.hidden = NO;
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonW - rightMargin,
                                           topInset + eyeTop,
                                           buttonW, buttonH);
+                button.alpha = 1.0;
+                button.transform = CGAffineTransformIdentity;
+                button.userInteractionEnabled = YES;
                 button.hidden = NO;
             }
             updateGhostExceptionButtonAppearance(button, isException);
@@ -2189,9 +2202,20 @@ static Class mxChatControllerClass(void) {
     }
     if (!host) return;
     BOOL shouldHide = (contentOffset.y + self.contentInset.top > 25.0);
+    NSNumber *prev = objc_getAssociatedObject(host, "MxScrolledHidden");
+    if (prev && prev.boolValue == shouldHide) return;
     objc_setAssociatedObject(host, "MxScrolledHidden", @(shouldHide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (eyeBtn && eyeBtn.hidden != shouldHide) eyeBtn.hidden = shouldHide;
-    if (infoBtn && infoBtn.hidden != shouldHide) infoBtn.hidden = shouldHide;
+    if (eyeBtn) eyeBtn.userInteractionEnabled = !shouldHide;
+    if (infoBtn) infoBtn.userInteractionEnabled = !shouldHide;
+    [UIView animateWithDuration:0.16
+                          delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        CGFloat a = shouldHide ? 0.0 : 1.0;
+        CGAffineTransform t = shouldHide ? CGAffineTransformMakeScale(0.88, 0.88) : CGAffineTransformIdentity;
+        if (eyeBtn) { eyeBtn.alpha = a; eyeBtn.transform = t; }
+        if (infoBtn) { infoBtn.alpha = a; infoBtn.transform = t; }
+    } completion:nil];
 }
 %end
 
