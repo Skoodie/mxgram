@@ -187,8 +187,8 @@ class TLParser: NSObject {
                 }
             }
             _msgTextById["\(id)"] = ["peer": peer, "text": text]
-            if _msgTextById.count > 300 {
-                for k in _msgTextById.keys.prefix(60) {
+            if _msgTextById.count > 1500 {
+                for k in _msgTextById.keys.prefix(300) {
                     _msgTextById.removeValue(forKey: k)
                 }
             }
@@ -721,7 +721,32 @@ class TLParser: NSObject {
     ///
     /// Outgoing messages are skipped for the same reason the tracker skips
     /// them: rewriting your own edits breaks editing your own messages.
+    private static func mediaLabel(for media: Api.MessageMedia?) -> String? {
+        guard let media = media else { return nil }
+        switch media {
+        case .messageMediaPhoto: return isRu ? "[Фото]" : "[Photo]"
+        case .messageMediaDocument: return isRu ? "[Медиа / Файл]" : "[Media / File]"
+        case .messageMediaContact: return isRu ? "[Контакт]" : "[Contact]"
+        case .messageMediaGeo, .messageMediaGeoLive, .messageMediaVenue: return isRu ? "[Геолокация]" : "[Location]"
+        case .messageMediaPoll: return isRu ? "[Опрос]" : "[Poll]"
+        default: return nil
+        }
+    }
+
+    private static func cacheSnapshotIfNeeded(for apiMsg: Api.Message) {
+        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
+        guard case let .message(data) = apiMsg, data.id != 0 else { return }
+        let peer = peerKey(data.peerId)
+        if !data.message.isEmpty {
+            cacheMessageSnapshot(id: data.id, peer: peer, text: data.message)
+        } else if let label = mediaLabel(for: data.media) {
+            cacheMessageSnapshot(id: data.id, peer: peer, text: label)
+        }
+    }
+
     private static func recordIncomingOriginal(_ apiMsg: Api.Message) {
+        cacheSnapshotIfNeeded(for: apiMsg)
         guard case let .message(data) = apiMsg else { return }
         recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
                                 peer: peerKey(data.peerId))
@@ -793,7 +818,14 @@ class TLParser: NSObject {
 
     /// Applied to every batch of loaded messages. Records only; the batch is
     /// handed back untouched, so this never marks the response as modified.
+    private static func cacheSnapshots(in msgs: [Api.Message]) {
+        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
+        msgs.forEach(cacheSnapshotIfNeeded)
+    }
+
     private static func trackVersions(in msgs: [Api.Message]) {
+        cacheSnapshots(in: msgs)
         guard isAntiEditEnabled else { return }
         msgs.forEach(trackMessageVersions)
     }
@@ -2698,6 +2730,7 @@ class TLParser: NSObject {
         } else if let peerDialogs = result as? Api.messages.PeerDialogs {
             switch peerDialogs {
             case let .peerDialogs(data):
+                cacheSnapshots(in: data.messages)
                 let (newChats, changedChats) = stripNoForwardsFromChats(data.chats)
                 var changedMsgs = false
                 let newMessages = data.messages.map { msg -> Api.Message in
