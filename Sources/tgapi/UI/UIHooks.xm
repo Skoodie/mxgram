@@ -1443,23 +1443,6 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     return nil;
 }
 
-static void mxScanRightNavObstruction(UIView *view, UIView *root, UIWindow *win, CGFloat topInset, CGFloat winW, int depth, CGFloat *minXOut) {
-    if (!view || view.hidden || view.alpha < 0.05 || depth > 6) return;
-    if (view.tag == kMxGhostExceptionButtonTag || view.tag == kMxPeerInfoButtonTag) return;
-    CGRect r = [view convertRect:view.bounds toView:win];
-    if (CGRectGetWidth(r) >= 24.0 && CGRectGetWidth(r) <= 120.0 &&
-        CGRectGetHeight(r) >= 24.0 && CGRectGetHeight(r) <= 48.0 &&
-        CGRectGetMinY(r) >= topInset - 4.0 && CGRectGetMaxY(r) <= topInset + 54.0 &&
-        CGRectGetMinX(r) > winW * 0.55) {
-        if (CGRectGetMinX(r) < *minXOut) {
-            *minXOut = CGRectGetMinX(r);
-        }
-    }
-    for (UIView *sub in view.subviews) {
-        mxScanRightNavObstruction(sub, root, win, topInset, winW, depth + 1, minXOut);
-    }
-}
-
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1512,16 +1495,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         const CGFloat buttonSize = 34.0;
-        const CGFloat navBarTopOffset = 5.0;
+        const CGFloat navBarTopOffset = 50.0;
+        const CGFloat rightMargin = 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
-        CGFloat rightMargin = isOwnProfile ? 122.0 : 16.0;
-        if (!isOwnProfile && window) {
-            CGFloat winW = CGRectGetWidth(window.bounds);
-            CGFloat minObstructionX = winW - 16.0;
-            mxScanRightNavObstruction(container, container, window, window.safeAreaInsets.top, winW, 0, &minObstructionX);
-            if (minObstructionX < winW - 20.0) {
-                rightMargin = (winW - minObstructionX) + 8.0;
-            }
+        BOOL hideOnScroll = NO;
+        if (window) {
+            CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
+            hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
         }
 
         void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
@@ -1573,11 +1553,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                     window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 button.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+                button.hidden = hideOnScroll;
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
                                           topInset + navBarTopOffset,
                                           buttonSize, buttonSize);
+                button.hidden = NO;
             }
             updateGhostExceptionButtonAppearance(button, isException);
             [container bringSubviewToFront:button];
@@ -1617,24 +1599,18 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGFloat infoRightMargin = isOwnProfile ? 22.0 : (rightMargin + (showEye ? (buttonSize + 8.0) : 0.0));
-            CGFloat infoTopOffset = isOwnProfile ? 52.0 : navBarTopOffset;
+            CGFloat infoRightMargin = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
             if (window) {
                 CGPoint desired = CGPointMake(
                     CGRectGetWidth(window.bounds) - buttonSize - infoRightMargin,
-                    window.safeAreaInsets.top + infoTopOffset);
+                    window.safeAreaInsets.top + navBarTopOffset);
                 CGPoint local = [container convertPoint:desired fromView:nil];
                 infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
-                if (isOwnProfile) {
-                    CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
-                    infoBtn.hidden = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
-                } else {
-                    infoBtn.hidden = NO;
-                }
+                infoBtn.hidden = hideOnScroll;
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - infoRightMargin,
-                                           topInset + infoTopOffset,
+                                           topInset + navBarTopOffset,
                                            buttonSize, buttonSize);
                 infoBtn.hidden = NO;
             }
