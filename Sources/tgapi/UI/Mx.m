@@ -1202,7 +1202,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   UIImage *applyImage = [UIImage systemImageNamed:@"checkmark"];
   applyImage =
       [applyImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-  applyChangesButton.tintColor = [UIColor systemPinkColor];
+  applyChangesButton.tintColor = [UIColor systemGrayColor];
   [applyChangesButton setImage:applyImage forState:UIControlStateNormal];
   [applyChangesButton addTarget:self
                          action:@selector(applyChanges)

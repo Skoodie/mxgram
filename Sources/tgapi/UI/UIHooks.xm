@@ -1443,20 +1443,20 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     return nil;
 }
 
-static void mxScanWindowRightNav(UIView *view, UIWindow *win, CGFloat topInset, CGFloat winW, int depth, CGFloat *minXOut) {
+static void mxScanContainerRightNav(UIView *view, UIView *container, CGFloat topInset, CGFloat contW, int depth, CGFloat *minXOut) {
     if (!view || view.hidden || view.alpha < 0.05 || depth > 8) return;
     if (view.tag == kMxGhostExceptionButtonTag || view.tag == kMxPeerInfoButtonTag) return;
-    CGRect r = [view convertRect:view.bounds toView:win];
-    if (CGRectGetWidth(r) >= 28.0 && CGRectGetWidth(r) <= 110.0 &&
-        CGRectGetHeight(r) >= 28.0 && CGRectGetHeight(r) <= 46.0 &&
-        CGRectGetMinY(r) >= topInset - 4.0 && CGRectGetMaxY(r) <= topInset + 50.0 &&
-        CGRectGetMinX(r) > winW * 0.60 && CGRectGetMaxX(r) <= winW + 2.0) {
+    CGRect r = [view convertRect:view.bounds toView:container];
+    if (CGRectGetWidth(r) >= 28.0 && CGRectGetWidth(r) <= 120.0 &&
+        CGRectGetHeight(r) >= 24.0 && CGRectGetHeight(r) <= 48.0 &&
+        CGRectGetMinY(r) >= topInset - 6.0 && CGRectGetMaxY(r) <= topInset + 54.0 &&
+        CGRectGetMinX(r) > contW * 0.55 && CGRectGetMaxX(r) <= contW + 4.0) {
         if (CGRectGetMinX(r) < *minXOut) {
             *minXOut = CGRectGetMinX(r);
         }
     }
     for (UIView *sub in view.subviews) {
-        mxScanWindowRightNav(sub, win, topInset, winW, depth + 1, minXOut);
+        mxScanContainerRightNav(sub, container, topInset, contW, depth + 1, minXOut);
     }
 }
 
@@ -1521,11 +1521,19 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
                 hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
             } else {
-                CGFloat winW = CGRectGetWidth(window.bounds);
-                CGFloat minObstructionX = winW - 16.0;
-                mxScanWindowRightNav(window, window, window.safeAreaInsets.top, winW, 0, &minObstructionX);
-                if (minObstructionX < winW - 20.0) {
-                    rightMargin = MIN(120.0, (winW - minObstructionX) + 8.0);
+                CGFloat contW = CGRectGetWidth(container.bounds);
+                if (contW <= 0) contW = CGRectGetWidth(window.bounds);
+                CGFloat topIn = window.safeAreaInsets.top;
+                CGFloat minObstructionX = contW - 16.0;
+                mxScanContainerRightNav(container, container, topIn, contW, 0, &minObstructionX);
+                if (minObstructionX < contW - 20.0) {
+                    rightMargin = MIN(120.0, (contW - minObstructionX) + 8.0);
+                } else if (!objc_getAssociatedObject(container, "MxDelayedScanScheduled")) {
+                    objc_setAssociatedObject(container, "MxDelayedScanScheduled", @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    __weak ASDisplayNode *weakHdr = headerNode;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (weakHdr) injectGhostExceptionButton(weakHdr, peerId);
+                    });
                 }
             }
         }
