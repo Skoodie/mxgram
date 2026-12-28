@@ -1427,7 +1427,9 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
         NSString *cls = NSStringFromClass([r class]);
         if ([r isKindOfClass:[UINavigationController class]] ||
             [r isKindOfClass:[UITabBarController class]] ||
-            [cls containsString:@"NavigationController"]) {
+            [cls containsString:@"NavigationController"] ||
+            [cls containsString:@"RootController"] ||
+            [cls containsString:@"TabBar"]) {
             break;
         }
         if ([r isKindOfClass:[UIViewController class]]) {
@@ -1494,7 +1496,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
         const CGFloat buttonSize = 34.0;
         const CGFloat navBarTopOffset = 5.0;
-        const CGFloat rightMargin = isOwnProfile ? 122.0 : 54.0;
+        const CGFloat rightMargin = isOwnProfile ? 122.0 : 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
 
         void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
@@ -1590,7 +1592,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-            CGFloat infoRightMargin = isOwnProfile ? 22.0 : (rightMargin + (showEye ? (buttonSize + 4.0) : 0.0));
+            CGFloat infoRightMargin = isOwnProfile ? 22.0 : (rightMargin + (showEye ? (buttonSize + 8.0) : 0.0));
             CGFloat infoTopOffset = isOwnProfile ? 52.0 : navBarTopOffset;
             if (window) {
                 CGPoint desired = CGPointMake(
