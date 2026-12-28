@@ -1,4 +1,5 @@
 import os
+import re
 import argparse
 
 # Mọi path suy ra từ vị trí script -> chạy được trên máy bất kỳ, không phụ thuộc CWD
@@ -42,8 +43,8 @@ for lproj in lprojs:
                 key, val = line.split("=", 1)
                 key = key.strip().strip('"')
                 val = val.strip().strip('";')
-                # Escape quotes
-                val = val.replace('"', '\\"')
+                # Escape only unescaped quotes (keep existing \" intact)
+                val = re.sub(r'(?<!\\)"', r'\"', val)
                 out += f'            @"{key}": @"{val}",\n'
 
     out += f'        }};\n'
