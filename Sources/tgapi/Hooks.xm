@@ -533,6 +533,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 int32_t zero = 0;
                 memcpy(bytes + i + 12 + k * 4, &zero, 4);
                 modified = YES;
+                customLog2(@"[Mx] DEL-RAW id=%d peer=0 zeroed=1", origId);
               } else if (antiSelfDestruct &&
                          [tlParser isMessageSelfDestructing:@(origId)]) {
                 if (!mData) {
@@ -589,6 +590,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 int32_t zero = 0;
                 memcpy(bytes + i + 20 + k * 4, &zero, 4);
                 modified = YES;
+                customLog2(@"[Mx] DEL-RAW id=%d peer=%lld zeroed=1", origId, channelPeer);
               } else if (antiSelfDestruct &&
                          [tlParser isMessageSelfDestructing:@(origId)]) {
                 if (!mData) {

@@ -2431,6 +2431,14 @@ class TLParser: NSObject {
         guard kept != ids else { return nil }
 
         if antiRevoke && !keptIds.isEmpty {
+            let line = "DEL-PARSED peer=\(peer) ids=\(keptIds) zeroed=1\n"
+            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let u = docs.appendingPathComponent("mx_del_diag.txt")
+                let prev = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
+                var out = prev + line
+                if out.count > 2000 { out = String(out.suffix(2000)) }
+                try? out.write(to: u, atomically: true, encoding: .utf8)
+            }
             let saved = keptIds.map { NSNumber(value: $0) }
             DispatchQueue.main.async {
                 NotificationCenter.default.post(

@@ -3061,11 +3061,35 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)showDebugLog {
   NSString *logPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_debug.txt"];
-  NSString *logContent = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
+  NSString *delPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_del_diag.txt"];
+  NSMutableString *combined = [NSMutableString string];
 
-  if (!logContent || logContent.length == 0) {
-    logContent = [NSString stringWithFormat:@"Log empty or not found.\nPath: %@", logPath];
-  } else if (logContent.length > 3000) {
+  // Try reading NSE App Group diagnostic written by NotificationServiceExtensionv1
+  NSString *nsePath = nil;
+  @try {
+    Class cls = NSClassFromString(@"LSBundleProxy");
+    if (cls && [cls respondsToSelector:@selector(bundleProxyForCurrentProcess)]) {
+      id proxy = [cls performSelector:@selector(bundleProxyForCurrentProcess)];
+      NSDictionary *ent = [proxy respondsToSelector:@selector(entitlements)] ? [proxy performSelector:@selector(entitlements)] : nil;
+      NSArray *groups = [ent isKindOfClass:[NSDictionary class]] ? ent[@"com.apple.security.application-groups"] : nil;
+      if ([groups isKindOfClass:[NSArray class]] && groups.count > 0) {
+        NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:groups.firstObject];
+        nsePath = [gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"].path;
+      }
+    }
+  } @catch (NSException *e) {}
+
+  if (nsePath) {
+    NSString *nse = [NSString stringWithContentsOfFile:nsePath encoding:NSUTF8StringEncoding error:nil];
+    if (nse.length > 0) [combined appendFormat:@"=== NSE ===\n%@\n", nse];
+  }
+  NSString *del = [NSString stringWithContentsOfFile:delPath encoding:NSUTF8StringEncoding error:nil];
+  if (del.length > 0) [combined appendFormat:@"=== DEL ===\n%@\n", del];
+  NSString *dbg = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
+  if (dbg.length > 0) [combined appendFormat:@"=== DBG ===\n%@", dbg];
+
+  NSString *logContent = combined.length > 0 ? combined : [NSString stringWithFormat:@"Log empty or not found.\nPath: %@", logPath];
+  if (logContent.length > 3000) {
     logContent = [NSString stringWithFormat:@"...(last 3000 chars)\n%@",
                   [logContent substringFromIndex:logContent.length - 3000]];
   }
@@ -3080,6 +3104,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   }]];
   [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
     [@"" writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [@"" writeToFile:delPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (nsePath) [@"" writeToFile:nsePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
   }]];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
 
