@@ -80,6 +80,8 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, assign) BOOL isContentExpanded;
 @property(nonatomic, assign) BOOL isMediaExpanded;
 @property(nonatomic, assign) BOOL isToolsExpanded;
+@property(nonatomic, assign) BOOL hasPendingChanges;
+@property(nonatomic, strong) UIBarButtonItem *applyBarItem;
 @property(nonatomic, strong) UISearchBar *searchBar;
 @property(nonatomic, strong) UILabel *statusBadgeLabel;
 @property(nonatomic, copy) NSString *searchQuery;
@@ -1199,17 +1201,28 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)setupApplyButton {
   UIButton *applyChangesButton = [UIButton buttonWithType:UIButtonTypeSystem];
-  UIImage *applyImage = [UIImage systemImageNamed:@"checkmark"];
-  applyImage =
-      [applyImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-  applyChangesButton.tintColor = [UIColor systemGrayColor];
+  UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
+      configurationWithPointSize:16.0
+                          weight:UIImageSymbolWeightSemibold];
+  UIImage *applyImage = [[UIImage systemImageNamed:@"checkmark" withConfiguration:cfg]
+      imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  applyChangesButton.tintColor = [UIColor systemBlueColor];
   [applyChangesButton setImage:applyImage forState:UIControlStateNormal];
+  [applyChangesButton sizeToFit];
   [applyChangesButton addTarget:self
                          action:@selector(applyChanges)
                forControlEvents:UIControlEventTouchUpInside];
-  UIBarButtonItem *applyButtonItem =
+  self.applyBarItem =
       [[UIBarButtonItem alloc] initWithCustomView:applyChangesButton];
-  self.navigationItem.rightBarButtonItems = @[ applyButtonItem ];
+  self.navigationItem.rightBarButtonItems = self.hasPendingChanges ? @[ self.applyBarItem ] : nil;
+}
+
+- (void)markPendingChanges {
+  if (self.hasPendingChanges) return;
+  self.hasPendingChanges = YES;
+  if (self.applyBarItem) {
+    [self.navigationItem setRightBarButtonItems:@[ self.applyBarItem ] animated:YES];
+  }
 }
 
 - (void)applyChanges {
@@ -2585,6 +2598,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   __weak typeof(self) weakSelf = self;
   void (^toggleKey)(NSString *, BOOL) = ^(NSString *key, BOOL cur) {
     [d setBool:!cur forKey:key];
+    [weakSelf markPendingChanges];
     MxHapticLight();
     if (weakSelf.searchQuery.length > 0) {
       [weakSelf rebuildSearchResults];
@@ -2814,6 +2828,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
+    [self markPendingChanges];
     mxDiag("switch key=%{public}@ value=%d", switchKey, sender.isOn);
 
     if (sender.isOn && [[Mx ghostSubFeatureKeys] containsObject:switchKey]) {
