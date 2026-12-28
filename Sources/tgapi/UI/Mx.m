@@ -223,11 +223,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     CGFloat y = 4.0;
     if (self.sourceControl) {
       self.sourceControl.frame = CGRectMake(16.0, y, w - 32.0, 32.0);
-      y += 40.0;
+      y += 38.0;
     }
     if (self.searchBar) {
       self.searchBar.frame = CGRectMake(8.0, y, w - 16.0, 44.0);
-      y += 48.0;
+      y += 52.0;
     }
     if (self.typeControl) {
       self.typeControl.frame = CGRectMake(16.0, y, w - 32.0, 32.0);
@@ -730,7 +730,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.rowHeight = UITableViewAutomaticDimension;
   self.tableView.estimatedRowHeight = 64.0;
   self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-  self.tableView.contentInset = UIEdgeInsetsMake(-10, 0, 0, 0);
 
   [self.view addSubview:self.tableView];
 
@@ -747,7 +746,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)setupIconAsHeader {
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 106)];
+      initWithFrame:CGRectMake(0, 0, w, 110)];
 
   // Clean standalone paperplane logo (no square background)
   UIImageView *logoIcon = [[UIImageView alloc] init];
@@ -777,12 +776,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [logoIcon.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:2],
+    [logoIcon.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:8],
     [logoIcon.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [logoIcon.widthAnchor constraintEqualToConstant:38],
-    [logoIcon.heightAnchor constraintEqualToConstant:38],
+    [logoIcon.widthAnchor constraintEqualToConstant:36],
+    [logoIcon.heightAnchor constraintEqualToConstant:36],
 
-    [self.searchBar.topAnchor constraintEqualToAnchor:logoIcon.bottomAnchor constant:16],
+    [self.searchBar.topAnchor constraintEqualToAnchor:logoIcon.bottomAnchor constant:12],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -1155,7 +1154,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
             .height +
         14;
   }
-  CGFloat totalHeight = 106 + bannerHeight;
+  CGFloat totalHeight = 110 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }

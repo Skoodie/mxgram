@@ -1502,13 +1502,13 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
             blur.tag = 887766;
             blur.frame = CGRectMake(0, 0, buttonSize, buttonSize);
-            blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             blur.userInteractionEnabled = NO;
             blur.layer.cornerRadius = buttonSize / 2.0;
             blur.clipsToBounds = YES;
             blur.layer.borderWidth = 0.5;
             blur.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
             [btn insertSubview:blur atIndex:0];
+            [btn sendSubviewToBack:blur];
             if (btn.imageView) [btn bringSubviewToFront:btn.imageView];
         };
 
