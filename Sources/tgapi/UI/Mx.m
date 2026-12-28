@@ -2459,16 +2459,29 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
        [groups isKindOfClass:[NSArray class]] ? [groups componentsJoinedByString:@","] : @"none",
        [kc isKindOfClass:[NSArray class]] ? [kc componentsJoinedByString:@","] : @"none"];
       if ([groups isKindOfClass:[NSArray class]] && groups.count > 0) {
-        NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:groups.firstObject];
-        [full appendFormat:@"groupURL=%@\n", gURL ? gURL.lastPathComponent : @"nil"];
-        if (gURL) {
+        NSMutableArray *sorted = [groups mutableCopy];
+        [sorted sortUsingSelector:@selector(compare:)];
+        for (NSString *g in sorted) {
+          NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:g];
+          if (!gURL) continue;
           NSString *nse = [NSString stringWithContentsOfURL:[gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"]
                                                    encoding:NSUTF8StringEncoding error:nil];
-          if (nse.length > 0) [full appendFormat:@"NSE:\n%@\n", nse];
+          if (nse.length > 0) {
+            [full appendFormat:@"NSE (%@ -> %@):\n%@\n", g, gURL.lastPathComponent, nse];
+          }
         }
+        NSURL *firstURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:sorted.firstObject];
+        [full appendFormat:@"chosenGroup=%@ url=%@\n", sorted.firstObject, firstURL ? firstURL.lastPathComponent : @"nil"];
       }
     }
   } @catch (NSException *e) {}
+
+  NSString *agDiag = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_ag_diag.txt"]
+                                               encoding:NSUTF8StringEncoding error:nil];
+  if (agDiag.length > 0) {
+    if (agDiag.length > 1000) agDiag = [agDiag substringFromIndex:agDiag.length - 1000];
+    [full appendFormat:@"\n— AG —\n%@\n", agDiag];
+  }
 
   NSString *delDiag = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_del_diag.txt"]
                                                 encoding:NSUTF8StringEncoding error:nil];
