@@ -157,7 +157,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   lp.minimumPressDuration = 0.45;
   [self.tableView addGestureRecognizer:lp];
 
-  CGFloat w = self.view.bounds.size.width > 0 ? self.view.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+  CGFloat w = self.view.bounds.size.width;
+  if (w <= 0) {
+    w = self.view.window.bounds.size.width;
+  }
+  if (w <= 0 && self.view.window.windowScene) {
+    w = self.view.window.windowScene.screen.bounds.size.width;
+  }
+  if (w <= 0) w = 390.0;
   CGFloat headerH = self.unifiedMode ? 136.0 : (self.showTypeFilter ? 96.0 : 56.0);
   UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, headerH)];
   searchWrap.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -2233,6 +2240,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                    [[NSUserDefaults standardUserDefaults]
                                        setInteger:level
                                            forKey:kDownloadSpeedBoost];
+                                   [weakSelf markPendingChanges];
                                    if (weakSelf.searchQuery.length > 0) {
                                      [weakSelf rebuildSearchResults];
                                      [weakSelf.tableView reloadData];

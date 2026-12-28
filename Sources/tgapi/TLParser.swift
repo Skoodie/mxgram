@@ -1336,6 +1336,12 @@ class TLParser: NSObject {
     @objc static func getPeerDisplayInfoFromNode(_ node: Any) -> [String: String] {
         var result = [String: String]()
 
+        // Always attempt DC extraction independently of name/username reflection
+        if let dc = findDcIdByReflection(node, depth: 0), dc > 0 {
+            result["dcId"] = "\(dc)"
+            result["dcRegion"] = regionForDC(dc)
+        }
+
         // TelegramUser is a plain Swift class, so String(describing:) prints
         // nothing but its type name — scraping text for "firstName:" finds
         // nothing at all. Reflect over the real stored properties instead.
@@ -1356,16 +1362,11 @@ class TLParser: NSObject {
             result["name"] = title
         }
 
-        if let dc = findDcIdByReflection(node, depth: 0), dc > 0 {
-            result["dcId"] = "\(dc)"
-            result["dcRegion"] = regionForDC(dc)
-        }
-
         return result
     }
 
     private static func findDcIdByReflection(_ value: Any, depth: Int) -> Int? {
-        guard depth < 7 else { return nil }
+        guard depth < 10 else { return nil }
         let mirror = Mirror(reflecting: value)
         for child in mirror.children {
             if child.label == "dcId" || child.label == "datacenterId" {
@@ -1504,6 +1505,29 @@ class TLParser: NSObject {
     /// name every container that carries one. Api types are enums wrapping a
     /// Cons_ object, so the array sits exactly two levels down.
     private static func noteUsersAnywhere(_ result: Any) {
+        if let users = result as? [Api.User] {
+            noteOwnUser(in: users)
+            notePeerNames(in: users)
+            return
+        }
+        if let chats = result as? [Api.Chat] {
+            noteChatNames(in: chats)
+            return
+        }
+        if let uf = result as? Api.users.UserFull,
+           case let .userFull(outer) = uf,
+           case let .userFull(full) = outer.fullUser {
+            for candidate in [full.profilePhoto, full.personalPhoto, full.fallbackPhoto] {
+                if case let .photo(p)? = candidate, p.dcId > 0 {
+                    mergePeerBatch([full.id: ["dcId": "\(p.dcId)"]])
+                    break
+                }
+            }
+            noteOwnUser(in: outer.users)
+            notePeerNames(in: outer.users)
+            noteChatNames(in: outer.chats)
+            return
+        }
         for child in Mirror(reflecting: result).children {
             if let users = child.value as? [Api.User] {
                 noteOwnUser(in: users)
@@ -2298,10 +2322,11 @@ class TLParser: NSObject {
         // still unknown, so it can be picked off a users vector. It stops
         // applying the moment the id is learned, which takes a few seconds.
         let isAntiRevoke = UserDefaults.standard.bool(forKey: "MxAntiRevoke")
+        let isShowPeerInfo = UserDefaults.standard.bool(forKey: "MxShowPeerInfo")
         guard isAntiSelfDestruct || isNoForwardsBypass || isAntiEditEnabled
                 || isCustomStarsEnabled || isAntiRevoke || !isOwnIdKnown
                 || isSensitiveContentEnabled || isBlockedChatsEnabled
-                || isProfileLogEnabled else { return nil }
+                || isProfileLogEnabled || isShowPeerInfo else { return nil }
         let buffer = Buffer(data: data as Data)
         let reader = BufferReader(buffer)
         guard let signature = reader.readInt32() else { return nil }

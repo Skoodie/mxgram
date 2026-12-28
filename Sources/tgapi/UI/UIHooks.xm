@@ -334,9 +334,26 @@ static void tryAttachMxGestureInView(UIView *view) {
     }
 }
 
+static UIWindow *mxActiveKeyWindow(void) {
+    UIWindow *fallback = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        BOOL isActive = (scene.activationState == UISceneActivationStateForegroundActive);
+        for (UIWindow *w in ws.windows) {
+            if (w.hidden || w.windowLevel != UIWindowLevelNormal) continue;
+            if (isActive && w.isKeyWindow) return w;
+            if (isActive && !fallback) fallback = w;
+            if (!fallback && w.rootViewController) fallback = w;
+        }
+    }
+    if (fallback) return fallback;
+    return nil;
+}
+
 static void tryAttachMxGesture(void) {
     if (_mxGestureAttached) return;
-    UIWindow *window = UIApplication.sharedApplication.keyWindow;
+    UIWindow *window = mxActiveKeyWindow();
     if (window) tryAttachMxGestureInView(window);
 }
 
@@ -1044,7 +1061,7 @@ void MxShowToast(NSString *text) {
         return;
     }
 
-    UIWindow *window = UIApplication.sharedApplication.keyWindow;
+    UIWindow *window = mxActiveKeyWindow();
     if (!window) return;
 
     UILabel *toast = [[UILabel alloc] init];
@@ -1120,19 +1137,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         dispatch_async(dispatch_get_main_queue(), ^{ MxShowDeleteBannerFromInfo(info); });
         return;
     }
-    UIWindow *window = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (scene.activationState == UISceneActivationStateForegroundActive &&
-                [scene isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                    if (w.isKeyWindow) { window = w; break; }
-                }
-                if (window) break;
-            }
-        }
-    }
-    if (!window) window = UIApplication.sharedApplication.keyWindow;
+    UIWindow *window = mxActiveKeyWindow();
     if (!window) return;
 
     UIView *old = [window viewWithTag:998877];
@@ -1294,21 +1299,7 @@ static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isExcept
 @end
 
 static UIViewController *mxTopViewController(void) {
-    UIWindow *win = nil;
-    UIWindow *fallback = nil;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (scene.activationState == UISceneActivationStateForegroundActive &&
-            [scene isKindOfClass:[UIWindowScene class]]) {
-            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                if (w.windowLevel == UIWindowLevelNormal && !w.hidden && w.rootViewController) {
-                    if (w.isKeyWindow) { win = w; break; }
-                    if (!fallback) fallback = w;
-                }
-            }
-        }
-        if (win) break;
-    }
-    if (!win) win = fallback ?: UIApplication.sharedApplication.keyWindow;
+    UIWindow *win = mxActiveKeyWindow();
     UIViewController *vc = win.rootViewController;
     while (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) {
         vc = vc.presentedViewController;
@@ -1357,7 +1348,11 @@ static UIViewController *mxTopViewController(void) {
     [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];
     if (username.length) [lines addObject:[NSString stringWithFormat:@"@%@", username]];
     if (regEst.length) [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Регистрация", @"Registered"), regEst]];
-    if (dcRegion.length) [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), dcRegion]];
+    if (dcRegion.length) {
+        [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), dcRegion]];
+    } else if (peerId.longLongValue > 0) {
+        [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), MxHookTxt(@"не определён (нет фото)", @"unknown (no photo)")]];
+    }
 
     UIViewController *presenter = mxTopViewController();
     if (!presenter) return;
@@ -1443,7 +1438,7 @@ static void mxDiagProfileNode(NSString *cls, long long peerId, ASDisplayNode *no
 }
 
 static UIView *mxProfileRootContainer(UIView *headerView) {
-    UIWindow *win = headerView.window ?: UIApplication.sharedApplication.keyWindow;
+    UIWindow *win = headerView.window ?: mxActiveKeyWindow();
     CGFloat minH = win ? (CGRectGetHeight(win.bounds) * 0.7) : 400.0;
     UIResponder *r = headerView.nextResponder;
     while (r) {
@@ -1471,25 +1466,54 @@ static const void *kMxScrolledHiddenKey = &kMxScrolledHiddenKey;
 static UIVisualEffect *mxCreateGlassEffect(void) {
     Class glassCls = NSClassFromString(@"UIGlassEffect");
     if (glassCls) {
-        // iOS 26 native Liquid Glass (style 1 = Clear, matches Telegram's translucent Edit pill)
-        SEL effSel = NSSelectorFromString(@"effectWithStyle:");
-        Method m = class_getClassMethod(glassCls, effSel);
+        // iOS 26/27 native Liquid Glass (style 1 = Clear, matches Telegram's translucent Edit pill)
         id eff = nil;
-        if (m) {
-            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(m))(glassCls, effSel, 1);
-        } else {
+        SEL classEffSel = NSSelectorFromString(@"effectWithStyle:");
+        Method cm = class_getClassMethod(glassCls, classEffSel);
+        if (cm) {
+            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 1);
+        }
+        if (!eff) {
+            SEL initEffSel = NSSelectorFromString(@"initWithStyle:");
+            Method im = class_getInstanceMethod(glassCls, initEffSel);
+            if (im) {
+                id raw = [glassCls alloc];
+                eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(im))(raw, initEffSel, 1);
+            }
+        }
+        if (!eff) {
             eff = [[glassCls alloc] init];
         }
         if (eff) {
             SEL intSel = NSSelectorFromString(@"setInteractive:");
-            Method im = class_getInstanceMethod(glassCls, intSel);
-            if (im) {
-                ((void (*)(id, SEL, BOOL))method_getImplementation(im))(eff, intSel, YES);
+            Method sm = class_getInstanceMethod(glassCls, intSel);
+            if (sm) {
+                ((void (*)(id, SEL, BOOL))method_getImplementation(sm))(eff, intSel, YES);
             }
             return (UIVisualEffect *)eff;
         }
     }
     return nil;
+}
+
+static void mxApplyCapsuleCorner(UIView *view, CGFloat height) {
+    Class cfgCls = NSClassFromString(@"UICornerConfiguration");
+    SEL capSel = NSSelectorFromString(@"capsuleConfiguration");
+    SEL setCfgSel = NSSelectorFromString(@"setCornerConfiguration:");
+    if (cfgCls && [view respondsToSelector:setCfgSel]) {
+        Method cm = class_getClassMethod(cfgCls, capSel);
+        if (cm) {
+            id capCfg = ((id (*)(id, SEL))method_getImplementation(cm))(cfgCls, capSel);
+            Method sm = class_getInstanceMethod([view class], setCfgSel);
+            if (capCfg && sm) {
+                ((void (*)(id, SEL, id))method_getImplementation(sm))(view, setCfgSel, capCfg);
+                view.clipsToBounds = NO;
+                return;
+            }
+        }
+    }
+    view.layer.cornerRadius = height / 2.0;
+    view.clipsToBounds = YES;
 }
 
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
@@ -1548,7 +1572,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         const CGFloat topStart = 54.0;
         const CGFloat rowGap = 8.0;
         const CGFloat rightMargin = 12.0;
-        UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
+        UIWindow *window = headerView.window ?: mxActiveKeyWindow();
         BOOL hideOnScroll = NO;
         NSNumber *scrollHidden = objc_getAssociatedObject(container, kMxScrolledHiddenKey);
         if (scrollHidden && scrollHidden.boolValue) {
@@ -1562,7 +1586,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             UIView *oldBlur = [btn viewWithTag:887766];
             if (oldBlur) {
                 oldBlur.frame = CGRectMake(0, 0, buttonW, buttonH);
-                oldBlur.layer.cornerRadius = buttonH / 2.0;
+                mxApplyCapsuleCorner(oldBlur, buttonH);
                 return;
             }
             UIVisualEffect *glass = mxCreateGlassEffect();
@@ -1571,8 +1595,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 blur.tag = 887766;
                 blur.frame = CGRectMake(0, 0, buttonW, buttonH);
                 blur.userInteractionEnabled = NO;
-                blur.layer.cornerRadius = buttonH / 2.0;
-                blur.clipsToBounds = YES;
+                mxApplyCapsuleCorner(blur, buttonH);
                 [btn insertSubview:blur atIndex:0];
                 [btn sendSubviewToBack:blur];
             } else {
@@ -1818,9 +1841,12 @@ static char kMxEditPeerKey;
                   style:UIAlertActionStyleCancel
                 handler:nil]];
 
-    UIWindow *window = UIApplication.sharedApplication.keyWindow;
-    UIViewController *top = window.rootViewController;
-    while (top.presentedViewController) top = top.presentedViewController;
+    UIViewController *top = mxTopViewController();
+    if (!top) return;
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = top.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
+    }
     [top presentViewController:sheet animated:YES completion:nil];
 }
 
