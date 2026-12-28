@@ -98,29 +98,19 @@ NSString *MxBundlePath(void) {
 // on, since MxLanguage is by definition unset the first time it appears.
 static NSString *MxLanguageMatchingDevice(void) {
   NSString *preferred = [NSLocale preferredLanguages].firstObject;
-  if (preferred.length == 0) return nil;
+  if (preferred.length == 0) return @"en";
   NSString *tag = [preferred lowercaseString];
-
-  // Chinese first: the script matters more than the region, and the region is
-  // not always there to read (zh-Hans, zh-Hant-TW, zh-HK).
-  if ([tag hasPrefix:@"zh"]) {
-    BOOL traditional = [tag containsString:@"hant"] || [tag containsString:@"tw"] ||
-                       [tag containsString:@"hk"] || [tag containsString:@"mo"];
-    return traditional ? @"tw" : @"cn";
-  }
-
-  // Everything else keys off the base subtag. Mx spells Vietnamese "vn", which
-  // is not the ISO code the system reports.
-  NSString *base = [tag componentsSeparatedByString:@"-"].firstObject;
-  if ([base isEqualToString:@"vi"]) return @"vn";
-  NSArray *shipped = @[ @"ar", @"ja", @"en", @"es", @"it", @"ru", @"fr" ];
-  return [shipped containsObject:base] ? base : nil;
+  return [tag hasPrefix:@"ru"] ? @"ru" : @"en";
 }
 
 - (void)loadDefault {
-  NSString *lang =
-      [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"]
-          ?: MxLanguageMatchingDevice() ?: @"en";
+  NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
+  NSString *lang = saved ?: MxLanguageMatchingDevice();
+  if (![lang isEqualToString:@"ru"] && ![lang isEqualToString:@"en"]) {
+    lang = @"en";
+    [[NSUserDefaults standardUserDefaults] setObject:@"en"
+                                              forKey:@"MxLanguage"];
+  }
 
   NSDictionary *dict = GetAllTranslations(lang);
   if (!dict || dict.count == 0) {

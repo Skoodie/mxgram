@@ -17,18 +17,10 @@
     self.initialLanguageCode = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"] ?: @"en";
     self.selectedLanguageCode = self.initialLanguageCode;
 
-    // Hardcoded full list if langs.json is completely unavailable
+    // Only English and Russian are shipped
     self.languages = @[
-        @{@"name": @"Arabic", @"code": @"ar", @"flag": @"🇸🇦"},
-        @{@"name": @"Chinese", @"code": @"cn", @"flag": @"🇨🇳"},
         @{@"name": @"English", @"code": @"en", @"flag": @"🇺🇸"},
-        @{@"name": @"French", @"code": @"fr", @"flag": @"🇫🇷"},
-        @{@"name": @"Italian", @"code": @"it", @"flag": @"🇮🇹"},
-        @{@"name": @"Japanese", @"code": @"ja", @"flag": @"🇯🇵"},
-        @{@"name": @"Russian", @"code": @"ru", @"flag": @"🇷🇺"},
-        @{@"name": @"Spanish", @"code": @"es", @"flag": @"🇪🇸"},
-        @{@"name": @"Taiwan", @"code": @"tw", @"flag": @"🇹🇼"},
-        @{@"name": @"Vietnamese", @"code": @"vn", @"flag": @"🇻🇳"}
+        @{@"name": @"Русский", @"code": @"ru", @"flag": @"🇷🇺"}
     ];
 
     self.title = [MxLocalization localizedStringForKey:@"LANGUAGE_SECTION_HEADER"] ?: @"Language";
@@ -43,10 +35,11 @@
 
     // Apply Button (Checkmark icon matching main menu)
     UIButton *applyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImage *applyImage = [UIImage systemImageNamed:@"checkmark"];
-    applyImage = [applyImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    applyButton.tintColor = [UIColor systemPinkColor];
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightSemibold];
+    UIImage *applyImage = [[UIImage systemImageNamed:@"checkmark" withConfiguration:cfg] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    applyButton.tintColor = [UIColor systemBlueColor];
     [applyButton setImage:applyImage forState:UIControlStateNormal];
+    [applyButton sizeToFit];
     [applyButton addTarget:self action:@selector(applyTapped) forControlEvents:UIControlEventTouchUpInside];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:applyButton];
 
@@ -132,7 +125,8 @@
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
 
-    UIAlertAction *restartAction = [UIAlertAction actionWithTitle:@"Restart"
+    NSString *restartTitle = [self.selectedLanguageCode isEqualToString:@"ru"] ? @"Перезапустить" : @"Restart";
+    UIAlertAction *restartAction = [UIAlertAction actionWithTitle:restartTitle
                                                             style:UIAlertActionStyleDestructive
                                                           handler:^(UIAlertAction *action) {
         [[NSUserDefaults standardUserDefaults] setObject:self.selectedLanguageCode forKey:@"MxLanguage"];

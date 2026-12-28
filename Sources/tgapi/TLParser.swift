@@ -94,6 +94,13 @@ class TLParser: NSObject {
         recordDeletedLogEntry(id: id, peer: peer)
     }
 
+    private static var isRu: Bool {
+        if let saved = UserDefaults.standard.string(forKey: "MxLanguage") {
+            return saved == "ru"
+        }
+        return Locale.preferredLanguages.first?.lowercased().hasPrefix("ru") == true
+    }
+
     private static let kDeletedLogKey = "MxDeletedMessagesLog"
     private static let kEditedLogKey = "MxEditedMessagesLog"
     private static let kSkipDeletedPeersKey = "MxSkipDeletedPeers"
@@ -162,7 +169,7 @@ class TLParser: NSObject {
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
         if !isDeletedScopeAllowed(peer: resolvedPeer) { return }
         if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) { return }
-        let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : "Личный чат")
+        let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : (isRu ? "Личный чат" : "Private chat"))
         let uname = info?["username"] ?? ""
         let peerName: String
         if !uname.isEmpty {
@@ -178,7 +185,7 @@ class TLParser: NSObject {
         } else {
             peerType = "private"
         }
-        let textValue = cachedText ?? "(медиа или текст не успел кэшироваться)"
+        let textValue = cachedText ?? (isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)")
         let entry: [String: Any] = [
             "id": id,
             "peer": resolvedPeer,
@@ -1519,9 +1526,9 @@ class TLParser: NSObject {
 
     private static func regionForDC(_ dc: Int) -> String {
         switch dc {
-        case 1, 3: return "DC \(dc) · Америка (Майами)"
-        case 2, 4: return "DC \(dc) · Европа / СНГ (Амстердам)"
-        case 5: return "DC 5 · Азия (Сингапур)"
+        case 1, 3: return isRu ? "DC \(dc) · Америка (Майами)" : "DC \(dc) · Americas (Miami)"
+        case 2, 4: return isRu ? "DC \(dc) · Европа / СНГ (Амстердам)" : "DC \(dc) · Europe (Amsterdam)"
+        case 5: return isRu ? "DC 5 · Азия (Сингапур)" : "DC 5 · Asia (Singapore)"
         default: return "DC \(dc)"
         }
     }
@@ -1594,15 +1601,19 @@ class TLParser: NSObject {
                     let oldPhoto = prev["photoId"] ?? ""
                     var diffs = [String]()
                     if oldName != item.name {
-                        diffs.append("Имя: \(oldName.isEmpty ? "—" : oldName) → \(item.name.isEmpty ? "—" : item.name)")
+                        let lbl = isRu ? "Имя" : "Name"
+                        diffs.append("\(lbl): \(oldName.isEmpty ? "—" : oldName) → \(item.name.isEmpty ? "—" : item.name)")
                     }
                     if oldUser != item.username {
                         let o = oldUser.isEmpty ? "—" : "@\(oldUser)"
                         let n = item.username.isEmpty ? "—" : "@\(item.username)"
-                        diffs.append("Юзернейм: \(o) → \(n)")
+                        let lbl = isRu ? "Юзернейм" : "Username"
+                        diffs.append("\(lbl): \(o) → \(n)")
                     }
                     if oldPhoto != item.photoId {
-                        diffs.append(item.photoId.isEmpty ? "Фото профиля удалено" : "Новое фото профиля")
+                        diffs.append(item.photoId.isEmpty
+                            ? (isRu ? "Фото профиля удалено" : "Profile photo removed")
+                            : (isRu ? "Новое фото профиля" : "New profile photo"))
                     }
                     if !diffs.isEmpty {
                         changes.insert([

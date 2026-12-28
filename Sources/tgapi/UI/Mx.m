@@ -825,42 +825,43 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (NSArray<NSDictionary *> *)allSearchableEntries {
   return @[
-    @{@"title": @"Режим невидимки (Ghost Mode)", @"sub": @"Главный тумблер режима невидимки", @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
-    @{@"title": @"Читать при ответе", @"sub": @"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
-    @{@"title": @"Голосовые без отметки", @"sub": @"Слушать голосовые и кружочки без отметки о прослушивании.", @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
+    @{@"title": MxTxt(@"Режим невидимки (Ghost Mode)", @"Ghost Mode"), @"sub": MxTxt(@"Главный тумблер режима невидимки", @"Master toggle for Ghost Mode"), @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
+    @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
+    @{@"title": MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed"), @"sub": MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played."), @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
     @{@"title": TGLoc(@"ANTI_REVOKE_TITLE"), @"sub": TGLoc(@"ANTI_REVOKE_SUBTITLE"), @"key": kAntiRevoke, @"icon": @"trash.slash.fill", @"color": [UIColor systemPinkColor]},
     @{@"title": TGLoc(@"ANTI_EDIT_TITLE"), @"sub": TGLoc(@"ANTI_EDIT_SUBTITLE"), @"key": kAntiEdit, @"icon": @"pencil.slash", @"color": [UIColor systemOrangeColor]},
     @{@"title": TGLoc(@"ANTI_AUTO_DELETE_TITLE"), @"sub": TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE"), @"key": kAntiAutoDelete, @"icon": @"clock.arrow.circlepath", @"color": [UIColor systemPurpleColor]},
     @{@"title": TGLoc(@"ANTI_SELF_DESTRUCT_TITLE"), @"sub": TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE"), @"key": kAntiSelfDestruct, @"icon": @"flame.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE"), @"sub": TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE"), @"key": kHideDisappearingLabel, @"icon": @"text.badge.xmark", @"color": [UIColor systemGrayColor]},
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
-    @{@"title": @"Пересылка без автора", @"sub": @"Убирать имя автора при пересылке сообщений и постов.", @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"sub": MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts."), @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
     @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
     @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать баннер с именем и текстом при удалении сообщения.", @"Shows a banner with the name and text when someone deletes a message."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"DISABLE_ALL_ADS_TITLE"), @"sub": TGLoc(@"DISABLE_ALL_ADS_SUBTITLE"), @"key": kDisableAllAds, @"icon": @"nosign", @"color": [UIColor systemRedColor]},
-    @{@"title": @"Показывать контент 18+", @"sub": @"Включает показ материалов деликатного характера на iOS.", @"key": kShowSensitiveContent, @"icon": @"eye.trianglebadge.exclamationmark", @"color": [UIColor systemPinkColor]},
-    @{@"title": @"Скрытые App Store чаты", @"sub": @"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
-    @{@"title": @"Скрыть панель историй", @"sub": @"Убирает полосу историй сверху списка чатов.", @"key": kHideStories, @"icon": @"eye.slash.circle.fill", @"color": [UIColor systemGrayColor]},
-    @{@"title": @"ID и год регистрации", @"sub": @"Добавляет кнопку # в профиле: копирование ID и примерный год создания.", @"key": kShowPeerInfo, @"icon": @"number", @"color": [UIColor systemBlueColor]},
-    @{@"title": @"Отслеживать профили", @"sub": @"Запоминать смену имени, @username и фото пользователей.", @"key": kProfileChangesLog, @"icon": @"person.text.rectangle.fill", @"color": [UIColor systemGreenColor]},
-    @{@"title": @"Журнал изменений профиля", @"sub": @"История смены имени, @username и фото", @"action": @"profileLog", @"icon": @"person.crop.circle.badge.clock", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Показывать контент 18+", @"Show 18+ Content"), @"sub": MxTxt(@"Включает показ материалов деликатного характера на iOS.", @"Enables sensitive content on iOS."), @"key": kShowSensitiveContent, @"icon": @"eye.trianglebadge.exclamationmark", @"color": [UIColor systemPinkColor]},
+    @{@"title": MxTxt(@"Скрытые App Store чаты", @"Show Blocked Chats"), @"sub": MxTxt(@"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"Opens channels and posts hidden by App Store rules."), @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
+    @{@"title": MxTxt(@"Скрыть панель историй", @"Hide Stories Bar"), @"sub": MxTxt(@"Убирает полосу историй сверху списка чатов.", @"Hide the stories strip at the top of the chat list."), @"key": kHideStories, @"icon": @"eye.slash.circle.fill", @"color": [UIColor systemGrayColor]},
+    @{@"title": MxTxt(@"ID и год регистрации", @"ID & Sign-up Year"), @"sub": MxTxt(@"Добавляет кнопку # в профиле: копирование ID и примерный год создания.", @"Adds # button in profiles: copy ID and estimated sign-up year."), @"key": kShowPeerInfo, @"icon": @"number", @"color": [UIColor systemBlueColor]},
+    @{@"title": MxTxt(@"Отслеживать профили", @"Track Profile Changes"), @"sub": MxTxt(@"Запоминать смену имени, @username и фото пользователей.", @"Record changes to users' name, @username, and photo."), @"key": kProfileChangesLog, @"icon": @"person.text.rectangle.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": MxTxt(@"Журнал изменений профиля", @"Profile Changes Log"), @"sub": MxTxt(@"История смены имени, @username и фото", @"Name, @username & photo change history"), @"action": @"profileLog", @"icon": @"person.crop.circle.badge.clock", @"color": [UIColor systemTealColor]},
     @{@"title": TGLoc(@"DOWNLOAD_BOOST_TITLE"), @"sub": [self downloadBoostSubtitle], @"action": @"downloadBoost", @"icon": @"arrow.down.circle.fill", @"color": [UIColor systemBlueColor]},
     @{@"title": TGLoc(@"VIDEO_TO_VOICE_TITLE"), @"sub": TGLoc(@"VIDEO_TO_VOICE_SUBTITLE"), @"key": kVideoToVoice, @"icon": @"waveform.circle.fill", @"color": [UIColor systemIndigoColor]},
-    @{@"title": @"Аудио как голосовое", @"sub": @"Отправлять аудиофайлы как голосовые сообщения.", @"key": kSendAsVoice, @"icon": @"mic.circle.fill", @"color": [UIColor systemPurpleColor]},
+    @{@"title": MxTxt(@"Аудио как голосовое", @"Send Audio as Voice"), @"sub": MxTxt(@"Отправлять аудиофайлы как голосовые сообщения.", @"Send picked audio files as voice messages."), @"key": kSendAsVoice, @"icon": @"mic.circle.fill", @"color": [UIColor systemPurpleColor]},
     @{@"title": TGLoc(@"CONFIRM_CALLS_TITLE"), @"sub": TGLoc(@"CONFIRM_CALLS_SUBTITLE"), @"key": kConfirmCalls, @"icon": @"phone.badge.checkmark", @"color": [UIColor systemGreenColor]},
     @{@"title": TGLoc(@"CUSTOM_STARS_TITLE"), @"sub": [self customStarsSubtitle], @"action": @"customStars", @"icon": @"star.fill", @"color": [UIColor systemYellowColor]},
     @{@"title": TGLoc(@"FIX_FILE_PICKER_TITLE"), @"sub": TGLoc(@"FIX_FILE_PICKER_SUBTITLE"), @"key": FILE_PICKER_FIX_KEY, @"icon": @"folder.fill.badge.gear", @"color": [UIColor systemBlueColor]},
     @{@"title": TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE"), @"sub": TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE"), @"action": @"clearCache", @"icon": @"trash.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"ENABLE_FAKE_LOCATION_TITLE"), @"sub": TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE"), @"key": FAKE_LOCATION_ENABLED_KEY, @"icon": @"location.fill", @"color": [UIColor systemOrangeColor]},
-    @{@"title": TGLoc(@"SELECT_FAKE_LOCATION_TITLE"), @"sub": @"Выбрать точку на карте", @"action": @"fakeLocation", @"icon": @"map.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": TGLoc(@"SELECT_FAKE_LOCATION_TITLE"), @"sub": MxTxt(@"Выбрать точку на карте", @"Pick a point on the map"), @"action": @"fakeLocation", @"icon": @"map.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": MxTxt(@"Журнал сообщений", @"Message Log"), @"sub": MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles"), @"action": @"deletedLog", @"icon": @"trash.circle.fill", @"color": [UIColor systemRedColor]},
     @{@"title": MxTxt(@"Где сохранять удалённые", @"Keep Deleted In"), @"sub": MxTxt(@"Личные чаты, группы и каналы", @"Private chats, groups & channels"), @"action": @"deletedScope", @"icon": @"line.3.horizontal.decrease.circle.fill", @"color": [UIColor systemPinkColor]},
-    @{@"title": @"Своё устройство", @"sub": @"Подмена названия устройства в сессиях", @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
-    @{@"title": @"Экспорт / Импорт настроек", @"sub": @"Перенести настройки через буфер обмена", @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
-    @{@"title": @"Проверка совместимости", @"sub": @"Проверка работы хуков Mx в этой версии Telegram.", @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
-    @{@"title": @"Чёрно-серые иконки", @"sub": @"Переключить стиль иконок: цветные или чёрно-серые.", @"key": kMonochromeIcons, @"icon": @"circle.lefthalf.filled", @"color": [UIColor systemGrayColor]},
-    @{@"title": @"Скрыть бейдж «Mx User»", @"sub": @"Убирает подпись Mx User в настройках и профиле.", @"key": kHideMxBadge, @"icon": @"tag.slash.fill", @"color": [UIColor systemGrayColor]},
-    @{@"title": @"Сменить язык", @"sub": @"Выбор языка интерфейса Mx", @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
+    @{@"title": MxTxt(@"Своё устройство", @"Custom Device Name"), @"sub": MxTxt(@"Подмена названия устройства в сессиях", @"Spoof device name in active sessions"), @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
+    @{@"title": MxTxt(@"Экспорт / Импорт настроек", @"Export / Import Settings"), @"sub": MxTxt(@"Перенести настройки через буфер обмена", @"Transfer settings via clipboard"), @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Сбросить все настройки", @"Reset All Settings"), @"sub": MxTxt(@"Вернуть все параметры Mx по умолчанию", @"Restore all Mx settings to defaults"), @"action": @"resetAll", @"icon": @"arrow.counterclockwise.circle.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": MxTxt(@"Проверка совместимости", @"Compatibility Check"), @"sub": MxTxt(@"Проверка работы хуков Mx в этой версии Telegram.", @"Check Mx hooks and live counters on this Telegram version."), @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": MxTxt(@"Чёрно-серые иконки", @"Monochrome Icons"), @"sub": MxTxt(@"Переключить стиль иконок: цветные или чёрно-серые.", @"Switch between colored and monochrome menu icons."), @"key": kMonochromeIcons, @"icon": @"circle.lefthalf.filled", @"color": [UIColor systemGrayColor]},
+    @{@"title": MxTxt(@"Скрыть бейдж «Mx User»", @"Hide «Mx User» Badge"), @"sub": MxTxt(@"Убирает подпись Mx User в настройках и профиле.", @"Hide the Mx User badge in settings and profile."), @"key": kHideMxBadge, @"icon": @"tag.slash.fill", @"color": [UIColor systemGrayColor]},
+    @{@"title": MxTxt(@"Сменить язык", @"Change Language"), @"sub": MxTxt(@"Выбор языка интерфейса Mx", @"Mx interface language"), @"action": @"language", @"icon": @"globe", @"color": [UIColor systemBlueColor]}
   ];
 }
 
@@ -1294,7 +1295,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case MEDIA:
     return 1 + (self.isMediaExpanded ? 5 : 0);
   case TOOLS:
-    return 2 + (self.isToolsExpanded ? 8 : 0);
+    return 2 + (self.isToolsExpanded ? 9 : 0);
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -1381,6 +1382,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                reuseIdentifier:@"normalCell"];
   }
   normalCell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium];
+  normalCell.textLabel.textColor = [UIColor labelColor];
   normalCell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
   normalCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
   normalCell.textLabel.numberOfLines = 0;
@@ -1799,7 +1801,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: инструменты", @"Details: Tools");
       cell.detailTextLabel.text = self.isToolsExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Файлы, локация, устройство, бэкап и иконки (8)", @"Files, location, device, backup & icons (8)");
+          : MxTxt(@"Файлы, локация, устройство, бэкап, иконки и сброс (9)", @"Files, location, device, backup, icons & reset (9)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       return cell;
     }
@@ -1893,6 +1895,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Экспорт / Импорт настроек", @"Export / Import Settings");
       cell.detailTextLabel.text = MxTxt(@"Сохранить или загрузить JSON через буфер обмена", @"Save or restore JSON via clipboard");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (tRow == 8) {
+      cell.imageView.image = mxBadgedIcon(@"arrow.counterclockwise.circle.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = MxTxt(@"Сбросить все настройки", @"Reset All Settings");
+      cell.detailTextLabel.text = MxTxt(@"Вернуть все параметры Mx по умолчанию", @"Restore all Mx settings to defaults");
+      cell.textLabel.textColor = [UIColor systemRedColor];
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
@@ -1948,6 +1956,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     else if ([act isEqualToString:@"deletedScope"]) [self showDeletedScopeSelector];
     else if ([act isEqualToString:@"fakeDevice"]) [self showFakeDevicePrompt];
     else if ([act isEqualToString:@"backupSettings"]) [self showSettingsBackupMenu];
+    else if ([act isEqualToString:@"resetAll"]) [self showResetAllSettingsPrompt];
     else if ([act isEqualToString:@"downloadBoost"]) [self showDownloadBoostSelector];
     else if ([act isEqualToString:@"customStars"]) [self showCustomStarsPrompt];
     else if ([act isEqualToString:@"clearCache"]) [self clearFilePickerFixCache];
@@ -2041,6 +2050,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       [self showFakeDevicePrompt];
     } else if (tRow == 5) {
       [self showSettingsBackupMenu];
+    } else if (tRow == 8) {
+      [self showResetAllSettingsPrompt];
     }
     return;
   }
@@ -2441,7 +2452,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [self.navigationController pushViewController:vc animated:YES];
   } else {
     vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:@"Закрыть"
+        initWithTitle:MxTxt(@"Закрыть", @"Close")
                 style:UIBarButtonItemStyleDone
                target:self
                action:@selector(mxDismissPresentedModal)];
@@ -2465,7 +2476,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [self.navigationController pushViewController:vc animated:YES];
   } else {
     vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:@"Закрыть"
+        initWithTitle:MxTxt(@"Закрыть", @"Close")
                 style:UIBarButtonItemStyleDone
                target:self
                action:@selector(mxDismissPresentedModal)];
@@ -2548,8 +2559,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       @"peerName": pName,
       @"timeStr": timeStr,
       @"subtitle": entry[@"detail"] ?: @"",
-      @"peer": entry[@"peerId"] ?: @0,
-      @"username": @""
+      @"peer": entry[@"id"] ?: @0,
+      @"username": entry[@"username"] ?: @""
     }];
   }
 
@@ -2654,8 +2665,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)showFakeDevicePrompt {
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
   UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Своё устройство"
-                       message:@"Введите модель устройства для списка «Активные сессии» (оставьте пустым для отключения). Нужен перезапуск."
+      alertControllerWithTitle:MxTxt(@"Своё устройство", @"Custom Device Name")
+                       message:MxTxt(@"Введите модель устройства для списка «Активные сессии» (оставьте пустым для отключения). Нужен перезапуск.", @"Enter a device model for Active Sessions (leave empty to disable). Restart required.")
                 preferredStyle:UIAlertControllerStyleAlert];
   [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
     field.placeholder = @"iPhone 17 Pro";
@@ -2689,15 +2700,54 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)showResetAllSettingsPrompt {
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:MxTxt(@"Сбросить все настройки?", @"Reset All Settings?")
+                       message:MxTxt(@"Все переключатели, исключения и параметры Mx будут сброшены к значениям по умолчанию. Журналы сообщений сохранятся.", @"All Mx toggles, exceptions, and options will be restored to defaults. Message logs will be kept.")
+                preferredStyle:UIAlertControllerStyleAlert];
+  __weak typeof(self) weakSelf = self;
+  [alert addAction:[UIAlertAction
+                       actionWithTitle:MxTxt(@"Сбросить", @"Reset")
+                                 style:UIAlertActionStyleDestructive
+                               handler:^(UIAlertAction *action) {
+                                 NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+                                 NSDictionary *all = [defaults dictionaryRepresentation];
+                                 NSSet *keep = [NSSet setWithArray:@[
+                                   @"MxProfileSnapshots", @"MxProfileChanges",
+                                   @"MxDeletedMessagesLog", @"MxEditedMessagesLog",
+                                   @"MxMsgSnapshots", @"MxDeletedMsgIds",
+                                   @"MxEditHistory", @"MxLanguage",
+                                   @"MxLastKnownUserId", @"MxWelcomeShown"
+                                 ]];
+                                 for (NSString *k in all) {
+                                   if (([k hasPrefix:@"Mx"] || [k hasPrefix:@"disable"]) && ![keep containsObject:k]) {
+                                     [defaults removeObjectForKey:k];
+                                   }
+                                 }
+                                 [defaults setBool:YES forKey:kConfirmCalls];
+                                 [defaults setBool:YES forKey:kHideMxBadge];
+                                 [defaults synchronize];
+                                 MxHapticMedium();
+                                 [weakSelf markPendingChanges];
+                                 [weakSelf rebuildSearchResults];
+                                 [weakSelf.tableView reloadData];
+                                 MxShowToast(MxTxt(@"Настройки сброшены", @"Settings reset"));
+                               }]];
+  [alert addAction:[UIAlertAction actionWithTitle:MxTxt(@"Отмена", @"Cancel")
+                                            style:UIAlertActionStyleCancel
+                                          handler:nil]];
+  [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)showSettingsBackupMenu {
   UIAlertController *sheet = [UIAlertController
-      alertControllerWithTitle:@"Экспорт / Импорт настроек"
-                       message:@"Настройки сохраняются в JSON через буфер обмена"
+      alertControllerWithTitle:MxTxt(@"Экспорт / Импорт настроек", @"Export / Import Settings")
+                       message:MxTxt(@"Настройки сохраняются в JSON через буфер обмена", @"Settings are saved as JSON via clipboard")
                 preferredStyle:UIAlertControllerStyleActionSheet];
   __weak typeof(self) weakSelf = self;
 
   [sheet addAction:[UIAlertAction
-                       actionWithTitle:@"Скопировать настройки (Экспорт)"
+                       actionWithTitle:MxTxt(@"Скопировать настройки (Экспорт)", @"Copy Settings (Export)")
                                  style:UIAlertActionStyleDefault
                                handler:^(UIAlertAction *action) {
                                  NSDictionary *all = [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
@@ -2720,18 +2770,19 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                  NSData *json = [NSJSONSerialization dataWithJSONObject:exp options:NSJSONWritingPrettyPrinted error:nil];
                                  if (json) {
                                    UIPasteboard.generalPasteboard.string = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+                                   MxShowToast(MxTxt(@"Настройки скопированы", @"Settings copied"));
                                  }
                                }]];
 
   [sheet addAction:[UIAlertAction
-                       actionWithTitle:@"Вставить из буфера (Импорт)"
+                       actionWithTitle:MxTxt(@"Вставить из буфера (Импорт)", @"Paste from Clipboard (Import)")
                                  style:UIAlertActionStyleDefault
                                handler:^(UIAlertAction *action) {
                                  NSString *raw = UIPasteboard.generalPasteboard.string;
                                  NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
                                  NSDictionary *dict = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
                                  if (![dict isKindOfClass:[NSDictionary class]]) {
-                                   UIAlertController *err = [UIAlertController alertControllerWithTitle:@"Ошибка" message:@"В буфере обмена нет корректного JSON с настройками Mx." preferredStyle:UIAlertControllerStyleAlert];
+                                   UIAlertController *err = [UIAlertController alertControllerWithTitle:MxTxt(@"Ошибка", @"Error") message:MxTxt(@"В буфере обмена нет корректного JSON с настройками Mx.", @"Clipboard does not contain valid Mx settings JSON.") preferredStyle:UIAlertControllerStyleAlert];
                                    [err addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
                                    [weakSelf presentViewController:err animated:YES completion:nil];
                                    return;
@@ -2743,8 +2794,10 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                    }
                                  }
                                  [defaults synchronize];
+                                 [weakSelf markPendingChanges];
                                  [weakSelf rebuildSearchResults];
                                  [weakSelf.tableView reloadData];
+                                 MxShowToast(MxTxt(@"Настройки импортированы", @"Settings imported"));
                                }]];
 
   [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];

@@ -568,6 +568,15 @@ void showUI() {
 // 
 
 
+static inline NSString *MxHookTxt(NSString *ru, NSString *en) {
+    NSString *lang = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
+    if (!lang.length) {
+        NSString *pref = [NSLocale preferredLanguages].firstObject;
+        lang = [[pref lowercaseString] hasPrefix:@"ru"] ? @"ru" : @"en";
+    }
+    return [lang isEqualToString:@"ru"] ? ru : en;
+}
+
 static void showWelcomeAlertIfNeeded() {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     if ([defaults boolForKey:@"MxWelcomeShown"]) return;
@@ -661,7 +670,7 @@ static void showWelcomeAlertIfNeeded() {
 
     UILabel *titleLbl = [[UILabel alloc] init];
     titleLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    titleLbl.text = @"Добро пожаловать в Mx";
+    titleLbl.text = MxHookTxt(@"Добро пожаловать в Mx", @"Welcome to Mx");
     titleLbl.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
     titleLbl.textColor = [UIColor labelColor];
     titleLbl.textAlignment = NSTextAlignmentCenter;
@@ -674,9 +683,9 @@ static void showWelcomeAlertIfNeeded() {
     [card addSubview:featuresStack];
 
     NSArray<NSArray *> *items = @[
-        @[@"theatermasks.fill", [UIColor systemIndigoColor], @"Режим невидимки и голосовые без отметки"],
-        @[@"trash.slash.fill", [UIColor systemPinkColor], @"Сохранение удалённых, редактирований и 18+"],
-        @[@"checkmark.shield.fill", [UIColor systemGreenColor], @"Встроенная проверка совместимости и журналы"]
+        @[@"theatermasks.fill", [UIColor systemIndigoColor], MxHookTxt(@"Режим невидимки и голосовые без отметки", @"Ghost Mode & unplayed voice notes")],
+        @[@"trash.slash.fill", [UIColor systemPinkColor], MxHookTxt(@"Сохранение удалённых, редактирований и 18+", @"Save deleted messages, edits & 18+ content")],
+        @[@"checkmark.shield.fill", [UIColor systemGreenColor], MxHookTxt(@"Встроенная проверка совместимости и журналы", @"Built-in compatibility check & message log")]
     ];
     NSMutableArray<UIView *> *rowViews = [NSMutableArray array];
     for (NSArray *it in items) {
@@ -724,7 +733,7 @@ static void showWelcomeAlertIfNeeded() {
 
     UIButton *startBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     startBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [startBtn setTitle:@"Начать" forState:UIControlStateNormal];
+    [startBtn setTitle:MxHookTxt(@"Начать", @"Get Started") forState:UIControlStateNormal];
     startBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     startBtn.backgroundColor = [UIColor systemBlueColor];
     [startBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
@@ -1153,7 +1162,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
 
     UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(52, 10, maxW - 64, 18)];
     titleLbl.text = [NSString stringWithFormat:@"%@ · %@", peerName,
-                     [[[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"] isEqualToString:@"en"] ? @"deleted" : @"удалено"];
+                     MxHookTxt(@"удалено", @"deleted")];
     titleLbl.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
     titleLbl.textColor = [UIColor labelColor];
     titleLbl.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -1341,31 +1350,31 @@ static UIViewController *mxTopViewController(void) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];
     if (username.length) [lines addObject:[NSString stringWithFormat:@"@%@", username]];
-    if (regEst.length) [lines addObject:[NSString stringWithFormat:@"Регистрация: %@", regEst]];
-    if (dcRegion.length) [lines addObject:[NSString stringWithFormat:@"Дата-центр: %@", dcRegion]];
+    if (regEst.length) [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Регистрация", @"Registered"), regEst]];
+    if (dcRegion.length) [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), dcRegion]];
 
     UIViewController *presenter = mxTopViewController();
     if (!presenter) return;
 
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:(name.length ? name : @"Профиль")
+        alertControllerWithTitle:(name.length ? name : MxHookTxt(@"Профиль", @"Profile"))
                          message:[lines componentsJoinedByString:@"\n"]
                   preferredStyle:UIAlertControllerStyleAlert];
 
-    [alert addAction:[UIAlertAction actionWithTitle:@"Скопировать ID"
+    [alert addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Скопировать ID", @"Copy ID")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction * _Nonnull action) {
         UIPasteboard.generalPasteboard.string = idStr;
-        MxShowToast(@"ID скопирован");
+        MxShowToast(MxHookTxt(@"ID скопирован", @"ID copied"));
     }]];
 
-    [alert addAction:[UIAlertAction actionWithTitle:@"Изменения профиля"
+    [alert addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Изменения профиля", @"Profile Changes")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction * _Nonnull action) {
         NSArray<NSDictionary *> *changes = [TLParser profileChangesForPeerId:peerId];
         NSMutableString *body = [NSMutableString string];
         if (changes.count == 0) {
-            [body appendString:@"Для этого профиля изменений пока не записано."];
+            [body appendString:MxHookTxt(@"Для этого профиля изменений пока не записано.", @"No changes recorded for this profile yet.")];
         } else {
             NSDateFormatter *df = [[NSDateFormatter alloc] init];
             df.dateStyle = NSDateFormatterShortStyle;
@@ -1378,7 +1387,7 @@ static UIViewController *mxTopViewController(void) {
             }
         }
         UIAlertController *logAlert = [UIAlertController
-            alertControllerWithTitle:@"Изменения профиля"
+            alertControllerWithTitle:MxHookTxt(@"Изменения профиля", @"Profile Changes")
                              message:body
                       preferredStyle:UIAlertControllerStyleAlert];
         [logAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
@@ -2082,14 +2091,14 @@ static Class mxChatControllerClass(void) {
             if (isCall || isVideo) {
                 UIViewController *rootVC = mxTopViewController();
                 if (rootVC) {
-                    NSString *confirmTitle = isVideo ? @"Video Call" : @"Call";
-                    NSString *alertTitle = isVideo ? @"Start Video Call?" : @"Start Call?";
+                    NSString *confirmTitle = isVideo ? MxHookTxt(@"Видеозвонок", @"Video Call") : MxHookTxt(@"Позвонить", @"Call");
+                    NSString *alertTitle = isVideo ? MxHookTxt(@"Начать видеозвонок?", @"Start Video Call?") : MxHookTxt(@"Начать звонок?", @"Start Call?");
                     
                     UIAlertController *alert = [UIAlertController alertControllerWithTitle:alertTitle
                                                                                    message:nil
                                                                             preferredStyle:UIAlertControllerStyleAlert];
                     
-                    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                    [alert addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Отмена", @"Cancel")
                                                              style:UIAlertActionStyleCancel
                                                            handler:nil]];
                     [alert addAction:[UIAlertAction actionWithTitle:confirmTitle
