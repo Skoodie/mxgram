@@ -126,10 +126,13 @@
                                                             preferredStyle:UIAlertControllerStyleAlert];
 
     NSString *restartTitle = [self.selectedLanguageCode isEqualToString:@"ru"] ? @"Перезапустить" : @"Restart";
+    __weak typeof(self) weakSelf = self;
     UIAlertAction *restartAction = [UIAlertAction actionWithTitle:restartTitle
                                                             style:UIAlertActionStyleDestructive
                                                           handler:^(UIAlertAction *action) {
-        [[NSUserDefaults standardUserDefaults] setObject:self.selectedLanguageCode forKey:@"MxLanguage"];
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [[NSUserDefaults standardUserDefaults] setObject:strongSelf.selectedLanguageCode forKey:@"MxLanguage"];
         [[NSUserDefaults standardUserDefaults] synchronize];
         
         [[UIApplication sharedApplication] performSelector:@selector(suspend)];
@@ -141,9 +144,11 @@
     UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:[MxLocalization localizedStringForKey:@"CANCEL"] ?: @"Cancel"
                                                            style:UIAlertActionStyleCancel
                                                          handler:^(UIAlertAction *action) {
-        self.selectedLanguageCode = self.initialLanguageCode;
-        [self.tableView reloadData];
-        [self dismissViewControllerAnimated:YES completion:nil];
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.selectedLanguageCode = strongSelf.initialLanguageCode;
+        [strongSelf.tableView reloadData];
+        [strongSelf dismissViewControllerAnimated:YES completion:nil];
     }];
 
     [alert addAction:restartAction];

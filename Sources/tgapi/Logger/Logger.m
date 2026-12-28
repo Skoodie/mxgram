@@ -9,9 +9,6 @@
 + (instancetype)bundleProxyForCurrentProcess;
 @end
 
-// Static queue for logging
-static dispatch_queue_t logQueue;
-
 // Static function to fetch App Group info
 static NSDictionary *getAppGroup() {
     static NSDictionary *cachedGroup = nil;
@@ -88,65 +85,108 @@ static NSString *logFilePath() {
     return path;
 }
 
-// Static logging function
-void customLog(NSString *format, ...) {
-	static dispatch_once_t token;
-	dispatch_once(&token, ^{
-		logQueue = dispatch_queue_create("com.mx.logs", DISPATCH_QUEUE_SERIAL);
-	});
-	
-	va_list args;
-	va_start(args, format);
-	NSString *formattedMessage = [[NSString alloc] initWithFormat:format arguments:args];
-	va_end(args);
+// Max size per log file before rotating (512 KB)
+static const unsigned long long kMxMaxLogBytes = 512ULL * 1024ULL;
 
-    // Also log to NSLog so it appears in Console.app
-    NSLog(@"%@", formattedMessage);
-		
-    dispatch_async(logQueue, ^{
-        // Format the log message
-        NSDate *currentDate = [NSDate date];
-        NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-        [dateFormatter setDateFormat:@"yyyy-MM-dd HH:mm:ss"];
-        NSString *dateString = [dateFormatter stringFromDate:currentDate];
-
-        NSString *logMessage = [NSString stringWithFormat:@"%@ - %@\n", dateString, formattedMessage];
-
-        // Write the log message to the file
-        NSFileHandle *fileHandle = [NSFileHandle fileHandleForWritingAtPath:logFilePath()];
-        if (fileHandle) {
-            [fileHandle seekToEndOfFile];
-            [fileHandle writeData:[logMessage dataUsingEncoding:NSUTF8StringEncoding]];
-            [fileHandle closeFile];
-        }
+static dispatch_queue_t mxLogQueue(void) {
+    static dispatch_queue_t queue = nil;
+    static dispatch_once_t token;
+    dispatch_once(&token, ^{
+        queue = dispatch_queue_create("com.mx.logs", DISPATCH_QUEUE_SERIAL);
     });
+    return queue;
 }
 
-void customLog2(NSString *format, ...) {
-    va_list args;
-    va_start(args, format);
-    NSString *formattedMessage = [[NSString alloc] initWithFormat:format arguments:args];
-    va_end(args);
+static NSString *debugLogFilePath(void) {
+    static NSString *path = nil;
+    static dispatch_once_t token;
+    dispatch_once(&token, ^{
+        path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_debug.txt"];
+    });
+    return path;
+}
 
-    NSDate *currentDate = [NSDate date];
-    NSDateFormatter *dateFormatter = [[NSDateFormatter alloc] init];
-    [dateFormatter setDateFormat:@"HH:mm:ss"];
-    NSString *dateString = [dateFormatter stringFromDate:currentDate];
-    NSString *logMessage = [NSString stringWithFormat:@"%@ %@\n", dateString, formattedMessage];
-    NSData *logData = [logMessage dataUsingEncoding:NSUTF8StringEncoding];
+// Must only be called on mxLogQueue().
+static void mxAppendLineToPath(NSString *path, NSString *line) {
+    if (!path || !line) return;
+    NSData *logData = [line dataUsingEncoding:NSUTF8StringEncoding];
+    if (!logData || logData.length == 0) return;
 
-    // Always write to Documents — works on non-jb sideload without app group
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_debug.txt"];
     NSFileManager *fm = [NSFileManager defaultManager];
     if (![fm fileExistsAtPath:path]) {
         [fm createFileAtPath:path contents:nil attributes:nil];
+    } else {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        unsigned long long fileSize = [attrs fileSize];
+        if (fileSize + logData.length > kMxMaxLogBytes) {
+            // Keep the last ~128 KB so recent diagnostics survive rotation.
+            NSData *existing = [NSData dataWithContentsOfFile:path];
+            NSUInteger keep = 128 * 1024;
+            if (existing && existing.length > keep) {
+                NSData *tail = [existing subdataWithRange:NSMakeRange(existing.length - keep, keep)];
+                NSMutableData *rotated = [NSMutableData dataWithCapacity:tail.length + logData.length + 32];
+                NSData *marker = [@"--- [Mx log rotated] ---\n" dataUsingEncoding:NSUTF8StringEncoding];
+                [rotated appendData:marker];
+                [rotated appendData:tail];
+                [rotated appendData:logData];
+                [rotated writeToFile:path atomically:YES];
+                return;
+            }
+            [logData writeToFile:path atomically:YES];
+            return;
+        }
     }
+
     NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
     if (fh) {
         [fh seekToEndOfFile];
         [fh writeData:logData];
         [fh closeFile];
     }
+}
+
+// Static logging function
+void customLog(NSString *format, ...) {
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) return;
+
+    va_list args;
+    va_start(args, format);
+    NSString *formattedMessage = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+
+    // Also log to NSLog so it appears in Console.app
+    NSLog(@"%@", formattedMessage);
+
+    NSDate *now = [NSDate date];
+    dispatch_async(mxLogQueue(), ^{
+        static NSDateFormatter *df = nil;
+        if (!df) {
+            df = [[NSDateFormatter alloc] init];
+            [df setDateFormat:@"yyyy-MM-dd HH:mm:ss"];
+        }
+        NSString *logMessage = [NSString stringWithFormat:@"%@ - %@\n", [df stringFromDate:now], formattedMessage];
+        mxAppendLineToPath(logFilePath(), logMessage);
+    });
+}
+
+void customLog2(NSString *format, ...) {
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) return;
+
+    va_list args;
+    va_start(args, format);
+    NSString *formattedMessage = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+
+    NSDate *now = [NSDate date];
+    dispatch_async(mxLogQueue(), ^{
+        static NSDateFormatter *df = nil;
+        if (!df) {
+            df = [[NSDateFormatter alloc] init];
+            [df setDateFormat:@"HH:mm:ss"];
+        }
+        NSString *logMessage = [NSString stringWithFormat:@"%@ %@\n", [df stringFromDate:now], formattedMessage];
+        mxAppendLineToPath(debugLogFilePath(), logMessage);
+    });
 }
 
 NSData *decompressGzip(const void *input, size_t inputLen) {

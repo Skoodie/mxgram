@@ -1,14 +1,55 @@
 #import "Headers.h"
 #import "GhostExceptions.h"
+#include <stdatomic.h>
+
+static NSData *mxAffectedMessagesEmpty(void) {
+    static NSData *data = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint8_t bytes[] = {0x85, 0x91, 0xD1, 0x84, 0, 0, 0, 0, 0, 0, 0, 0};
+        data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    });
+    return data;
+}
+
+static NSData *mxEmptyVector(void) {
+    static NSData *data = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint8_t bytes[] = {0x15, 0xC4, 0xB5, 0x1C, 0, 0, 0, 0};
+        data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    });
+    return data;
+}
+
+static NSData *mxEmptySponsored(void) {
+    static NSData *data = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint8_t bytes[] = {0x0F, 0x49, 0x39, 0x18};
+        data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    });
+    return data;
+}
 
 NSData *boolTrue() {
-    uint8_t bytes[] = {0xB5, 0x75, 0x72, 0x99}; // boolTrue#997275b5
-    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    static NSData *data = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint8_t bytes[] = {0xB5, 0x75, 0x72, 0x99}; // boolTrue#997275b5
+        data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    });
+    return data;
 }
 
 NSData *boolFalse() {
-    uint8_t bytes[] = {0x37, 0x97, 0x79, 0xBC}; // boolFalse#bc799737
-    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    static NSData *data = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        uint8_t bytes[] = {0x37, 0x97, 0x79, 0xBC}; // boolFalse#bc799737
+        data = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    });
+    return data;
 }
 
 // Handlers
@@ -107,10 +148,13 @@ static BOOL isGhostException(int64_t userId) {
 }
 
 void handleSetTyping(MTRequest *request, NSData *payload) {
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) return;
-	
+	if (!payload || payload.length < 12) return;
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if (![defaults boolForKey:kGhostModeEnabled]) return;
+
 	int offset = 0;
 	offset += 4; // Skip First 4 Bytes of constructor id;
+	if ((NSUInteger)offset + 4 > payload.length) return;
 	int32_t flags = 0;
 	[payload getBytes:&flags range:NSMakeRange(offset, 4)];
 	offset += 4;
@@ -126,11 +170,11 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 	if ((flags & (1 << 0)) != 0) {
 		offset += 4; // Topic id
 	}
-	
+
+	if (offset < 0 || (NSUInteger)offset + 4 > payload.length) return;
 	int32_t actionID = 0;
 	[payload getBytes:&actionID range:NSMakeRange(offset, 4)];
-	
-	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
 	bool shouldBlockAction = false;
 	
 	//customLog(@"Handle Set Typing action : %d actionData:%@", actionID, [payload description]);
@@ -215,7 +259,9 @@ void mxMarkPeerReplied(NSData *payload) {
 }
 
 void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) return;
+	if (!payload || payload.length < 4) return;
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if (![defaults boolForKey:kGhostModeEnabled]) return;
 
 	// messages.readHistory#0e306d3a peer:InputPeer max_id:int
 	// Ghost Exception: this peer keeps getting your real read receipts.
@@ -225,7 +271,7 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
 	mxDiag("readHistory peer=%lld", peerUserId);
 	if (isGhostException(peerUserId)) return;
 
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kReadOnReply] && peerUserId != 0) {
+	if ([defaults boolForKey:kReadOnReply] && peerUserId != 0) {
 		NSMutableSet *set = sRepliedPeers();
 		BOOL replied = NO;
 		@synchronized(set) {
@@ -237,47 +283,29 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload) {
 		if (replied) return;
 	}
 
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableMessageReadReceipt]) {
-		
-		 uint8_t header[] = {0x85, 0x91, 0xD1, 0x84}; // messages.affectedMessages#84d19185
-		 int32_t pts = 0;
-		 int32_t pts_count = 0;
-		 
-		 NSMutableData *data = [NSMutableData data];
-		 [data appendBytes:&header length:sizeof(header)];
-		 [data appendBytes:&pts length:sizeof(pts)];
-		 [data appendBytes:&pts_count length:sizeof(pts_count)];
-	
-		request.fakeData = data;
+	if ([defaults boolForKey:kDisableMessageReadReceipt]) {
+		request.fakeData = mxAffectedMessagesEmpty();
 	}
 }
 
 void handleStoriesReadReceipt(MTRequest *request, NSData *payload) {
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) return;
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableStoriesReadReceipt]) {
-		
-		uint8_t vectorID[] = {0x15, 0xC4, 0xB5, 0x1C}; // vector#1cb5c415
-		int32_t count = 0;  
-		
-		NSMutableData *data = [NSMutableData data];
-		[data appendBytes:&vectorID length:sizeof(vectorID)];
-		[data appendBytes:&count length:sizeof(count)];
-	
-		request.fakeData = data;
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if (![defaults boolForKey:kGhostModeEnabled]) return;
+	if ([defaults boolForKey:kDisableStoriesReadReceipt]) {
+		request.fakeData = mxEmptyVector();
 	}
 }
 
 void handleGetSponsoredMessages(MTRequest *request, NSData *payload) {
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableAllAds]) {
-		
-		uint8_t header[] = {0x0F, 0X49, 0X39, 0X18}; // messages.sponsoredMessagesEmpty#1839490f
-		request.fakeData = [NSData dataWithBytes:header length:sizeof(header)];
+		request.fakeData = mxEmptySponsored();
 	}
 }
 
 void handleChannelsReadReceipt(MTRequest *request, NSData *payload) {
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) return;
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableMessageReadReceipt]) {
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if (![defaults boolForKey:kGhostModeEnabled]) return;
+	if ([defaults boolForKey:kDisableMessageReadReceipt]) {
 		request.fakeData = boolTrue();
 	}
 }
@@ -293,26 +321,17 @@ void handleSendScreenshotNotification(MTRequest *request, NSData *payload) {
 // Blocking it prevents the server from starting the deletion timer.
 // The media can be viewed locally without triggering server-side expiry.
 void handleReadMessageContents(MTRequest *request, NSData *payload) {
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kAntiSelfDestruct] ||
-	    [[NSUserDefaults standardUserDefaults] boolForKey:kKeepVoiceUnplayed]) {
-		// Return a fake messages.affectedMessages with pts=0, pts_count=0
-		// so the client thinks the request succeeded but nothing actually happens
-		uint8_t header[] = {0x85, 0x91, 0xD1, 0x84}; // messages.affectedMessages#84d19185
-		int32_t pts = 0;
-		int32_t pts_count = 0;
-
-		NSMutableData *data = [NSMutableData data];
-		[data appendBytes:&header length:sizeof(header)];
-		[data appendBytes:&pts length:sizeof(pts)];
-		[data appendBytes:&pts_count length:sizeof(pts_count)];
-
-		request.fakeData = data;
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if ([defaults boolForKey:kAntiSelfDestruct] ||
+	    [defaults boolForKey:kKeepVoiceUnplayed]) {
+		request.fakeData = mxAffectedMessagesEmpty();
 	}
 }
 
 void handleChannelsReadMessageContents(MTRequest *request, NSData *payload) {
-	if ([[NSUserDefaults standardUserDefaults] boolForKey:kAntiSelfDestruct] ||
-	    [[NSUserDefaults standardUserDefaults] boolForKey:kKeepVoiceUnplayed]) {
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	if ([defaults boolForKey:kAntiSelfDestruct] ||
+	    [defaults boolForKey:kKeepVoiceUnplayed]) {
 		request.fakeData = boolTrue();
 	}
 }

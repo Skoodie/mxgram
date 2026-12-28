@@ -1,4 +1,5 @@
 #import "Headers.h"
+#import <os/lock.h>
 #include <stdatomic.h>
 #include <zlib.h>
 
@@ -6,25 +7,53 @@ static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
 static atomic_int_fast64_t sMxVoiceBlockedCount = 0;
 static atomic_int_fast64_t sMxParsedRespCount = 0;
-static NSMutableArray<NSString *> *sRecentFids = nil;
+
+// Fixed-size ring buffer so recording recent function IDs allocates zero objects
+// on the network hot path. Formatted to NSString only when the Mx menu reads it.
+static os_unfair_lock sRecentFidsLock = OS_UNFAIR_LOCK_INIT;
+static int32_t sRecentFidsBuf[40];
+static NSUInteger sRecentFidsCount = 0;
 
 static void mxRecordFunctionID(int32_t fid) {
   if (fid == kUploadGetFile || fid == kUploadGetCdnFile) return;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{ sRecentFids = [NSMutableArray array]; });
-  NSString *entry = [NSString stringWithFormat:@"%d (0x%08x)", fid, (uint32_t)fid];
-  @synchronized(sRecentFids) {
-    [sRecentFids removeObject:entry];
-    [sRecentFids insertObject:entry atIndex:0];
-    if (sRecentFids.count > 40) [sRecentFids removeLastObject];
+  os_unfair_lock_lock(&sRecentFidsLock);
+  NSUInteger found = NSNotFound;
+  for (NSUInteger i = 0; i < sRecentFidsCount; i++) {
+    if (sRecentFidsBuf[i] == fid) {
+      found = i;
+      break;
+    }
   }
+  if (found != NSNotFound) {
+    for (NSUInteger i = found; i > 0; i--) {
+      sRecentFidsBuf[i] = sRecentFidsBuf[i - 1];
+    }
+    sRecentFidsBuf[0] = fid;
+  } else {
+    NSUInteger moveCount = (sRecentFidsCount < 40) ? sRecentFidsCount : 39;
+    for (NSUInteger i = moveCount; i > 0; i--) {
+      sRecentFidsBuf[i] = sRecentFidsBuf[i - 1];
+    }
+    sRecentFidsBuf[0] = fid;
+    if (sRecentFidsCount < 40) sRecentFidsCount++;
+  }
+  os_unfair_lock_unlock(&sRecentFidsLock);
 }
 
 NSString *mxRecentFunctionIDs(void) {
-  if (!sRecentFids) return @"нет";
-  @synchronized(sRecentFids) {
-    return sRecentFids.count ? [sRecentFids componentsJoinedByString:@", "] : @"нет";
+  int32_t snapshot[40];
+  NSUInteger count = 0;
+  os_unfair_lock_lock(&sRecentFidsLock);
+  count = sRecentFidsCount;
+  if (count > 0) memcpy(snapshot, sRecentFidsBuf, count * sizeof(int32_t));
+  os_unfair_lock_unlock(&sRecentFidsLock);
+  if (count == 0) return @"нет";
+  NSMutableArray<NSString *> *items = [NSMutableArray arrayWithCapacity:count];
+  for (NSUInteger i = 0; i < count; i++) {
+    int32_t fid = snapshot[i];
+    [items addObject:[NSString stringWithFormat:@"%d (0x%08x)", fid, (uint32_t)fid]];
   }
+  return [items componentsJoinedByString:@", "];
 }
 
 NSInteger mxNetworkRequestsCount(void) {
@@ -45,42 +74,49 @@ static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
                                  BOOL antiSelfDestruct);
 static NSData *mxDecompressIfGzip(NSData *data);
 
-// YES when any feature needs server responses rewritten before Telegram parses
-// them.
-//
-// Every one of these routes through TLParser.stripAntiSelfDestruct, so the check
-// has to list them all: gating on a single feature leaves the others switched on
-// in the UI but never actually invoked.
-static BOOL mxNeedsResponsePatching(void) {
-  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-  // Which account this is running as is learned from the `self` flag on a users
-  // vector, and that vector only reaches TLParser through this hook. With every
-  // feature switched off the hook was never installed, so the id stayed unknown
-  // for the whole session — and the one thing that needs it, hiding the Ghost
-  // Exception button on your own profile, silently compared against nothing.
-  //
-  // Self-limiting: the first users vector settles it and this term goes false.
-  if ([defaults integerForKey:@"MxLastKnownUserId"] == 0) {
-    return YES;
-  }
-  return [defaults boolForKey:kDisableForwardRestriction] ||
-         [defaults boolForKey:kAntiSelfDestruct] ||
-         [defaults boolForKey:kAntiAutoDelete] ||
-         [defaults boolForKey:kAntiEdit] ||
-         [defaults boolForKey:kAntiRevoke] ||
-         [defaults boolForKey:kShowSensitiveContent] ||
-         [defaults boolForKey:kShowBlockedChats] ||
-         [defaults boolForKey:kHideStories] ||
-         [defaults boolForKey:kCustomStarsEnabled] ||
-         [defaults boolForKey:kProfileChangesLog];
-}
-
 static atomic_bool sMxDisableScreenshot = false;
-static atomic_bool sMxIsAppEx = false;
+static atomic_bool sMxForwardDropAuthor = false;
+static atomic_bool sMxFakeDeviceEnabled = false;
+static atomic_bool sMxDisableForwardRestriction = false;
+static atomic_bool sMxAntiRevokeAny = false;
+static atomic_bool sMxAntiSelfDestruct = false;
+static atomic_bool sMxNeedsPatching = false;
+static atomic_bool sMxUserIdUnknown = true;
 
 static void mxRefreshHooksPrefs(void) {
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-  atomic_store(&sMxDisableScreenshot, [defaults boolForKey:kDisableScreenshotNotification]);
+  BOOL disableShot = [defaults boolForKey:kDisableScreenshotNotification];
+  BOOL dropAuthor = [defaults boolForKey:kForwardDropAuthor];
+  BOOL fakeDev = [defaults boolForKey:kFakeDeviceEnabled];
+  BOOL noFwd = [defaults boolForKey:kDisableForwardRestriction];
+  BOOL antiSD = [defaults boolForKey:kAntiSelfDestruct];
+  BOOL antiAuto = [defaults boolForKey:kAntiAutoDelete];
+  BOOL antiEdit = [defaults boolForKey:kAntiEdit];
+  BOOL antiRev = [defaults boolForKey:kAntiRevoke];
+  BOOL show18 = [defaults boolForKey:kShowSensitiveContent];
+  BOOL showBlocked = [defaults boolForKey:kShowBlockedChats];
+  BOOL hideStories = [defaults boolForKey:kHideStories];
+  BOOL customStars = [defaults boolForKey:kCustomStarsEnabled];
+  BOOL profileLog = [defaults boolForKey:kProfileChangesLog];
+  BOOL userIdUnknown = ([defaults integerForKey:@"MxLastKnownUserId"] == 0);
+
+  atomic_store(&sMxDisableScreenshot, disableShot);
+  atomic_store(&sMxForwardDropAuthor, dropAuthor);
+  atomic_store(&sMxFakeDeviceEnabled, fakeDev);
+  atomic_store(&sMxDisableForwardRestriction, noFwd);
+  atomic_store(&sMxAntiRevokeAny, antiRev || antiAuto);
+  atomic_store(&sMxAntiSelfDestruct, antiSD);
+  atomic_store(&sMxUserIdUnknown, userIdUnknown);
+  atomic_store(&sMxNeedsPatching,
+               userIdUnknown || noFwd || antiSD || antiAuto || antiEdit ||
+               antiRev || show18 || showBlocked || hideStories || customStars ||
+               profileLog);
+}
+
+// YES when any feature needs server responses rewritten before Telegram parses
+// them.
+static inline BOOL mxNeedsResponsePatching(void) {
+  return atomic_load(&sMxNeedsPatching) || atomic_load(&sMxUserIdUnknown);
 }
 
 #define kChannelsReadHistory -871347913
@@ -109,7 +145,7 @@ static void mxRefreshHooksPrefs(void) {
   }
 
   if (functionID == kMessagesForwardMessages &&
-      [[NSUserDefaults standardUserDefaults] boolForKey:kForwardDropAuthor] &&
+      atomic_load(&sMxForwardDropAuthor) &&
       payload.length >= 8) {
     NSMutableData *mut = [payload mutableCopy];
     int32_t flags = 0;
@@ -121,7 +157,7 @@ static void mxRefreshHooksPrefs(void) {
 
   // Fake Device Name: invokeWithLayer#da9b0d0d (-627372787) -> initConnection#c1cd5ea9 (-1043505495)
   if (functionID == -627372787 &&
-      [[NSUserDefaults standardUserDefaults] boolForKey:kFakeDeviceEnabled] &&
+      atomic_load(&sMxFakeDeviceEnabled) &&
       payload.length > 24) {
     NSString *fakeDev = [[NSUserDefaults standardUserDefaults] stringForKey:kFakeDeviceName];
     if (fakeDev.length > 0 && fakeDev.length < 200) {
@@ -166,26 +202,6 @@ static void mxRefreshHooksPrefs(void) {
     }
   }
 
-  id (^hooked_block)(NSData *) = ^(NSData *inputData) {
-    NSData *uncompressed = mxDecompressIfGzip(inputData) ?: inputData;
-    NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
-    NSData *parsed =
-        [TLParser handleResponse:uncompressed functionID:functionIDNumber];
-    atomic_fetch_add(&sMxParsedRespCount, 1);
-    NSData *toUse = parsed ?: uncompressed;
-
-    // Strip noforwards from request responses (messages.getHistory, etc.)
-    // so the save/forward button appears for newly fetched restricted messages.
-    if ([[NSUserDefaults standardUserDefaults]
-            boolForKey:kDisableForwardRestriction]) {
-      NSData *cleared = neutralizePayload(toUse, NO, NO);
-      if (cleared)
-        toUse = cleared;
-    }
-
-    return responseParser(toUse);
-  };
-
   switch (functionID) {
   case kAccountUpdateOnlineStatus:
     handleOnlineStatus(self, payload);
@@ -221,7 +237,28 @@ static void mxRefreshHooksPrefs(void) {
     break;
   }
 
-  if (mxNeedsResponsePatching()) {
+  // Skip wrapping responses for raw file downloads (upload.getFile / upload.getCdnFile)
+  // and whenever no response-patching feature is enabled.
+  BOOL isFileDownload = (functionID == kUploadGetFile || functionID == kUploadGetCdnFile);
+  if (!isFileDownload && responseParser && mxNeedsResponsePatching()) {
+    id (^hooked_block)(NSData *) = ^(NSData *inputData) {
+      NSData *uncompressed = mxDecompressIfGzip(inputData) ?: inputData;
+      NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
+      NSData *parsed =
+          [TLParser handleResponse:uncompressed functionID:functionIDNumber];
+      atomic_fetch_add(&sMxParsedRespCount, 1);
+      NSData *toUse = parsed ?: uncompressed;
+
+      // Strip noforwards from request responses (messages.getHistory, etc.)
+      // so the save/forward button appears for newly fetched restricted messages.
+      if (atomic_load(&sMxDisableForwardRestriction)) {
+        NSData *cleared = neutralizePayload(toUse, NO, NO);
+        if (cleared)
+          toUse = cleared;
+      }
+
+      return responseParser(toUse);
+    };
     %orig(payload, metadata, shortMetadata, hooked_block);
   } else {
     %orig(payload, metadata, shortMetadata, responseParser);
@@ -298,8 +335,7 @@ static void mxRefreshHooksPrefs(void) {
         %hook UITextField
 
     - (void)setSecureTextEntry : (BOOL)enabled {
-  if (enabled && [[NSUserDefaults standardUserDefaults]
-                     boolForKey:kDisableScreenshotNotification]) {
+  if (enabled && atomic_load(&sMxDisableScreenshot)) {
     %orig(NO);
     return;
   }
@@ -440,13 +476,15 @@ static NSData *mxDecompressIfGzip(NSData *data) {
   if (data.length < 16)
     return nil;
 
-  BOOL modified = NO;
-  NSMutableData *mData = [NSMutableData dataWithData:data];
-  uint8_t *bytes = (uint8_t *)mData.mutableBytes;
-  NSUInteger len = mData.length;
+  // Fast exit: neither flag active, nothing to neutralize here.
+  if (!antiRevoke && !antiSelfDestruct)
+    return nil;
+
+  const uint8_t *roBytes = (const uint8_t *)data.bytes;
+  NSUInteger len = data.length;
 
   int32_t top_w = 0;
-  memcpy(&top_w, bytes, 4);
+  memcpy(&top_w, roBytes, 4);
   // DO NOT scan file blobs (upload.file, upload.cdnFile, etc.) to prevent false
   // positives in binary media.
   if (top_w == 157948117 || top_w == -242427324 || top_w == -1449145777 ||
@@ -454,46 +492,51 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     return nil;
   }
 
+  // Only allocate a mutable copy lazily when a deletion ID actually needs zeroing.
+  NSMutableData *mData = nil;
+  uint8_t *bytes = NULL;
+  BOOL modified = NO;
+
   for (NSUInteger i = 0; i + 8 <= len; i += 4) {
     int32_t w = 0;
-    memcpy(&w, bytes + i, 4);
+    memcpy(&w, roBytes + i, 4);
 
     // 1. Anti-Revoke & Anti-Self-Destruct: updateDeleteMessages#A20DB0E5
     // Layout: [ctor:4][vecCtor:4][count
-    // N:4][id1:4]...[idN:4][pts:4][ptsCount:4] Fix: zero ALL message IDs (keep
-    // count=N, pts, ptsCount intact). Telegram processes "delete messages
-    // [0,0,...]" — ID 0 never exists → no-op. TL structure is completely
-    // preserved, no parse failure, no re-fetch.
-    if ((antiRevoke || antiSelfDestruct) && w == kUpdateDeleteMessages &&
-        i + 12 <= len) {
+    // N:4][id1:4]...[idN:4][pts:4][ptsCount:4]
+    if (w == kUpdateDeleteMessages && i + 12 <= len) {
       int32_t vec = 0;
-      memcpy(&vec, bytes + i + 4, 4);
+      memcpy(&vec, roBytes + i + 4, 4);
       if (vec == kVectorConstructor) {
         int32_t count = 0;
-        memcpy(&count, bytes + i + 8, 4);
+        memcpy(&count, roBytes + i + 8, 4);
         if (count > 0 && count <= 65536) {
           NSUInteger idsEnd = i + 12 + (NSUInteger)count * 4;
           if (idsEnd <= len) {
-            NSMutableArray *deletedIdsArr = [NSMutableArray array];
-            // Save original IDs so the bubble can draw its trash icon on the
-            // next load.
-            // updateDeleteMessages carries no peer, and needs none: it covers
-            // private chats and basic groups, whose ids all come from one
-            // per-account sequence. 0 is the key for that sequence.
+            NSMutableArray *deletedIdsArr = nil;
             Class tlParser = NSClassFromString(@"TLParser");
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
-              memcpy(&origId, bytes + i + 12 + k * 4, 4);
+              memcpy(&origId, roBytes + i + 12 + k * 4, 4);
               BOOL keep = [tlParser shouldKeepDeletedId:origId peer:0];
               if (!keep) continue;
               [tlParser addDeletedId:origId peer:0];
               if (antiRevoke) {
+                if (!mData) {
+                  mData = [NSMutableData dataWithData:data];
+                  bytes = (uint8_t *)mData.mutableBytes;
+                }
+                if (!deletedIdsArr) deletedIdsArr = [NSMutableArray array];
                 [deletedIdsArr addObject:@(origId)];
                 int32_t zero = 0;
                 memcpy(bytes + i + 12 + k * 4, &zero, 4);
                 modified = YES;
               } else if (antiSelfDestruct &&
                          [tlParser isMessageSelfDestructing:@(origId)]) {
+                if (!mData) {
+                  mData = [NSMutableData dataWithData:data];
+                  bytes = (uint8_t *)mData.mutableBytes;
+                }
                 int32_t zero = 0;
                 memcpy(bytes + i + 12 + k * 4, &zero, 4);
                 modified = YES;
@@ -514,37 +557,42 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // Anti-Revoke & Anti-Self-Destruct: updateDeleteChannelMessages#C32D5B12
     // Layout: [ctor:4][channelId:8][vecCtor:4][count
     // N:4][ids][pts:4][ptsCount:4]
-    else if ((antiRevoke || antiSelfDestruct) &&
-             w == kUpdateDeleteChannelMessages && i + 20 <= len) {
+    else if (w == kUpdateDeleteChannelMessages && i + 20 <= len) {
       int32_t vec = 0;
-      memcpy(&vec, bytes + i + 12, 4);
+      memcpy(&vec, roBytes + i + 12, 4);
       if (vec == kVectorConstructor) {
         int32_t count = 0;
-        memcpy(&count, bytes + i + 16, 4);
+        memcpy(&count, roBytes + i + 16, 4);
         if (count > 0 && count <= 65536) {
           NSUInteger idsEnd = i + 20 + (NSUInteger)count * 4;
           if (idsEnd <= len) {
-            NSMutableArray *deletedIdsArr = [NSMutableArray array];
-            // This one does name its channel — channel_id sits right after the
-            // constructor. Channel numbering restarts per peer, so without it
-            // the icon lands on whatever else shares the number.
+            NSMutableArray *deletedIdsArr = nil;
             int64_t channelId = 0;
-            memcpy(&channelId, bytes + i + 4, 8);
+            memcpy(&channelId, roBytes + i + 4, 8);
             int64_t channelPeer = -(1000000000000LL + channelId);
             Class tlParser = NSClassFromString(@"TLParser");
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
-              memcpy(&origId, bytes + i + 20 + k * 4, 4);
+              memcpy(&origId, roBytes + i + 20 + k * 4, 4);
               BOOL keep = [tlParser shouldKeepDeletedId:origId peer:channelPeer];
               if (!keep) continue;
               [tlParser addDeletedId:origId peer:channelPeer];
               if (antiRevoke) {
+                if (!mData) {
+                  mData = [NSMutableData dataWithData:data];
+                  bytes = (uint8_t *)mData.mutableBytes;
+                }
+                if (!deletedIdsArr) deletedIdsArr = [NSMutableArray array];
                 [deletedIdsArr addObject:@(origId)];
                 int32_t zero = 0;
                 memcpy(bytes + i + 20 + k * 4, &zero, 4);
                 modified = YES;
               } else if (antiSelfDestruct &&
                          [tlParser isMessageSelfDestructing:@(origId)]) {
+                if (!mData) {
+                  mData = [NSMutableData dataWithData:data];
+                  bytes = (uint8_t *)mData.mutableBytes;
+                }
                 int32_t zero = 0;
                 memcpy(bytes + i + 20 + k * 4, &zero, 4);
                 modified = YES;
@@ -580,12 +628,14 @@ static NSData *mxDecompressIfGzip(NSData *data) {
   if (data && data.length >= 4) {
     int32_t ctor = 0;
     memcpy(&ctor, data.bytes, 4);
-    // customLog2(@"[Mx] parseMessage: len=%lu ctor=0x%08X", (unsigned
-    // long)data.length, (uint32_t)ctor);
+    // Skip binary file blobs immediately (upload.file / upload.cdnFile, etc.)
+    if (ctor == 157948117 || ctor == -242427324 || ctor == -1449145777 ||
+        ctor == 568808380 || ctor == -290921362) {
+      return %orig;
+    }
 
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    BOOL antiRevoke = [defaults boolForKey:kAntiRevoke] || [defaults boolForKey:kAntiAutoDelete];
-    BOOL antiSelfDestruct = [defaults boolForKey:kAntiSelfDestruct];
+    BOOL antiRevoke = atomic_load(&sMxAntiRevokeAny);
+    BOOL antiSelfDestruct = atomic_load(&sMxAntiSelfDestruct);
     BOOL modified = NO;
 
     if (antiRevoke || antiSelfDestruct) {
@@ -627,7 +677,6 @@ static NSData *mxDecompressIfGzip(NSData *data) {
 
 %ctor {
   if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
-    atomic_store(&sMxIsAppEx, true);
     return;
   }
   mxRefreshHooksPrefs();

@@ -1,8 +1,11 @@
 #import "Headers.h"
+#include <string.h>
 
 bool shouldFixFilePicker() {
 	return [[NSUserDefaults standardUserDefaults] boolForKey:FILE_PICKER_FIX_KEY];
 }
+
+%group FilePickerHooks
 
 %hook LegacyMediaPickerDocumentViewController 
 
@@ -131,45 +134,47 @@ bool shouldFixFilePicker() {
 
 %end
 
+%end // FilePickerHooks
+
 __attribute__((constructor))
 static void initFileHooks() {
-	// Nothing to install when the fix is off, and the scan below walks every
-	// class in the process — tens of thousands of them, holding the runtime
-	// lock the main thread is also using while it loads classes during launch.
+	if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+		return;
+	}
 	if (![[NSUserDefaults standardUserDefaults] boolForKey:FILE_PICKER_FIX_KEY]) {
 		return;
 	}
 
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),	^{
-
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		int numClasses = objc_getClassList(NULL, 0);
+		if (numClasses <= 0) return;
 		Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * numClasses);
 		if (!classes) return;
 		numClasses = objc_getClassList(classes, numClasses);
-		
+
 		Class DocumentPickerViewController = Nil;
 		Class LegacyICloudFileController = Nil;
-		
+
 		for (int i = 0; i < numClasses; i++) {
-			Class cls = classes[i];
-			NSString *className = NSStringFromClass(cls);
-			
-			if ([className containsString:@"LegacyMediaPickerUI"]) {
-				if ([className containsString:@"DocumentPickerViewController"]) {
-					DocumentPickerViewController = cls;
-				} else if ([className containsString:@"LegacyICloudFileController"]) {
-					LegacyICloudFileController = cls;
-				}
+			const char *name = class_getName(classes[i]);
+			if (!name || !strstr(name, "LegacyMediaPickerUI")) continue;
+			if (strstr(name, "DocumentPickerViewController")) {
+				DocumentPickerViewController = classes[i];
+			} else if (strstr(name, "LegacyICloudFileController")) {
+				LegacyICloudFileController = classes[i];
 			}
+			if (DocumentPickerViewController && LegacyICloudFileController) break;
 		}
-		
+
 		free(classes);
-		
+
 		if (DocumentPickerViewController && LegacyICloudFileController) {
-			%init(
-				LegacyMediaPickerDocumentViewController = DocumentPickerViewController,
-				LegacyMediaPickerUIICloudFileController = LegacyICloudFileController
-			);
+			dispatch_async(dispatch_get_main_queue(), ^{
+				%init(FilePickerHooks,
+					LegacyMediaPickerDocumentViewController = DocumentPickerViewController,
+					LegacyMediaPickerUIICloudFileController = LegacyICloudFileController
+				);
+			});
 		} else {
 			customLog2(@"Failed to find required classes.");
 		}

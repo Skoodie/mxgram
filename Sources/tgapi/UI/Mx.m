@@ -2497,8 +2497,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)showUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
-  NSDateFormatter *df = [[NSDateFormatter alloc] init];
-  df.dateFormat = @"dd.MM.yy HH:mm:ss";
+  static NSDateFormatter *df = nil;
+  static dispatch_once_t dfOnce;
+  dispatch_once(&dfOnce, ^{
+    df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"dd.MM.yy HH:mm:ss";
+  });
 
   NSArray<NSDictionary *> *rawDeleted = [TLParser allDeletedMessagesLog];
   NSMutableArray<NSDictionary *> *deletedMapped = [NSMutableArray arrayWithCapacity:rawDeleted.count];
@@ -2736,7 +2740,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                  }
                                  [defaults setBool:YES forKey:kConfirmCalls];
                                  [defaults setBool:YES forKey:kHideMxBadge];
-                                 [defaults synchronize];
                                  MxHapticMedium();
                                  [weakSelf markPendingChanges];
                                  [weakSelf rebuildSearchResults];
@@ -2803,7 +2806,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                      [defaults setObject:dict[k] forKey:k];
                                    }
                                  }
-                                 [defaults synchronize];
                                  [weakSelf markPendingChanges];
                                  [weakSelf rebuildSearchResults];
                                  [weakSelf.tableView reloadData];
@@ -3121,6 +3123,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                        message:TGLoc(@"CACHE_CLEAR_WARNING_MESSAGE")
                 preferredStyle:UIAlertControllerStyleAlert];
 
+  __weak typeof(self) weakSelf = self;
   UIAlertAction *okAction = [UIAlertAction
       actionWithTitle:TGLoc(@"OK")
                 style:UIAlertActionStyleDestructive
@@ -3141,17 +3144,21 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                   NSLog(@"Successfully cleared cache: %@", uglyFixDirectory);
                 }
 
-                self.cacheSize = @"Cleared";
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) return;
+                strongSelf.cacheSize = @"Cleared";
 
                 // Reload section or row as needed
                 dispatch_async(dispatch_get_main_queue(), ^{
-                  if (self.searchQuery.length > 0) {
-                    [self rebuildSearchResults];
-                    [self.tableView reloadData];
+                  __strong typeof(weakSelf) innerSelf = weakSelf;
+                  if (!innerSelf) return;
+                  if (innerSelf.searchQuery.length > 0) {
+                    [innerSelf rebuildSearchResults];
+                    [innerSelf.tableView reloadData];
                   } else {
                     NSIndexSet *section =
                         [NSIndexSet indexSetWithIndex:TOOLS];
-                    [self.tableView
+                    [innerSelf.tableView
                           reloadSections:section
                         withRowAnimation:UITableViewRowAnimationAutomatic];
                   }

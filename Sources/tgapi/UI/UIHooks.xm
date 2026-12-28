@@ -11,6 +11,13 @@ static atomic_bool sMxHideStories = false;
 static atomic_bool sMxAntiRevokeAny = false;
 static atomic_bool sMxAntiEdit = false;
 static atomic_bool sMxAntiSelfDestruct = false;
+static atomic_bool sMxHideMxBadge = true;
+static atomic_bool sMxDisableForwardRestriction = false;
+static atomic_bool sMxConfirmCalls = true;
+static atomic_bool sMxDownloadStories = false;
+static atomic_bool sMxShowPeerInfo = false;
+static atomic_bool sMxIsRu = false;
+static atomic_llong sMxLastKnownUserId = 0;
 
 static void mxRefreshUIPrefs(void) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -19,6 +26,19 @@ static void mxRefreshUIPrefs(void) {
     atomic_store(&sMxAntiRevokeAny, [defaults boolForKey:kAntiRevoke] || [defaults boolForKey:kAntiAutoDelete]);
     atomic_store(&sMxAntiEdit, [defaults boolForKey:kAntiEdit]);
     atomic_store(&sMxAntiSelfDestruct, [defaults boolForKey:kAntiSelfDestruct]);
+    atomic_store(&sMxHideMxBadge, [defaults boolForKey:kHideMxBadge]);
+    atomic_store(&sMxDisableForwardRestriction, [defaults boolForKey:kDisableForwardRestriction]);
+    atomic_store(&sMxConfirmCalls, [defaults boolForKey:kConfirmCalls]);
+    atomic_store(&sMxDownloadStories, [defaults boolForKey:kDownloadStories]);
+    atomic_store(&sMxShowPeerInfo, [defaults boolForKey:kShowPeerInfo]);
+    atomic_store(&sMxLastKnownUserId, (long long)[defaults integerForKey:@"MxLastKnownUserId"]);
+
+    NSString *lang = [defaults stringForKey:@"MxLanguage"];
+    if (!lang.length) {
+        NSString *pref = [NSLocale preferredLanguages].firstObject;
+        lang = [[pref lowercaseString] hasPrefix:@"ru"] ? @"ru" : @"en";
+    }
+    atomic_store(&sMxIsRu, [lang isEqualToString:@"ru"]);
 }
 
 enum {
@@ -271,7 +291,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 
 %hook _TtC10TelegramUI30ChatPresentationInterfaceState
 - (BOOL)copyProtectionEnabled {
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableForwardRestriction]) {
+    if (atomic_load(&sMxDisableForwardRestriction)) {
         return NO;
     }
     return %orig;
@@ -280,7 +300,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 
 %hook _TtC30ChatPresentationInterfaceState30ChatPresentationInterfaceState
 - (BOOL)copyProtectionEnabled {
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableForwardRestriction]) {
+    if (atomic_load(&sMxDisableForwardRestriction)) {
         return NO;
     }
     return %orig;
@@ -465,22 +485,15 @@ void showUI() {
 
     ASDisplayNode *parent = [self supernode];
     if (!parent) return;
-    NSString *parentCls = NSStringFromClass([parent class]);
+    const char *parentCName = class_getName([parent class]);
+    if (parentCName && strstr(parentCName, "ChatMessage")) return;
 
-    mxDiagSettingsRow(label, parentCls);
-
-    // A chat bubble also labels itself, and long-press there belongs to the
-    // message context menu. Nothing else is off limits: the label is what
-    // decides, and the parent is only somewhere to hang the gesture.
-    //
-    // This used to insist the parent be a *DisclosureItemNode. Measured on iMe,
-    // 38 of 56 settings rows hand back Display.ContextControllerSourceNode
-    // instead, so that test threw away the row we were looking for before the
-    // label was ever consulted.
-    if ([parentCls containsString:@"ChatMessage"]) return;
+    mxDiagSettingsRow(label, parentCName ? [NSString stringWithUTF8String:parentCName] : @"");
 
     if (!mxLabelIsSupportRow(label)) {
+#if MX_DIAG
         customLog2(@"[Mx] unmatched label: %@", label);
+#endif
         return;
     }
 
@@ -645,12 +658,7 @@ void showUI() {
 
 
 static inline NSString *MxHookTxt(NSString *ru, NSString *en) {
-    NSString *lang = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
-    if (!lang.length) {
-        NSString *pref = [NSLocale preferredLanguages].firstObject;
-        lang = [[pref lowercaseString] hasPrefix:@"ru"] ? @"ru" : @"en";
-    }
-    return [lang isEqualToString:@"ru"] ? ru : en;
+    return atomic_load(&sMxIsRu) ? ru : en;
 }
 
 static void showWelcomeAlertIfNeeded() {
@@ -923,16 +931,16 @@ static BOOL injectBadgeToNode(ASDisplayNode *textNode, ASDisplayNode *headerNode
     @try {
         if (!textNode.view || !headerNode.view) return NO;
 
-        if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideMxBadge]) {
+        if (atomic_load(&sMxHideMxBadge)) {
             UIView *oldBadge = [headerNode.view viewWithTag:9988];
             if (oldBadge) [oldBadge removeFromSuperview];
             return NO;
         }
 
         if (peerId == 0) {
-            NSString *cls = NSStringFromClass([headerNode class]);
-            if ([cls containsString:@"Settings"] || [cls containsString:@"Profile"]) {
-                peerId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+            const char *cname = class_getName([headerNode class]);
+            if (cname && (strstr(cname, "Settings") || strstr(cname, "Profile"))) {
+                peerId = atomic_load(&sMxLastKnownUserId);
             }
         }
 
@@ -1463,8 +1471,12 @@ static UIViewController *mxTopViewController(void) {
         if (changes.count == 0) {
             [body appendString:MxHookTxt(@"Для этого профиля изменений пока не записано.", @"No changes recorded for this profile yet.")];
         } else {
-            NSDateFormatter *df = [[NSDateFormatter alloc] init];
-            df.dateFormat = @"dd.MM.yy HH:mm:ss";
+            static NSDateFormatter *df = nil;
+            static dispatch_once_t dfOnce;
+            dispatch_once(&dfOnce, ^{
+                df = [[NSDateFormatter alloc] init];
+                df.dateFormat = @"dd.MM.yy HH:mm:ss";
+            });
             NSUInteger limit = MIN(changes.count, (NSUInteger)20);
             for (NSUInteger i = 0; i < limit; i++) {
                 NSDictionary *entry = changes[i];
@@ -1553,10 +1565,10 @@ static const void *kMxNavRetryScheduledKey = &kMxNavRetryScheduledKey;
 
 static BOOL mxIsGlassBackgroundView(UIView *view) {
     if (!view) return NO;
-    NSString *clsName = NSStringFromClass([view class]);
-    return (clsName &&
-            [clsName containsString:@"GlassBackgroundView"] &&
-            ![clsName containsString:@"Container"]);
+    const char *cname = class_getName([view class]);
+    return (cname &&
+            strstr(cname, "GlassBackgroundView") != NULL &&
+            strstr(cname, "Container") == NULL);
 }
 
 static BOOL mxIsGlassEffectView(UIView *view) {
@@ -1582,20 +1594,13 @@ static UIVisualEffect *mxCreateGlassEffect(void) {
     Class glassCls = NSClassFromString(@"UIGlassEffect");
     if (glassCls) {
         // Exact match to Swiftgram/Telegram-iOS GlassBackgroundComponent.swift:
-        // UIGlassEffect(style: .regular), no tintColor, isInteractive = false
+        // UIGlassEffect(style: .regular), no tintColor, isInteractive = false.
+        // Prefer +effectWithStyle: (returns autoreleased object under ARC).
         id eff = nil;
-        SEL initEffSel = NSSelectorFromString(@"initWithStyle:");
-        Method im = class_getInstanceMethod(glassCls, initEffSel);
-        if (im) {
-            id raw = [glassCls alloc];
-            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(im))(raw, initEffSel, 0);
-        }
-        if (!eff) {
-            SEL classEffSel = NSSelectorFromString(@"effectWithStyle:");
-            Method cm = class_getClassMethod(glassCls, classEffSel);
-            if (cm) {
-                eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 0);
-            }
+        SEL classEffSel = NSSelectorFromString(@"effectWithStyle:");
+        Method cm = class_getClassMethod(glassCls, classEffSel);
+        if (cm) {
+            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 0);
         }
         if (!eff) {
             eff = [[glassCls alloc] init];
@@ -1807,7 +1812,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         if (peerId > 0) {
             NSNumber *currentUserId = [TLParser getCurrentUserId];
             if (!currentUserId || currentUserId.longLongValue == 0) {
-                long long savedId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+                long long savedId = atomic_load(&sMxLastKnownUserId);
                 if (savedId > 0) currentUserId = @(savedId);
             }
             isOwnProfile = (currentUserId != nil && currentUserId.longLongValue == peerId);
@@ -1946,7 +1951,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         };
 
         // Peer Info (#) button on TOP, matching Telegram's "Edit" pill size
-        BOOL showInfoBtn = (peerId != 0) && [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
+        BOOL showInfoBtn = (peerId != 0) && atomic_load(&sMxShowPeerInfo);
         if (!showInfoBtn) {
             if (existingInfo) [existingInfo removeFromSuperview];
         } else {
@@ -2321,9 +2326,14 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
             headerHasNoPeer = ([self peer] == nil);
         }
         if (peerId == 0 && headerHasNoPeer) {
-            peerId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+            peerId = atomic_load(&sMxLastKnownUserId);
         }
-        recursiveSearchAndInject(self, self, peerId);
+        if (!atomic_load(&sMxHideMxBadge)) {
+            recursiveSearchAndInject(self, self, peerId);
+        } else {
+            UIView *oldBadge = [self.view viewWithTag:9988];
+            if (oldBadge) [oldBadge removeFromSuperview];
+        }
         mxDiagProfileNode(cls, peerId, self);
         injectGhostExceptionButton(self, peerId);
     }
@@ -2471,17 +2481,15 @@ static Class mxChatControllerClass(void) {
 - (void)sendActionsForControlEvents:(NSUInteger)controlEvents withEvent:(UIEvent *)event {
     if (controlEvents == (1 << 4)) { // ASControlNodeEventTouchUpInside
         NSString *label = [(id)self accessibilityLabel];
-        if (label && label.length > 0 && [[NSUserDefaults standardUserDefaults] boolForKey:kConfirmCalls]) {
+        if (label && label.length > 0 && atomic_load(&sMxConfirmCalls)) {
+            static NSSet *callLabels = nil;
+            static NSSet *videoLabels = nil;
+            static dispatch_once_t labelsOnce;
+            dispatch_once(&labelsOnce, ^{
+                callLabels = [NSSet setWithArray:@[@"call", @"позвонить", @"звонок"]];
+                videoLabels = [NSSet setWithArray:@[@"video", @"видео", @"video call", @"видеозвонок"]];
+            });
             NSString *lower = [label lowercaseString];
-            
-            // All known call button labels (EN, RU, case-insensitive)
-            NSSet *callLabels = [NSSet setWithArray:@[
-                @"call", @"позвонить", @"звонок"
-            ]];
-            NSSet *videoLabels = [NSSet setWithArray:@[
-                @"video", @"видео", @"video call", @"видеозвонок"
-            ]];
-            
             BOOL isCall = [callLabels containsObject:lower];
             BOOL isVideo = [videoLabels containsObject:lower];
             
@@ -2619,7 +2627,7 @@ static Class mxChatControllerClass(void) {
 
 - (void)layoutSubviews {
     %orig;
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideStories]) {
+    if (atomic_load(&sMxHideStories)) {
         self.hidden = YES;
         self.alpha = 0.0;
         self.userInteractionEnabled = NO;
@@ -2628,7 +2636,7 @@ static Class mxChatControllerClass(void) {
 
 - (void)didMoveToWindow {
     %orig;
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideStories]) {
+    if (atomic_load(&sMxHideStories)) {
         self.hidden = YES;
         self.alpha = 0.0;
         self.userInteractionEnabled = NO;
@@ -2641,13 +2649,15 @@ static Class mxChatControllerClass(void) {
 
 - (void)didMoveToWindow {
     %orig;
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:kDownloadStories]) return;
+    if (!atomic_load(&sMxDownloadStories)) return;
     if (!self.window) return;
-    // Delay slightly so the story is fully loaded before saving
+    __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf.window) return;
         @try {
-            if ([[NSUserDefaults standardUserDefaults] boolForKey:kDownloadStories]) {
-                [self requestSave];
+            if (atomic_load(&sMxDownloadStories)) {
+                [strongSelf requestSave];
             }
         } @catch (NSException *e) {}
     });

@@ -24,6 +24,15 @@
 #import "Headers.h"
 #import "Logger/Logger.h"
 #import "UI/Headers.h"
+#include <stdatomic.h>
+#include <string.h>
+
+static atomic_bool sMxVideoToVoiceEnabled = false;
+
+static void mxRefreshV2VPrefs(void) {
+    atomic_store(&sMxVideoToVoiceEnabled,
+                 [[NSUserDefaults standardUserDefaults] boolForKey:kVideoToVoice]);
+}
 
 // Minimal redeclarations of LegacyComponents types. Everything is probed with
 // -respondsToSelector: before use, so a host app that renamed or dropped a
@@ -53,10 +62,10 @@ typedef id (^MxDescriptionGenerator)(id, NSAttributedString *, NSString *, NSStr
 // Extraction runs on whatever queue Telegram assembled the item on, and that
 // queue is blocked while it waits. A stuck AVFoundation export must not hang
 // the send forever.
-static const NSTimeInterval kMxExtractionTimeout = 180.0;
+static const NSTimeInterval kMxExtractionTimeout = 45.0;
 
 static BOOL mxVideoToVoiceEnabled(void) {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:kVideoToVoice];
+    return atomic_load(&sMxVideoToVoiceEnabled);
 }
 
 static NSString *mxVoiceCacheRoot(void) {
@@ -133,14 +142,24 @@ static NSData *mxComputeWaveform(AVURLAsset *asset) {
     uint32_t windowPeak = 0;
     size_t windowFill = 0;
 
+    int16_t *frames = NULL;
+    size_t framesCap = 0;
+
     CMSampleBufferRef sample = NULL;
     while ((sample = [output copyNextSampleBuffer])) {
-        CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
-        if (block) {
-            size_t length = CMBlockBufferGetDataLength(block);
-            int16_t *frames = (int16_t *)malloc(length);
-            if (frames) {
-                if (CMBlockBufferCopyDataBytes(block, 0, length, frames) == kCMBlockBufferNoErr) {
+        @autoreleasepool {
+            CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+            if (block) {
+                size_t length = CMBlockBufferGetDataLength(block);
+                if (length > framesCap) {
+                    int16_t *grown = (int16_t *)realloc(frames, length);
+                    if (grown) {
+                        frames = grown;
+                        framesCap = length;
+                    }
+                }
+                if (frames && length <= framesCap &&
+                    CMBlockBufferCopyDataBytes(block, 0, length, frames) == kCMBlockBufferNoErr) {
                     size_t count = length / sizeof(int16_t);
                     for (size_t i = 0; i < count; i++) {
                         int32_t value = frames[i];
@@ -153,12 +172,12 @@ static NSData *mxComputeWaveform(AVURLAsset *asset) {
                         }
                     }
                 }
-                free(frames);
             }
         }
         CMSampleBufferInvalidate(sample);
         CFRelease(sample);
     }
+    free(frames);
     [reader cancelReading];
     if (windowFill > 0) {
         [windows appendBytes:&windowPeak length:sizeof(windowPeak)];
@@ -211,6 +230,10 @@ static NSData *mxComputeWaveform(AVURLAsset *asset) {
 static AVAsset *mxResolveAVAsset(NSDictionary *dict) {
     id asset = dict[@"asset"];
     if ([asset respondsToSelector:@selector(backingAsset)]) {
+        if (NSThread.isMainThread) {
+            mxDiag("v2v: skipped synchronous PHAsset fetch on main thread");
+            return nil;
+        }
         PHAsset *backing = [asset backingAsset];
         if (![backing isKindOfClass:[PHAsset class]]) return nil;
 
@@ -281,6 +304,10 @@ static CMTimeRange mxTrimRange(id editingContext, id item, AVAsset *asset) {
 /// Exports the audio track as m4a. Returns nil and leaves the video untouched
 /// on any failure, including a video that has no audio at all.
 static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseName) {
+    if (NSThread.isMainThread) {
+        mxDiag("v2v: skipped synchronous AVAsset export on main thread");
+        return nil;
+    }
     if ([asset tracksWithMediaType:AVMediaTypeAudio].count == 0) {
         mxDiag("v2v: source has no audio track");
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_NO_AUDIO"]);
@@ -407,29 +434,44 @@ static NSDictionary *mxRewriteToVoice(id anyDict, id editingContext) {
 static const CGFloat kMxVoiceButtonSide = 40.0;
 
 static const void *kMxItemIsVideoKey = &kMxItemIsVideoKey;
+static const void *kMxVoiceBtnStateKey = &kMxVoiceBtnStateKey;
 
 /// True for a picked video. Fetch-result items wrap the real one, so the
 /// backing item is checked too.
 static BOOL mxItemIsVideo(id item) {
     if (!item) return NO;
-    if ([NSStringFromClass([item class]) containsString:@"Video"]) return YES;
+    const char *cname = class_getName([item class]);
+    if (cname && strstr(cname, "Video")) return YES;
 
     SEL backing = NSSelectorFromString(@"backingItem");
     if ([item respondsToSelector:backing]) {
         id inner = ((id (*)(id, SEL))objc_msgSend)(item, backing);
-        if (inner) return [NSStringFromClass([inner class]) containsString:@"Video"];
+        if (inner) {
+            const char *iname = class_getName([inner class]);
+            return (iname && strstr(iname, "Video") != NULL);
+        }
     }
     return NO;
 }
 
 static void mxStyleVoiceButton(UIButton *button, BOOL enabled) {
-    UIImage *icon = [UIImage systemImageNamed:@"waveform"];
-    UIImageSymbolConfiguration *cfg =
-        [UIImageSymbolConfiguration configurationWithPointSize:18
-                                                        weight:UIImageSymbolWeightSemibold];
-    if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
-    [button setImage:icon forState:UIControlStateNormal];
-    button.tintColor = [UIColor whiteColor];
+    NSNumber *prev = objc_getAssociatedObject(button, kMxVoiceBtnStateKey);
+    if (prev && prev.boolValue == enabled) return;
+    objc_setAssociatedObject(button, kMxVoiceBtnStateKey, @(enabled), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    static UIImage *cachedIcon = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        UIImage *icon = [UIImage systemImageNamed:@"waveform"];
+        UIImageSymbolConfiguration *cfg =
+            [UIImageSymbolConfiguration configurationWithPointSize:18
+                                                            weight:UIImageSymbolWeightSemibold];
+        cachedIcon = (cfg && icon) ? [icon imageByApplyingSymbolConfiguration:cfg] : icon;
+    });
+    if (button.currentImage != cachedIcon) {
+        [button setImage:cachedIcon forState:UIControlStateNormal];
+        button.tintColor = [UIColor whiteColor];
+    }
     button.backgroundColor = enabled ? [UIColor systemBlueColor]
                                      : [UIColor colorWithWhite:0.0 alpha:0.5];
 }
@@ -451,23 +493,23 @@ static void mxStyleVoiceButton(UIButton *button, BOOL enabled) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     BOOL enabled = ![defaults boolForKey:kVideoToVoice];
     [defaults setBool:enabled forKey:kVideoToVoice];
+    atomic_store(&sMxVideoToVoiceEnabled, enabled);
     mxStyleVoiceButton(sender, enabled);
     mxDiag("v2v: preview toggle -> %d", enabled);
 
     MxShowToast([MxLocalization localizedStringForKey:
         enabled ? @"VIDEO_TO_VOICE_ON_TOAST" : @"VIDEO_TO_VOICE_OFF_TOAST"]);
 
-    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc]
-        initWithStyle:UIImpactFeedbackStyleMedium];
-    [haptic impactOccurred];
+    MxHapticMedium();
 }
 
 @end
 
-static UIView *mxFindSubviewByClassSubstring(UIView *root, NSString *needle, int depth) {
-    if (!root || depth > 6) return nil;
+static UIView *mxFindSubviewByClassSubstring(UIView *root, const char *needle, int depth) {
+    if (!root || !needle || depth > 6) return nil;
     for (UIView *sub in root.subviews) {
-        if ([NSStringFromClass([sub class]) containsString:needle]) return sub;
+        const char *name = class_getName([sub class]);
+        if (name && strstr(name, needle)) return sub;
         UIView *found = mxFindSubviewByClassSubstring(sub, needle, depth + 1);
         if (found) return found;
     }
@@ -505,7 +547,7 @@ static CGRect mxVoiceButtonFrame(UIView *interfaceView) {
     CGFloat x = bounds.size.width - safe.right - 8.0 - side;
     CGFloat y = safe.top + 5.0 + side + 8.0;
 
-    UIView *check = mxFindSubviewByClassSubstring(interfaceView, @"CheckButton", 0);
+    UIView *check = mxFindSubviewByClassSubstring(interfaceView, "CheckButton", 0);
     if (check && !check.hidden && check.bounds.size.height > 0) {
         CGRect frame = [interfaceView convertRect:check.bounds fromView:check];
         x = CGRectGetMidX(frame) - side / 2.0;
@@ -573,6 +615,8 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
 #endif
 }
 
+%group VideoToVoiceHooks
+
 %hook TGMediaPickerGalleryInterfaceView
 
 - (void)itemFocused:(id)item itemView:(id)itemView {
@@ -636,14 +680,28 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
 
 %end
 
+%end // VideoToVoiceHooks
+
 %ctor {
-    // Deleting the leftovers is disk work, and a tweak constructor runs inside
-    // dyld — before the app has drawn a single frame. Nothing needs the folder
-    // gone until the user actually picks a video, so it happens off the launch
-    // path. Anything left in there belongs to a previous launch, so no upload
-    // can still be reading it.
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+        return;
+    }
+
+    mxRefreshV2VPrefs();
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSUserDefaultsDidChangeNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification *note) {
+                    mxRefreshV2VPrefs();
+                }];
+
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [[NSFileManager defaultManager] removeItemAtPath:mxVoiceCacheRoot() error:nil];
+        NSString *root = mxVoiceCacheRoot();
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if ([fm fileExistsAtPath:root]) {
+            [fm removeItemAtPath:root error:nil];
+        }
     });
 
     Class cls = objc_getClass("TGMediaAssetsController");
@@ -652,18 +710,11 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
         return;
     }
 
-    // Reported separately: the preview toggle can be missing while the send
-    // path still works, and a silently absent button is otherwise indis-
-    // tinguishable from one that never got laid out.
     if (!objc_getClass("TGMediaPickerGalleryInterfaceView")) {
         mxDiag("v2v: TGMediaPickerGalleryInterfaceView absent — no preview button");
     }
 
 #if MX_DIAG
-    // The hook below pins one exact selector. If the host app ships a different
-    // arity, %hook silently does nothing, so list what is actually there —
-    // that turns a silent no-op into a one-line answer in the log. Diagnostic
-    // only: copying the method list is not worth doing on every launch.
     unsigned int count = 0;
     Method *methods = class_copyMethodList(object_getClass(cls), &count);
     BOOL matched = NO;
@@ -679,5 +730,5 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
     }
 #endif
 
-    %init;
+    %init(VideoToVoiceHooks);
 }

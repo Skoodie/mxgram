@@ -1,8 +1,16 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include <stdatomic.h>
 #import "../Constants.h"
 #import "../Logger/Logger.h"
+
+static atomic_long sMxDownloadBoostLevel = 0;
+
+static void mxRefreshDownloadBoostPref(void) {
+    atomic_store(&sMxDownloadBoostLevel,
+                 (long)[[NSUserDefaults standardUserDefaults] integerForKey:kDownloadSpeedBoost]);
+}
 
 // ============================================================
 // MxDownloadBoost
@@ -38,7 +46,7 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
                                    long long partDivision,
                                    int maxPendingParts,
                                    id decryptionState) {
-    NSInteger boost = [[NSUserDefaults standardUserDefaults] integerForKey:kDownloadSpeedBoost];
+    NSInteger boost = (NSInteger)atomic_load(&sMxDownloadBoostLevel);
     if (boost > 0 && partSize > 4096) {
         long long newPartSize = (boost == 1) ? 512 * 1024 : 1024 * 1024;
         int newPendingParts   = (boost == 1) ? 8 : 12;
@@ -60,6 +68,7 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
     if (classCount <= 0) return;
 
     Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * classCount);
+    if (!classes) return;
     classCount = objc_getClassList(classes, classCount);
 
     Class target = nil;
@@ -106,6 +115,17 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
         return;
     }
 
+    mxRefreshDownloadBoostPref();
+    static dispatch_once_t obsOnce;
+    dispatch_once(&obsOnce, ^{
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSUserDefaultsDidChangeNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+                        mxRefreshDownloadBoostPref();
+                    }];
+    });
     originalFetchingStateInit = (FetchingStateInitIMP)method_getImplementation(m);
     method_setImplementation(m, (IMP)boostedFetchingStateInit);
     customLog2(@"[Mx] Download boost installed on %s", class_getName(target));
