@@ -138,7 +138,9 @@ class TLParser: NSObject {
         try? data.write(to: url, options: .atomic)
     }
 
-    private static var _msgTextSnapshots = [String: String]()
+    private static var _msgTextSnapshots: [String: String] = {
+        return mxLoadJSON("msg_snapshots_v2.json", udKey: "", as: [String: String].self, fallback: [:])
+    }()
     private static var _msgTextById: [String: [String: Any]] = {
         return mxLoadJSON("msg_snapshots.json", udKey: kMsgSnapshotsKey, as: [String: [String: Any]].self, fallback: [:])
     }()
@@ -154,6 +156,7 @@ class TLParser: NSObject {
         _snapshotPersistScheduled = true
         deletedQueue.asyncAfter(deadline: .now() + 3.0, flags: .barrier) {
             _snapshotPersistScheduled = false
+            mxSaveJSON(_msgTextSnapshots, name: "msg_snapshots_v2.json")
             mxSaveJSON(_msgTextById, name: "msg_snapshots.json")
         }
     }
@@ -181,15 +184,20 @@ class TLParser: NSObject {
         guard id != 0, !text.isEmpty else { return }
         deletedQueue.async(flags: .barrier) {
             _msgTextSnapshots["\(peer):\(id)"] = text
-            if _msgTextSnapshots.count > 2000 {
-                for k in _msgTextSnapshots.keys.prefix(400) {
+            if _msgTextSnapshots.count > 3000 {
+                for k in _msgTextSnapshots.keys.prefix(600) {
                     _msgTextSnapshots.removeValue(forKey: k)
                 }
             }
-            _msgTextById["\(id)"] = ["peer": peer, "text": text]
-            if _msgTextById.count > 1500 {
-                for k in _msgTextById.keys.prefix(300) {
-                    _msgTextById.removeValue(forKey: k)
+            // Only store cloud-scope ids (private chats and legacy groups) in the
+            // peer-agnostic fallback table so per-channel ids (starting at 1) never
+            // overwrite private chat snapshots.
+            if peer >= -1_000_000_000_000 {
+                _msgTextById["\(id)"] = ["peer": peer, "text": text]
+                if _msgTextById.count > 2000 {
+                    for k in _msgTextById.keys.prefix(400) {
+                        _msgTextById.removeValue(forKey: k)
+                    }
                 }
             }
             scheduleSnapshotPersistLocked()
@@ -200,19 +208,23 @@ class TLParser: NSObject {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
         var resolvedPeer = peer
-        let cachedText: String? = deletedQueue.sync {
+        var cachedText: String? = deletedQueue.sync {
             if let direct = _msgTextSnapshots["\(peer):\(id)"] {
                 return direct
             }
-            if peer == 0, let entry = _msgTextById["\(id)"] {
-                if let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
-                    resolvedPeer = p
-                }
-                if let t = entry["text"] as? String {
-                    return t
+            if let entry = _msgTextById["\(id)"] {
+                let entryPeer = (entry["peer"] as? NSNumber)?.int64Value ?? 0
+                if peer == 0 {
+                    if entryPeer != 0 { resolvedPeer = entryPeer }
+                    if let t = entry["text"] as? String, !t.isEmpty { return t }
+                } else if entryPeer == 0 || entryPeer == peer {
+                    if let t = entry["text"] as? String, !t.isEmpty { return t }
                 }
             }
             return _msgTextSnapshots["0:\(id)"]
+        }
+        if cachedText == nil && resolvedPeer != 0 {
+            cachedText = originalText(forId: id, peer: resolvedPeer)
         }
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
         if !isDeletedScopeAllowed(peer: resolvedPeer) { return }
@@ -704,6 +716,12 @@ class TLParser: NSObject {
     /// message showing another chat's history when tapped. A caller that cannot
     /// work out which conversation it is looking at gets no badge, which is the
     /// safe way to be wrong.
+    @objc static func hasEditHistory(forId id: NSNumber, peer: NSNumber?) -> Bool {
+        guard let peer = peer, peer.int64Value != 0 else { return false }
+        let key = EditKey(peer: peer.int64Value, id: id.int32Value)
+        return editQueue.sync { (_editHistory[key]?.count ?? 0) > 1 }
+    }
+
     @objc static func editHistory(forId id: NSNumber, peer: NSNumber?) -> [String]? {
         guard let peer = peer, peer.int64Value != 0 else { return nil }
         let key = EditKey(peer: peer.int64Value, id: id.int32Value)

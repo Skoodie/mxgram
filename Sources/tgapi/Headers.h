@@ -33,6 +33,7 @@
                                waveform:(NSData *)waveform;
 + (NSData *)rewriteVoiceUpload:(NSData *)data;
 + (BOOL)isMessageSelfDestructing:(NSNumber *)msgId;
++ (BOOL)hasEditHistoryForId:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSArray<NSString *> *)editHistoryForId:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSNumber *)getMessagePeerKeyFromNode:(id)node;
 + (BOOL)handleForwardRequest:(NSData *)data;

@@ -3,6 +3,68 @@
 #import "../Logger/Logger.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <os/lock.h>
+#include <stdatomic.h>
+
+static atomic_bool sMxDisableAllAds = false;
+static atomic_bool sMxHideStories = false;
+static atomic_bool sMxAntiRevokeAny = false;
+static atomic_bool sMxAntiEdit = false;
+static atomic_bool sMxAntiSelfDestruct = false;
+
+static void mxRefreshUIPrefs(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    atomic_store(&sMxDisableAllAds, [defaults boolForKey:kDisableAllAds]);
+    atomic_store(&sMxHideStories, [defaults boolForKey:kHideStories]);
+    atomic_store(&sMxAntiRevokeAny, [defaults boolForKey:kAntiRevoke] || [defaults boolForKey:kAntiAutoDelete]);
+    atomic_store(&sMxAntiEdit, [defaults boolForKey:kAntiEdit]);
+    atomic_store(&sMxAntiSelfDestruct, [defaults boolForKey:kAntiSelfDestruct]);
+}
+
+enum {
+    kMxNodeFlagProfileHeader     = 1 << 0,
+    kMxNodeFlagChatMessage       = 1 << 1,
+    kMxNodeFlagStory             = 1 << 2,
+    kMxNodeFlagAdClass           = 1 << 3,
+    kMxNodeFlagAccessibilityArea = 1 << 4,
+};
+
+static uint32_t mxNodeFlagsForClass(Class cls) {
+    static CFMutableDictionaryRef cache = NULL;
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    os_unfair_lock_lock(&lock);
+    if (!cache) {
+        cache = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);
+    }
+    uintptr_t cached = 0;
+    if (CFDictionaryGetValueIfPresent(cache, (__bridge const void *)cls, (const void **)&cached)) {
+        os_unfair_lock_unlock(&lock);
+        return (uint32_t)(cached - 1);
+    }
+    os_unfair_lock_unlock(&lock);
+
+    NSString *name = NSStringFromClass(cls);
+    uint32_t flags = 0;
+    if (name) {
+        if ([name containsString:@"PeerInfoHeaderNode"]) flags |= kMxNodeFlagProfileHeader;
+        if ([name containsString:@"ChatMessage"] && [name containsString:@"ItemNode"]) flags |= kMxNodeFlagChatMessage;
+        if ([name containsString:@"StoryPeerList"] ||
+            [name containsString:@"StoryContainer"] ||
+            [name containsString:@"StorySetIndicator"] ||
+            [name containsString:@"AvatarStoryIndicator"]) flags |= kMxNodeFlagStory;
+        if ([name containsString:@"ChatSponsoredMessage"] ||
+            [name containsString:@"ChatChannelAdItemNode"]) flags |= kMxNodeFlagAdClass;
+        if ([name containsString:@"AccessibilityAreaNode"]) flags |= kMxNodeFlagAccessibilityArea;
+    }
+
+    os_unfair_lock_lock(&lock);
+    CFDictionarySetValue(cache, (__bridge const void *)cls, (const void *)(uintptr_t)(flags + 1));
+    os_unfair_lock_unlock(&lock);
+    return flags;
+}
+
+static const void *kMxNodeHasOverlayKey = &kMxNodeHasOverlayKey;
+static const void *kMxScrollScanSigKey = &kMxScrollScanSigKey;
 
 @interface ASDisplayNode : NSObject
 @property (atomic, assign, readonly) UIView *view;
@@ -398,11 +460,8 @@ void showUI() {
 - (void)setAccessibilityLabel:(NSString *)label {
     %orig;
 
-    // containsString rather than an exact match: a fork is free to vend its own
-    // subclass, and the name is the only thing we can rely on here.
-    NSString *cls = NSStringFromClass([self class]);
-    if (![cls containsString:@"AccessibilityAreaNode"]) return;
     if (!label || label.length == 0) return;
+    if ((mxNodeFlagsForClass([self class]) & kMxNodeFlagAccessibilityArea) == 0) return;
 
     ASDisplayNode *parent = [self supernode];
     if (!parent) return;
@@ -2219,53 +2278,44 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 - (void)layout {
     %orig;
 
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableAllAds]) {
-        @try {
-            NSString *className = NSStringFromClass([self class]);
-            if ([className containsString:@"ChatSponsoredMessage"] || [className containsString:@"ChatChannelAdItemNode"]) {
-                self.view.hidden = YES;
-                self.view.alpha = 0.0;
-                return;
-            }
+    uint32_t nodeFlags = mxNodeFlagsForClass([self class]);
 
-            if ([self respondsToSelector:NSSelectorFromString(@"item")]) {
-                id item = [self valueForKey:@"item"];
-                if (item && [item respondsToSelector:NSSelectorFromString(@"message")]) {
-                    id message = [item valueForKey:@"message"];
-                    if (message && [message respondsToSelector:NSSelectorFromString(@"adAttribute")]) {
-                        if ([message valueForKey:@"adAttribute"] != nil) {
-                            self.view.hidden = YES;
-                            self.view.alpha = 0.0;
-                            return;
+    BOOL disableAds = atomic_load(&sMxDisableAllAds);
+    if (disableAds) {
+        if (nodeFlags & kMxNodeFlagAdClass) {
+            self.view.hidden = YES;
+            self.view.alpha = 0.0;
+            return;
+        }
+        if (nodeFlags & kMxNodeFlagChatMessage) {
+            @try {
+                if ([self respondsToSelector:NSSelectorFromString(@"item")]) {
+                    id item = [self valueForKey:@"item"];
+                    if (item && [item respondsToSelector:NSSelectorFromString(@"message")]) {
+                        id message = [item valueForKey:@"message"];
+                        if (message && [message respondsToSelector:NSSelectorFromString(@"adAttribute")]) {
+                            if ([message valueForKey:@"adAttribute"] != nil) {
+                                self.view.hidden = YES;
+                                self.view.alpha = 0.0;
+                                return;
+                            }
                         }
                     }
                 }
-            }
-        } @catch (NSException *e) {}
+            } @catch (NSException *e) {}
+        }
     }
 
-    NSString *cls = NSStringFromClass([self class]);
+    if (atomic_load(&sMxHideStories) && (nodeFlags & kMxNodeFlagStory)) {
+        self.view.hidden = YES;
+        self.view.alpha = 0.0;
+    }
 
-    // Was: anything whose class mentioned Profile, UserInfo, ContactInfo,
-    // PeerInfo, UserNode or Settings. Measured on iMe that matched 18 distinct
-    // node classes — its whole SettingsUI module answers to "Settings" and every
-    // row of the settings list answers to "PeerInfo". Each match then had its
-    // text nodes scanned and a badge planted, which is why the tag turned up
-    // floating off the top of the screen and again inside the Support page.
-    //
-    // The real profile header is the node the eye button has always been
-    // restricted to. The badge belongs on the same one.
-    BOOL isProfileHeader = [cls containsString:@"PeerInfoHeaderNode"];
-
-    if (isProfileHeader) {
+    if (nodeFlags & kMxNodeFlagProfileHeader) {
+        NSString *cls = NSStringFromClass([self class]);
         long long peerId = 0;
         peerId = [[NSClassFromString(@"TLParser") performSelector:@selector(getPeerIdFromNode:) withObject:self] longLongValue];
-        
-        // A header that cannot say whose it is used to be assumed to be yours.
-        // On the settings screen that guess is right; on any other header it
-        // hands your own id to somebody else's profile, and the badge follows.
-        // Only the settings screen has no peer of its own, so ask the header
-        // whether it is showing one at all before falling back.
+
         BOOL headerHasNoPeer = NO;
         if ([self respondsToSelector:@selector(peer)]) {
             headerHasNoPeer = ([self peer] == nil);
@@ -2274,46 +2324,43 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
             peerId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
         }
         recursiveSearchAndInject(self, self, peerId);
-
-        // Diagnostic: report every distinct class/peer pair reaching this point
-        // exactly once. Keyed on the pair rather than the peer alone, because
-        // logging only on change hides "called constantly, always resolves to 0"
-        // — which is indistinguishable from "never called at all".
         mxDiagProfileNode(cls, peerId, self);
-
         injectGhostExceptionButton(self, peerId);
     }
 
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:kHideStories]) {
-        NSString *className = NSStringFromClass([self class]);
-        if ([className containsString:@"StoryPeerList"] || 
-            [className containsString:@"StoryContainer"] ||
-            [className containsString:@"StorySetIndicator"] ||
-            [className containsString:@"AvatarStoryIndicator"]) {
-            self.view.hidden = YES;
-            self.view.alpha = 0.0;
-        }
-    }
-
-    NSString *className = NSStringFromClass([self class]);
-    if (![className containsString:@"ChatMessage"] || ![className containsString:@"ItemNode"]) {
+    if ((nodeFlags & kMxNodeFlagChatMessage) == 0) {
         return;
     }
-    
+
+    BOOL needRevoke = atomic_load(&sMxAntiRevokeAny);
+    BOOL needSelfDestruct = atomic_load(&sMxAntiSelfDestruct);
+    BOOL needEdit = atomic_load(&sMxAntiEdit);
+    if (!needRevoke && !needSelfDestruct && !needEdit && !objc_getAssociatedObject(self, kMxNodeHasOverlayKey)) {
+        return;
+    }
+
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         activeMessageNodes = [NSHashTable weakObjectsHashTable];
     });
-    
+
     @synchronized(activeMessageNodes) {
         [activeMessageNodes addObject:self];
     }
-    
+
     NSNumber *msgId = [TLParser getMessageIdFromNode:self];
     NSNumber *nodePeerKey = msgId ? [TLParser getMessagePeerKeyFromNode:self] : nil;
-    BOOL isDeletedMsg = (msgId && [TLParser isDeleted:msgId peer:nodePeerKey]);
-    BOOL isSelfDestructMsg = (msgId && [TLParser isMessageSelfDestructing:msgId]);
-    
+    BOOL isDeletedMsg = (needRevoke && msgId && [TLParser isDeleted:msgId peer:nodePeerKey]);
+    BOOL isSelfDestructMsg = (needSelfDestruct && msgId && [TLParser isMessageSelfDestructing:msgId]);
+    BOOL hasEditBadge = (needEdit && msgId && [TLParser hasEditHistoryForId:msgId peer:nodePeerKey]);
+
+    if (!isDeletedMsg && !isSelfDestructMsg && !hasEditBadge && !objc_getAssociatedObject(self, kMxNodeHasOverlayKey)) {
+        return;
+    }
+    objc_setAssociatedObject(self, kMxNodeHasOverlayKey,
+                             (isDeletedMsg || isSelfDestructMsg || hasEditBadge) ? @YES : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
     ASDisplayNode *node = (ASDisplayNode *)self;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (isDeletedMsg || isSelfDestructMsg) {
@@ -2324,7 +2371,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
                     break;
                 }
             }
-            
+
             BOOL isNewlyCreated = NO;
             if (!statusIcon) {
                 statusIcon = [[UIImageView alloc] init];
@@ -2332,7 +2379,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
                 [node.view addSubview:statusIcon];
                 isNewlyCreated = YES;
             }
-            
+
             if (isDeletedMsg) {
                 statusIcon.image = [UIImage systemImageNamed:@"trash.fill"];
                 statusIcon.tintColor = [UIColor systemRedColor];
@@ -2340,25 +2387,21 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
                 statusIcon.image = [UIImage systemImageNamed:@"timer"];
                 statusIcon.tintColor = [UIColor systemOrangeColor];
             }
-            
+
             ASDisplayNode *statusNode = findNodeByClassNamePrefix(node, @"ChatMessageDateAndStatusNode");
             if (statusNode && statusNode.view) {
                 CGRect statusFrame = [node.view convertRect:statusNode.view.bounds fromView:statusNode.view];
                 statusIcon.frame = CGRectMake(statusFrame.origin.x - 18, statusFrame.origin.y + (statusFrame.size.height / 2.0) - 7, 14, 14);
                 statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
             } else {
-                // Same 14pt as the anchored branch. A bubble with no
-                // date-and-status node — a sticker, a GIF, a round video — used
-                // to get a 20pt icon here, visibly bigger than the one every
-                // other message shows.
                 statusIcon.frame = CGRectMake(node.view.bounds.size.width - 34, node.view.bounds.size.height - 32, 14, 14);
                 statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
             }
-            
+
             BOOL wasHidden = statusIcon.hidden;
             statusIcon.hidden = NO;
             [node.view bringSubviewToFront:statusIcon];
-            
+
             if (wasHidden || isNewlyCreated) {
                 statusIcon.transform = CGAffineTransformMakeScale(0.1, 0.1);
                 statusIcon.alpha = 0.0;
@@ -2367,9 +2410,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
                     statusIcon.alpha = 1.0;
                 } completion:nil];
             }
-            
         } else {
-            node.view.backgroundColor = [UIColor clearColor];
             for (UIView *v in node.view.subviews) {
                 if (v.tag == 8898) {
                     v.hidden = YES;
@@ -2530,10 +2571,19 @@ static Class mxChatControllerClass(void) {
 - (void)setContentOffset:(CGPoint)contentOffset {
     %orig;
     if (self.contentSize.height <= self.bounds.size.height + 1.0) return;
+    UIView *sv = self.superview;
+    if (!sv) return;
+    UIView *sv2 = sv.superview;
+    // Fast skip for chat/list scroll views: only rescan subviews when parent
+    // hierarchy or subview counts actually change.
+    NSUInteger sig = ((uintptr_t)sv) ^ ((uintptr_t)sv2 << 1) ^ (sv.subviews.count << 4) ^ (sv2 ? (sv2.subviews.count << 12) : 0);
+    NSNumber *cachedSig = objc_getAssociatedObject(self, kMxScrollScanSigKey);
+    if (cachedSig && cachedSig.unsignedIntegerValue == sig) return;
+
     UIView *eyeBtn = nil;
     UIView *infoBtn = nil;
     UIView *host = nil;
-    UIView *candidates[2] = { self.superview, self.superview.superview };
+    UIView *candidates[2] = { sv, sv2 };
     for (int i = 0; i < 2; i++) {
         UIView *c = candidates[i];
         if (!c) continue;
@@ -2543,7 +2593,10 @@ static Class mxChatControllerClass(void) {
         }
         if (host) break;
     }
-    if (!host) return;
+    if (!host) {
+        objc_setAssociatedObject(self, kMxScrollScanSigKey, @(sig), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
     BOOL shouldHide = (contentOffset.y + self.contentInset.top > 25.0);
     NSNumber *prev = objc_getAssociatedObject(host, kMxScrolledHiddenKey);
     if (prev && prev.boolValue == shouldHide) return;
@@ -2604,13 +2657,16 @@ static Class mxChatControllerClass(void) {
 
 __attribute__((constructor))
 static void hook() {
+    // Bail out immediately inside app extensions (NotificationServiceExtensionv1,
+    // ShareExtension, WidgetExtension, etc.) so we never hook MTProto, load
+    // Intents.framework, or touch mx_data/ inside the 24 MB extension sandbox.
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+        return;
+    }
+
     NSLog(@"[Mx] Tweak initializing...");
 
     // Intents.framework is loaded on the second runloop turn rather than here.
-    // A tweak constructor runs inside dyld, before the app has drawn anything,
-    // so pulling in a system framework and its dependencies at this point is
-    // added straight onto launch time — and INPreferences is not consulted
-    // until well after the UI is up.
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
             [[NSBundle bundleWithPath:@"/System/Library/Frameworks/Intents.framework"] load];
@@ -2628,10 +2684,6 @@ static void hook() {
 
     [MxAntiRevokeUpdater shared];
 
-    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
-        return;
-    }
-
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         kDisableAllAds: @NO,
         kAntiRevoke: @NO,
@@ -2648,6 +2700,15 @@ static void hook() {
         kConfirmCalls: @YES,
         kHideMxBadge: @YES
     }];
+
+    mxRefreshUIPrefs();
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSUserDefaultsDidChangeNotification
+                    object:nil
+                     queue:nil
+                usingBlock:^(NSNotification *note) {
+                    mxRefreshUIPrefs();
+                }];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         %init(

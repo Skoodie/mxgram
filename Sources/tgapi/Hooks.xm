@@ -75,7 +75,17 @@ static BOOL mxNeedsResponsePatching(void) {
          [defaults boolForKey:kProfileChangesLog];
 }
 
+static atomic_bool sMxDisableScreenshot = false;
+static atomic_bool sMxIsAppEx = false;
+
+static void mxRefreshHooksPrefs(void) {
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  atomic_store(&sMxDisableScreenshot, [defaults boolForKey:kDisableScreenshotNotification]);
+}
+
 #define kChannelsReadHistory -871347913
+
+%group MainAppHooks
 
 %hook MTRequest %property(nonatomic, strong) NSData *fakeData;
 %property(nonatomic, strong) NSNumber *functionID;
@@ -302,8 +312,7 @@ static BOOL mxNeedsResponsePatching(void) {
 
 // iOS 16+ uses _setSecureContents: instead of UITextField trick
 - (void)_setSecureContents:(BOOL)secure {
-  if ([[NSUserDefaults standardUserDefaults]
-          boolForKey:kDisableScreenshotNotification]) {
+  if (atomic_load(&sMxDisableScreenshot)) {
     %orig(NO);
     return;
   }
@@ -317,18 +326,16 @@ static BOOL mxNeedsResponsePatching(void) {
 - (void)postNotificationName:(NSNotificationName)aName
                       object:(id)anObject
                     userInfo:(NSDictionary *)aUserInfo {
-  if ([aName isEqualToString:UIApplicationUserDidTakeScreenshotNotification] &&
-      [[NSUserDefaults standardUserDefaults]
-          boolForKey:kDisableScreenshotNotification]) {
+  if (atomic_load(&sMxDisableScreenshot) &&
+      [aName isEqualToString:UIApplicationUserDidTakeScreenshotNotification]) {
     return;
   }
   %orig;
 }
 
 - (void)postNotification:(NSNotification *)notification {
-  if ([notification.name isEqualToString:UIApplicationUserDidTakeScreenshotNotification] &&
-      [[NSUserDefaults standardUserDefaults]
-          boolForKey:kDisableScreenshotNotification]) {
+  if (atomic_load(&sMxDisableScreenshot) &&
+      [notification.name isEqualToString:UIApplicationUserDidTakeScreenshotNotification]) {
     return;
   }
   %orig;
@@ -616,7 +623,22 @@ static NSData *mxDecompressIfGzip(NSData *data) {
 
 %end
 
-    %ctor {
+%end // MainAppHooks
+
+%ctor {
+  if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+    atomic_store(&sMxIsAppEx, true);
+    return;
+  }
+  mxRefreshHooksPrefs();
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:NSUserDefaultsDidChangeNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                mxRefreshHooksPrefs();
+              }];
+  %init(MainAppHooks);
   // Load persisted deleted-message IDs from UserDefaults into memory on launch.
   [TLParser loadPersistedIds];
 }
