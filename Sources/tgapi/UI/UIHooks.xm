@@ -966,7 +966,8 @@ static const void *kMxGhostNodeBoxKey = &kMxGhostNodeBoxKey;
 // which is too subtle on its own to tell the user what just happened.
 void MxOpenTelegramURL(NSURL *url) {
     if (!url) return;
-    NSURL *targetURL = url;
+    NSURL *tgURL = url;
+    NSURL *sgURL = nil;
     if ([[url.scheme lowercaseString] isEqualToString:@"tg"]) {
         BOOL hasSgScheme = NO;
         NSArray *urlTypes = NSBundle.mainBundle.infoDictionary[@"CFBundleURLTypes"];
@@ -982,17 +983,25 @@ void MxOpenTelegramURL(NSURL *url) {
         if (hasSgScheme) {
             NSString *raw = url.absoluteString;
             if ([raw hasPrefix:@"tg://"]) {
-                targetURL = [NSURL URLWithString:[@"sg://" stringByAppendingString:[raw substringFromIndex:5]]] ?: url;
+                sgURL = [NSURL URLWithString:[@"sg://" stringByAppendingString:[raw substringFromIndex:5]]];
             }
         }
     }
     id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
     if ([delegate respondsToSelector:@selector(application:openURL:options:)]) {
-        if ([delegate application:UIApplication.sharedApplication openURL:targetURL options:@{}]) {
+        if (sgURL && [delegate application:UIApplication.sharedApplication openURL:sgURL options:@{}]) {
+            return;
+        }
+        if ([delegate application:UIApplication.sharedApplication openURL:tgURL options:@{}]) {
             return;
         }
     }
-    [UIApplication.sharedApplication openURL:targetURL options:@{} completionHandler:nil];
+    NSURL *primary = sgURL ?: tgURL;
+    [UIApplication.sharedApplication openURL:primary options:@{} completionHandler:^(BOOL success) {
+        if (!success && primary != tgURL) {
+            [UIApplication.sharedApplication openURL:tgURL options:@{} completionHandler:nil];
+        }
+    }];
 }
 
 void MxHapticLight(void) {
@@ -1494,8 +1503,10 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             }
         }
 
-        const CGFloat buttonSize = 34.0;
-        const CGFloat navBarTopOffset = 50.0;
+        const CGFloat buttonW = 54.0;
+        const CGFloat buttonH = 34.0;
+        const CGFloat topStart = 52.0;
+        const CGFloat rowGap = 8.0;
         const CGFloat rightMargin = 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
         BOOL hideOnScroll = NO;
@@ -1507,13 +1518,18 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
         }
 
-        void (^applyGlassCircle)(UIButton *) = ^(UIButton *btn) {
-            if ([btn viewWithTag:887766]) return;
+        void (^applyGlassPill)(UIButton *) = ^(UIButton *btn) {
+            UIView *oldBlur = [btn viewWithTag:887766];
+            if (oldBlur) {
+                oldBlur.frame = CGRectMake(0, 0, buttonW, buttonH);
+                oldBlur.layer.cornerRadius = buttonH / 2.0;
+                return;
+            }
             UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
             blur.tag = 887766;
-            blur.frame = CGRectMake(0, 0, buttonSize, buttonSize);
+            blur.frame = CGRectMake(0, 0, buttonW, buttonH);
             blur.userInteractionEnabled = NO;
-            blur.layer.cornerRadius = buttonSize / 2.0;
+            blur.layer.cornerRadius = buttonH / 2.0;
             blur.clipsToBounds = YES;
             blur.layer.borderWidth = 0.5;
             blur.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
@@ -1522,6 +1538,58 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             if (btn.imageView) [btn bringSubviewToFront:btn.imageView];
         };
 
+        // Peer Info (#) button on TOP, matching Telegram's "Edit" pill size
+        BOOL showInfoBtn = (peerId != 0) && [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
+        if (!showInfoBtn) {
+            if (existingInfo) [existingInfo removeFromSuperview];
+        } else {
+            UIButton *infoBtn = existingInfo;
+            if (!infoBtn) {
+                infoBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+                infoBtn.tag = kMxPeerInfoButtonTag;
+                infoBtn.layer.zPosition = 9999;
+                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
+                                           UIViewAutoresizingFlexibleBottomMargin;
+                UIImage *icon = [UIImage systemImageNamed:@"number"];
+                UIImageSymbolConfiguration *cfg =
+                    [UIImageSymbolConfiguration configurationWithPointSize:15
+                                                                    weight:UIImageSymbolWeightSemibold];
+                if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
+                [infoBtn setImage:icon forState:UIControlStateNormal];
+                infoBtn.tintColor = [UIColor systemBlueColor];
+                [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
+                            action:@selector(handleTap:)
+                  forControlEvents:UIControlEventTouchUpInside];
+                [container addSubview:infoBtn];
+            }
+            applyGlassPill(infoBtn);
+            if (infoBtn.imageView) [infoBtn bringSubviewToFront:infoBtn.imageView];
+
+            objc_setAssociatedObject(infoBtn, kMxGhostPeerIdKey, @(peerId),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            MxWeakBox *box = [MxWeakBox new];
+            box.object = headerNode;
+            objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+            if (window) {
+                CGPoint desired = CGPointMake(
+                    CGRectGetWidth(window.bounds) - buttonW - rightMargin,
+                    window.safeAreaInsets.top + topStart);
+                CGPoint local = [container convertPoint:desired fromView:nil];
+                infoBtn.frame = CGRectMake(local.x, local.y, buttonW, buttonH);
+                infoBtn.hidden = hideOnScroll;
+            } else {
+                CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
+                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonW - rightMargin,
+                                           topInset + topStart,
+                                           buttonW, buttonH);
+                infoBtn.hidden = NO;
+            }
+            [container bringSubviewToFront:infoBtn];
+        }
+
+        // Ghost Eye button BELOW # (or at topStart if # is disabled)
         BOOL showEye = (peerId > 0 && !isOwnProfile);
         if (!showEye) {
             if (existing) [existing removeFromSuperview];
@@ -1535,12 +1603,12 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 button.layer.zPosition = 9999;
                 button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
                                           UIViewAutoresizingFlexibleBottomMargin;
-                applyGlassCircle(button);
                 [button addTarget:[MxGhostExceptionButtonTarget shared]
                            action:@selector(handleTap:)
                  forControlEvents:UIControlEventTouchUpInside];
                 [container addSubview:button];
             }
+            applyGlassPill(button);
 
             objc_setAssociatedObject(button, kMxGhostPeerIdKey, @(peerId),
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1550,74 +1618,24 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             objc_setAssociatedObject(button, kMxGhostNodeBoxKey, box,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
+            CGFloat eyeTop = topStart + (showInfoBtn ? (buttonH + rowGap) : 0.0);
             if (window) {
                 CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - rightMargin,
-                    window.safeAreaInsets.top + navBarTopOffset);
+                    CGRectGetWidth(window.bounds) - buttonW - rightMargin,
+                    window.safeAreaInsets.top + eyeTop);
                 CGPoint local = [container convertPoint:desired fromView:nil];
-                button.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
+                button.frame = CGRectMake(local.x, local.y, buttonW, buttonH);
                 button.hidden = hideOnScroll;
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - rightMargin,
-                                          topInset + navBarTopOffset,
-                                          buttonSize, buttonSize);
+                button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonW - rightMargin,
+                                          topInset + eyeTop,
+                                          buttonW, buttonH);
                 button.hidden = NO;
             }
             updateGhostExceptionButtonAppearance(button, isException);
+            if (button.imageView) [button bringSubviewToFront:button.imageView];
             [container bringSubviewToFront:button];
-        }
-
-        // Peer Info (#) button: ID + estimated sign-up year + profile changes
-        BOOL showInfoBtn = (peerId != 0) && [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
-        if (!showInfoBtn) {
-            if (existingInfo) [existingInfo removeFromSuperview];
-        } else {
-            UIButton *infoBtn = existingInfo;
-            if (!infoBtn) {
-                infoBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-                infoBtn.tag = kMxPeerInfoButtonTag;
-                infoBtn.layer.zPosition = 9999;
-                infoBtn.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin |
-                                           UIViewAutoresizingFlexibleBottomMargin;
-                applyGlassCircle(infoBtn);
-                UIImage *icon = [UIImage systemImageNamed:@"number"];
-                UIImageSymbolConfiguration *cfg =
-                    [UIImageSymbolConfiguration configurationWithPointSize:15
-                                                                    weight:UIImageSymbolWeightSemibold];
-                if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
-                [infoBtn setImage:icon forState:UIControlStateNormal];
-                infoBtn.tintColor = [UIColor systemBlueColor];
-                if (infoBtn.imageView) [infoBtn bringSubviewToFront:infoBtn.imageView];
-                [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
-                            action:@selector(handleTap:)
-                  forControlEvents:UIControlEventTouchUpInside];
-                [container addSubview:infoBtn];
-            }
-
-            objc_setAssociatedObject(infoBtn, kMxGhostPeerIdKey, @(peerId),
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            MxWeakBox *box = [MxWeakBox new];
-            box.object = headerNode;
-            objc_setAssociatedObject(infoBtn, kMxGhostNodeBoxKey, box,
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-            CGFloat infoRightMargin = rightMargin + (showEye ? (buttonSize + 8.0) : 0.0);
-            if (window) {
-                CGPoint desired = CGPointMake(
-                    CGRectGetWidth(window.bounds) - buttonSize - infoRightMargin,
-                    window.safeAreaInsets.top + navBarTopOffset);
-                CGPoint local = [container convertPoint:desired fromView:nil];
-                infoBtn.frame = CGRectMake(local.x, local.y, buttonSize, buttonSize);
-                infoBtn.hidden = hideOnScroll;
-            } else {
-                CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
-                infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonSize - infoRightMargin,
-                                           topInset + navBarTopOffset,
-                                           buttonSize, buttonSize);
-                infoBtn.hidden = NO;
-            }
-            [container bringSubviewToFront:infoBtn];
         }
     } @catch (NSException *e) {}
 }

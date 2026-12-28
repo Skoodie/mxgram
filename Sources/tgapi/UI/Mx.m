@@ -2151,12 +2151,20 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   NSString *username = entry[kMxGhostExceptionUsername];
   NSNumber *peerId = entry[kMxGhostExceptionId];
 
-  // A username resolves reliably; the numeric form only works for peers
-  // Telegram already knows about, which is why it is the fallback.
+  if (!username.length && peerId && peerId.longLongValue != 0) {
+    NSDictionary *cached = [TLParser cachedPeerInfoForId:peerId];
+    username = cached[@"username"];
+  }
+  if ([username hasPrefix:@"@"]) {
+    username = [username substringFromIndex:1];
+  }
+
+  // tg://resolve?domain= works reliably for public usernames; tg://user?id=
+  // opens the profile directly when only a numeric ID is available.
   NSString *urlString =
       username.length
           ? [NSString stringWithFormat:@"tg://resolve?domain=%@", username]
-          : [NSString stringWithFormat:@"tg://openmessage?user_id=%@", peerId];
+          : [NSString stringWithFormat:@"tg://user?id=%@", peerId];
 
   NSURL *url = [NSURL URLWithString:urlString];
   if (!url) return;
@@ -2164,11 +2172,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   if (self.presentingViewController) {
     [self dismissViewControllerAnimated:YES
                              completion:^{
-                               MxOpenTelegramURL(url);
+                               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                 MxOpenTelegramURL(url);
+                               });
                              }];
   } else if (self.navigationController) {
     [self.navigationController popToRootViewControllerAnimated:YES];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       MxOpenTelegramURL(url);
     });
   } else {
