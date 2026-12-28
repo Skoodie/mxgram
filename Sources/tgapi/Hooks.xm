@@ -473,34 +473,32 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             // updateDeleteMessages carries no peer, and needs none: it covers
             // private chats and basic groups, whose ids all come from one
             // per-account sequence. 0 is the key for that sequence.
+            Class tlParser = NSClassFromString(@"TLParser");
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
               memcpy(&origId, bytes + i + 12 + k * 4, 4);
-              [NSClassFromString(@"TLParser") addDeletedId:origId peer:0];
-              [deletedIdsArr addObject:@(origId)];
+              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:0];
+              if (!keep) continue;
+              [tlParser addDeletedId:origId peer:0];
+              if (antiRevoke) {
+                [deletedIdsArr addObject:@(origId)];
+                int32_t zero = 0;
+                memcpy(bytes + i + 12 + k * 4, &zero, 4);
+                modified = YES;
+              } else if (antiSelfDestruct &&
+                         [tlParser isMessageSelfDestructing:@(origId)]) {
+                int32_t zero = 0;
+                memcpy(bytes + i + 12 + k * 4, &zero, 4);
+                modified = YES;
+              }
             }
-            if (antiRevoke) {
-              if (deletedIdsArr.count > 0) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                  [[NSNotificationCenter defaultCenter]
-                      postNotificationName:@"MxMessageDeletedRealtime"
-                                    object:nil
-                                  userInfo:@{@"ids" : deletedIdsArr}];
-                });
-              }
-              memset(bytes + i + 12, 0, (NSUInteger)count * 4);
-              modified = YES;
-            } else if (antiSelfDestruct) {
-              for (int32_t k = 0; k < count; k++) {
-                int32_t origId = 0;
-                memcpy(&origId, bytes + i + 12 + k * 4, 4);
-                if ([NSClassFromString(@"TLParser")
-                        isMessageSelfDestructing:@(origId)]) {
-                  int32_t zero = 0;
-                  memcpy(bytes + i + 12 + k * 4, &zero, 4);
-                  modified = YES;
-                }
-              }
+            if (antiRevoke && deletedIdsArr.count > 0) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:@"MxMessageDeletedRealtime"
+                                  object:nil
+                                userInfo:@{@"ids" : deletedIdsArr}];
+              });
             }
           }
         }
@@ -526,34 +524,32 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             int64_t channelId = 0;
             memcpy(&channelId, bytes + i + 4, 8);
             int64_t channelPeer = -(1000000000000LL + channelId);
+            Class tlParser = NSClassFromString(@"TLParser");
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
               memcpy(&origId, bytes + i + 20 + k * 4, 4);
-              [NSClassFromString(@"TLParser") addDeletedId:origId peer:channelPeer];
-              [deletedIdsArr addObject:@(origId)];
+              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:channelPeer];
+              if (!keep) continue;
+              [tlParser addDeletedId:origId peer:channelPeer];
+              if (antiRevoke) {
+                [deletedIdsArr addObject:@(origId)];
+                int32_t zero = 0;
+                memcpy(bytes + i + 20 + k * 4, &zero, 4);
+                modified = YES;
+              } else if (antiSelfDestruct &&
+                         [tlParser isMessageSelfDestructing:@(origId)]) {
+                int32_t zero = 0;
+                memcpy(bytes + i + 20 + k * 4, &zero, 4);
+                modified = YES;
+              }
             }
-            if (antiRevoke) {
-              if (deletedIdsArr.count > 0) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                  [[NSNotificationCenter defaultCenter]
-                      postNotificationName:@"MxMessageDeletedRealtime"
-                                    object:nil
-                                  userInfo:@{@"ids" : deletedIdsArr}];
-                });
-              }
-              memset(bytes + i + 20, 0, (NSUInteger)count * 4);
-              modified = YES;
-            } else if (antiSelfDestruct) {
-              for (int32_t k = 0; k < count; k++) {
-                int32_t origId = 0;
-                memcpy(&origId, bytes + i + 20 + k * 4, 4);
-                if ([NSClassFromString(@"TLParser")
-                        isMessageSelfDestructing:@(origId)]) {
-                  int32_t zero = 0;
-                  memcpy(bytes + i + 20 + k * 4, &zero, 4);
-                  modified = YES;
-                }
-              }
+            if (antiRevoke && deletedIdsArr.count > 0) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:@"MxMessageDeletedRealtime"
+                                  object:nil
+                                userInfo:@{@"ids" : deletedIdsArr}];
+              });
             }
           }
         }

@@ -1499,7 +1499,10 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         const CGFloat rightMargin = 16.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
         BOOL hideOnScroll = NO;
-        if (window) {
+        NSNumber *scrollHidden = objc_getAssociatedObject(container, "MxScrolledHidden");
+        if (scrollHidden && scrollHidden.boolValue) {
+            hideOnScroll = YES;
+        } else if (window) {
             CGRect hdrWin = [headerView convertRect:headerView.bounds toView:window];
             hideOnScroll = (CGRectGetMaxY(hdrWin) < window.safeAreaInsets.top + 135.0);
         }
@@ -2143,16 +2146,25 @@ static Class mxChatControllerClass(void) {
 %hook UIScrollView
 - (void)setContentOffset:(CGPoint)contentOffset {
     %orig;
-    UIView *p1 = self.superview;
-    UIView *p2 = p1.superview;
-    UIView *host = ([p1 viewWithTag:kMxPeerInfoButtonTag] || [p1 viewWithTag:kMxGhostExceptionButtonTag]) ? p1
-                 : (([p2 viewWithTag:kMxPeerInfoButtonTag] || [p2 viewWithTag:kMxGhostExceptionButtonTag]) ? p2 : nil);
+    if (self.contentSize.height <= self.bounds.size.height + 1.0) return;
+    UIView *eyeBtn = nil;
+    UIView *infoBtn = nil;
+    UIView *host = nil;
+    UIView *candidates[2] = { self.superview, self.superview.superview };
+    for (int i = 0; i < 2; i++) {
+        UIView *c = candidates[i];
+        if (!c) continue;
+        for (UIView *sub in c.subviews) {
+            if (sub.tag == kMxGhostExceptionButtonTag) { eyeBtn = sub; host = c; }
+            else if (sub.tag == kMxPeerInfoButtonTag) { infoBtn = sub; host = c; }
+        }
+        if (host) break;
+    }
     if (!host) return;
-    UIView *eyeBtn = [host viewWithTag:kMxGhostExceptionButtonTag];
-    UIView *infoBtn = [host viewWithTag:kMxPeerInfoButtonTag];
     BOOL shouldHide = (contentOffset.y + self.contentInset.top > 25.0);
-    if (eyeBtn) eyeBtn.hidden = shouldHide;
-    if (infoBtn) infoBtn.hidden = shouldHide;
+    objc_setAssociatedObject(host, "MxScrolledHidden", @(shouldHide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (eyeBtn && eyeBtn.hidden != shouldHide) eyeBtn.hidden = shouldHide;
+    if (infoBtn && infoBtn.hidden != shouldHide) infoBtn.hidden = shouldHide;
 }
 %end
 

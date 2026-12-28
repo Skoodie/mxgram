@@ -45,10 +45,30 @@ class TLParser: NSObject {
         }
     }
 
+    private static func resolveDeletedPeer(id: Int32, peer: Int64) -> Int64 {
+        if peer != 0 { return peer }
+        return deletedQueue.sync {
+            if let entry = _msgTextById["\(id)"],
+               let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                return p
+            }
+            return 0
+        }
+    }
+
+    @objc static func shouldKeepDeletedId(_ id: Int32, peer: Int64) -> Bool {
+        guard id != 0 else { return false }
+        let resolved = resolveDeletedPeer(id: id, peer: peer)
+        if !isDeletedScopeAllowed(peer: resolved) { return false }
+        if resolved != 0 && isPeerSkippedForDeleted(resolved) { return false }
+        return true
+    }
+
     @objc static func addDeletedId(_ id: Int32, peer: Int64) {
         guard id != 0 else { return }
-        if !isDeletedScopeAllowed(peer: peer) { return }
-        if peer != 0 && isPeerSkippedForDeleted(peer) { return }
+        let resolved = resolveDeletedPeer(id: id, peer: peer)
+        if !isDeletedScopeAllowed(peer: resolved) { return }
+        if resolved != 0 && isPeerSkippedForDeleted(resolved) { return }
         deletedQueue.async(flags: .barrier) {
             _deletedIds[id, default: []].insert(peer)
             // Written from the in-memory map rather than read back and appended
@@ -2089,17 +2109,26 @@ class TLParser: NSObject {
 
         let live = ids.filter { $0 != 0 }
         guard !live.isEmpty else { return nil }
-        live.forEach { addDeletedId($0, peer: peer) }
-
+        var keptIds = [Int32]()
         let kept = ids.map { id -> Int32 in
             if id == 0 { return 0 }
-            if antiRevoke { return 0 }
-            return selfDestructingMessageIds.contains(id) ? 0 : id
+            let allow = shouldKeepDeletedId(id, peer: peer)
+            if allow {
+                addDeletedId(id, peer: peer)
+            }
+            if antiRevoke && allow {
+                keptIds.append(id)
+                return 0
+            }
+            if antiSelfDestruct && selfDestructingMessageIds.contains(id) && allow {
+                return 0
+            }
+            return id
         }
         guard kept != ids else { return nil }
 
-        if antiRevoke {
-            let saved = live.map { NSNumber(value: $0) }
+        if antiRevoke && !keptIds.isEmpty {
+            let saved = keptIds.map { NSNumber(value: $0) }
             DispatchQueue.main.async {
                 NotificationCenter.default.post(
                     name: NSNotification.Name("MxMessageDeletedRealtime"),

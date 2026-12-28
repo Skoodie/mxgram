@@ -2091,6 +2091,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
   NSNumber *peerId = exceptions[indexPath.row][kMxGhostExceptionId];
   [MxGhostExceptions removePeerId:peerId.longLongValue];
+  [self markPendingChanges];
   // Removing the last entry swaps the row for the empty-state row rather than
   // deleting it, so the section is reloaded instead of the row animated out.
   [self reloadGhostExceptions];
@@ -2664,6 +2665,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                    [defaults setObject:txt forKey:kFakeDeviceName];
                                    [defaults setBool:YES forKey:kFakeDeviceEnabled];
                                  }
+                                 [weakSelf markPendingChanges];
                                  if (weakSelf.searchQuery.length > 0) {
                                    [weakSelf rebuildSearchResults];
                                    [weakSelf.tableView reloadData];
@@ -2695,6 +2697,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                      if ([k isEqualToString:@"MxProfileSnapshots"] ||
                                          [k isEqualToString:@"MxProfileChanges"] ||
                                          [k isEqualToString:@"MxDeletedMessagesLog"] ||
+                                         [k isEqualToString:@"MxEditedMessagesLog"] ||
+                                         [k isEqualToString:@"MxMsgSnapshots"] ||
+                                         [k isEqualToString:@"MxSkipDeletedPeers"] ||
                                          [k isEqualToString:@"MxDeletedMsgIds"] ||
                                          [k isEqualToString:@"MxEditHistory"]) {
                                        continue;
@@ -2787,6 +2792,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                    [defaults setObject:@(value) forKey:kCustomStarsValue];
                                    [defaults setBool:YES forKey:kCustomStarsEnabled];
                                  }
+                                 [weakSelf markPendingChanges];
                                  reload();
                                }]];
 
