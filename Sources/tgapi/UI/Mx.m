@@ -1176,6 +1176,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   // Cache policy to ensure we get fresh data
   req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
 
+  __weak typeof(self) weakSelf = self;
   [[[NSURLSession sharedSession]
       dataTaskWithRequest:req
         completionHandler:^(NSData *data, NSURLResponse *response,
@@ -1188,14 +1189,16 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                                          error:nil];
 
           dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
             if ([parsed isKindOfClass:[NSArray class]]) {
-              self.announcementsData = (NSArray *)parsed;
+              strongSelf.announcementsData = (NSArray *)parsed;
             } else if ([parsed isKindOfClass:[NSDictionary class]]) {
-              self.announcementsData = @[ parsed ];
+              strongSelf.announcementsData = @[ parsed ];
             } else {
-              self.announcementsData = @[];
+              strongSelf.announcementsData = @[];
             }
-            [self rebuildAnnouncementCards];
+            [strongSelf rebuildAnnouncementCards];
           });
         }] resume];
 }

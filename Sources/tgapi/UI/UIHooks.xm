@@ -738,14 +738,17 @@ static void showWelcomeAlertIfNeeded() {
     startBtn.backgroundColor = [UIColor systemBlueColor];
     [startBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     startBtn.layer.cornerRadius = 12.0;
+    __weak UIViewController *weakWelcomeVC = welcomeVC;
+    __weak UIView *weakCard = card;
+    __weak UIView *weakBlur = blurBg;
     [startBtn addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
         markShown();
         [UIView animateWithDuration:0.22 animations:^{
-            blurBg.alpha = 0.0;
-            card.alpha = 0.0;
-            card.transform = CGAffineTransformMakeScale(0.92, 0.92);
+            weakBlur.alpha = 0.0;
+            weakCard.alpha = 0.0;
+            weakCard.transform = CGAffineTransformMakeScale(0.92, 0.92);
         } completion:^(BOOL finished) {
-            [welcomeVC dismissViewControllerAnimated:NO completion:nil];
+            [weakWelcomeVC dismissViewControllerAnimated:NO completion:nil];
         }];
     }] forControlEvents:UIControlEventTouchUpInside];
     [card addSubview:startBtn];
@@ -1206,9 +1209,11 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         banner.transform = CGAffineTransformIdentity;
     } completion:nil];
 
+    __weak MxDeleteBannerView *weakBanner = banner;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (banner.superview) {
-            [banner mxDismiss];
+        MxDeleteBannerView *b = weakBanner;
+        if (b && b.superview) {
+            [b mxDismiss];
         }
     });
 }
@@ -1461,6 +1466,32 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
     return nil;
 }
 
+static const void *kMxScrolledHiddenKey = &kMxScrolledHiddenKey;
+
+static UIVisualEffect *mxCreateGlassEffect(void) {
+    Class glassCls = NSClassFromString(@"UIGlassEffect");
+    if (glassCls) {
+        // iOS 26 native Liquid Glass (style 1 = Clear, matches Telegram's translucent Edit pill)
+        SEL effSel = NSSelectorFromString(@"effectWithStyle:");
+        Method m = class_getClassMethod(glassCls, effSel);
+        id eff = nil;
+        if (m) {
+            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(m))(glassCls, effSel, 1);
+        } else {
+            eff = [[glassCls alloc] init];
+        }
+        if (eff) {
+            SEL intSel = NSSelectorFromString(@"setInteractive:");
+            Method im = class_getInstanceMethod(glassCls, intSel);
+            if (im) {
+                ((void (*)(id, SEL, BOOL))method_getImplementation(im))(eff, intSel, YES);
+            }
+            return (UIVisualEffect *)eff;
+        }
+    }
+    return nil;
+}
+
 static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peerId) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1519,7 +1550,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         const CGFloat rightMargin = 12.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
         BOOL hideOnScroll = NO;
-        NSNumber *scrollHidden = objc_getAssociatedObject(container, "MxScrolledHidden");
+        NSNumber *scrollHidden = objc_getAssociatedObject(container, kMxScrolledHiddenKey);
         if (scrollHidden && scrollHidden.boolValue) {
             hideOnScroll = YES;
         } else if (window) {
@@ -1534,16 +1565,32 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 oldBlur.layer.cornerRadius = buttonH / 2.0;
                 return;
             }
-            UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-            blur.tag = 887766;
-            blur.frame = CGRectMake(0, 0, buttonW, buttonH);
-            blur.userInteractionEnabled = NO;
-            blur.layer.cornerRadius = buttonH / 2.0;
-            blur.clipsToBounds = YES;
-            blur.layer.borderWidth = 0.5;
-            blur.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
-            [btn insertSubview:blur atIndex:0];
-            [btn sendSubviewToBack:blur];
+            UIVisualEffect *glass = mxCreateGlassEffect();
+            if (glass) {
+                UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:glass];
+                blur.tag = 887766;
+                blur.frame = CGRectMake(0, 0, buttonW, buttonH);
+                blur.userInteractionEnabled = NO;
+                blur.layer.cornerRadius = buttonH / 2.0;
+                blur.clipsToBounds = YES;
+                [btn insertSubview:blur atIndex:0];
+                [btn sendSubviewToBack:blur];
+            } else {
+                UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, buttonW, buttonH)];
+                pill.tag = 887766;
+                pill.userInteractionEnabled = NO;
+                pill.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+                    return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+                        ? [UIColor colorWithWhite:1.0 alpha:0.12]
+                        : [UIColor colorWithWhite:0.0 alpha:0.06];
+                }];
+                pill.layer.cornerRadius = buttonH / 2.0;
+                pill.clipsToBounds = YES;
+                pill.layer.borderWidth = 0.5;
+                pill.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
+                [btn insertSubview:pill atIndex:0];
+                [btn sendSubviewToBack:pill];
+            }
             if (btn.imageView) [btn bringSubviewToFront:btn.imageView];
         };
 
@@ -2203,9 +2250,9 @@ static Class mxChatControllerClass(void) {
     }
     if (!host) return;
     BOOL shouldHide = (contentOffset.y + self.contentInset.top > 25.0);
-    NSNumber *prev = objc_getAssociatedObject(host, "MxScrolledHidden");
+    NSNumber *prev = objc_getAssociatedObject(host, kMxScrolledHiddenKey);
     if (prev && prev.boolValue == shouldHide) return;
-    objc_setAssociatedObject(host, "MxScrolledHidden", @(shouldHide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(host, kMxScrolledHiddenKey, @(shouldHide), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (eyeBtn) eyeBtn.userInteractionEnabled = !shouldHide;
     if (infoBtn) infoBtn.userInteractionEnabled = !shouldHide;
     [UIView animateWithDuration:0.16
