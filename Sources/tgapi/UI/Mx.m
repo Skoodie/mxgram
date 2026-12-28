@@ -609,7 +609,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self setupFooterView];
   [self refreshHeaderStatusBadge];
   [self setupApplyButton];
-  self.title = @"Mx";
+  self.title = nil;
   if (@available(iOS 11.0, *)) {
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
   }
@@ -744,21 +744,20 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)setupIconAsHeader {
+  // Paperplane logo directly in the navigation bar center (replaces "Mx" text)
+  UIImageView *navLogo = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 30, 30)];
+  UIImageSymbolConfiguration *logoCfg = [UIImageSymbolConfiguration
+      configurationWithPointSize:24.0
+                          weight:UIImageSymbolWeightSemibold];
+  navLogo.image = [[UIImage systemImageNamed:@"paperplane.fill" withConfiguration:logoCfg]
+      imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+  navLogo.tintColor = [UIColor systemBlueColor];
+  navLogo.contentMode = UIViewContentModeScaleAspectFit;
+  self.navigationItem.titleView = navLogo;
+
   CGFloat w = self.tableView.frame.size.width > 0 ? self.tableView.frame.size.width : 375.0;
   UIView *headerContainer = [[UIView alloc]
-      initWithFrame:CGRectMake(0, 0, w, 110)];
-
-  // Clean standalone paperplane logo (no square background)
-  UIImageView *logoIcon = [[UIImageView alloc] init];
-  logoIcon.translatesAutoresizingMaskIntoConstraints = NO;
-  logoIcon.tag = 100;
-  UIImageSymbolConfiguration *logoCfg = [UIImageSymbolConfiguration
-      configurationWithPointSize:32.0
-                          weight:UIImageSymbolWeightSemibold];
-  logoIcon.image = [[UIImage systemImageNamed:@"paperplane.fill" withConfiguration:logoCfg]
-      imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-  logoIcon.tintColor = [UIColor systemBlueColor];
-  logoIcon.contentMode = UIViewContentModeScaleAspectFit;
+      initWithFrame:CGRectMake(0, 0, w, 54)];
 
   self.searchBar = [[UISearchBar alloc] init];
   self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -766,7 +765,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.searchBar.placeholder = MxTxt(@"Поиск по настройкам…", @"Search settings…");
   self.searchBar.delegate = self;
 
-  [headerContainer addSubview:logoIcon];
   [headerContainer addSubview:self.searchBar];
 
   // Announcements container (vertical stack below search bar)
@@ -776,12 +774,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [headerContainer addSubview:self.announcementsContainer];
 
   [NSLayoutConstraint activateConstraints:@[
-    [logoIcon.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:8],
-    [logoIcon.centerXAnchor constraintEqualToAnchor:headerContainer.centerXAnchor],
-    [logoIcon.widthAnchor constraintEqualToConstant:36],
-    [logoIcon.heightAnchor constraintEqualToConstant:36],
-
-    [self.searchBar.topAnchor constraintEqualToAnchor:logoIcon.bottomAnchor constant:12],
+    [self.searchBar.topAnchor constraintEqualToAnchor:headerContainer.topAnchor constant:6],
     [self.searchBar.leadingAnchor constraintEqualToAnchor:headerContainer.leadingAnchor constant:8],
     [self.searchBar.trailingAnchor constraintEqualToAnchor:headerContainer.trailingAnchor constant:-8],
     [self.searchBar.heightAnchor constraintEqualToConstant:40],
@@ -1154,7 +1147,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
             .height +
         14;
   }
-  CGFloat totalHeight = 110 + bannerHeight;
+  CGFloat totalHeight = 54 + bannerHeight;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
