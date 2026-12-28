@@ -12,11 +12,11 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.18",
-      "versionDate": "2026-12-28T13:50:16+01:00",
-      "versionDescription": "Автосборка Codemagic (v13.5.1-mx18): свежий Mx.dylib + Pro + уведомления.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx18/Swiftgram-13.5.1-Mx.ipa",
-      "size": 95065314
+      "version": "13.5.1.19",
+      "versionDate": "2026-12-28T13:58:14+01:00",
+      "versionDescription": "Автосборка Codemagic (v13.5.1-mx19): свежий Mx.dylib + Pro + уведомления.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx19/Swiftgram-13.5.1-Mx.ipa",
+      "size": 95065405
     }
   ]
 }
