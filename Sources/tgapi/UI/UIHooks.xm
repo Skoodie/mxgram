@@ -1511,11 +1511,11 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             }
         }
 
-        const CGFloat buttonW = 68.0;
-        const CGFloat buttonH = 34.0;
-        const CGFloat topStart = 52.0;
+        const CGFloat buttonW = 66.0;
+        const CGFloat buttonH = 40.0;
+        const CGFloat topStart = 54.0;
         const CGFloat rowGap = 8.0;
-        const CGFloat rightMargin = 16.0;
+        const CGFloat rightMargin = 12.0;
         UIWindow *window = headerView.window ?: UIApplication.sharedApplication.keyWindow;
         BOOL hideOnScroll = NO;
         NSNumber *scrollHidden = objc_getAssociatedObject(container, "MxScrolledHidden");

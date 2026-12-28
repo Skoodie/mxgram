@@ -825,7 +825,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (NSArray<NSDictionary *> *)allSearchableEntries {
   return @[
-    @{@"title": MxTxt(@"Режим невидимки (Ghost Mode)", @"Ghost Mode"), @"sub": MxTxt(@"Главный тумблер режима невидимки", @"Master toggle for Ghost Mode"), @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
+    @{@"title": MxTxt(@"Режим невидимки", @"Ghost Mode"), @"sub": MxTxt(@"Главный тумблер режима невидимки", @"Master toggle for Ghost Mode"), @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed"), @"sub": MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played."), @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
     @{@"title": TGLoc(@"ANTI_REVOKE_TITLE"), @"sub": TGLoc(@"ANTI_REVOKE_SUBTITLE"), @"key": kAntiRevoke, @"icon": @"trash.slash.fill", @"color": [UIColor systemPinkColor]},
