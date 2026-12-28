@@ -2160,12 +2160,19 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   NSURL *url = [NSURL URLWithString:urlString];
   if (!url) return;
 
-  // The Mx menu is modal — it has to go away before the profile can show
-  // underneath it.
-  [self dismissViewControllerAnimated:YES
-                           completion:^{
-                             MxOpenTelegramURL(url);
-                           }];
+  if (self.presentingViewController) {
+    [self dismissViewControllerAnimated:YES
+                             completion:^{
+                               MxOpenTelegramURL(url);
+                             }];
+  } else if (self.navigationController) {
+    [self.navigationController popToRootViewControllerAnimated:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      MxOpenTelegramURL(url);
+    });
+  } else {
+    MxOpenTelegramURL(url);
+  }
 }
 
 #pragma mark - Download Speed Boost
