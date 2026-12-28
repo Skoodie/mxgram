@@ -2447,6 +2447,42 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
   [full appendFormat:@"\nRecent RPC: %@\n", mxRecentFunctionIDs()];
 
+  // Include App Group / NSE, deletion path, and recent debug lines in copied report
+  @try {
+    Class bpCls = NSClassFromString(@"LSBundleProxy");
+    if (bpCls && [bpCls respondsToSelector:@selector(bundleProxyForCurrentProcess)]) {
+      id proxy = [bpCls performSelector:@selector(bundleProxyForCurrentProcess)];
+      NSDictionary *ent = [proxy respondsToSelector:@selector(entitlements)] ? [proxy performSelector:@selector(entitlements)] : nil;
+      NSArray *groups = [ent isKindOfClass:[NSDictionary class]] ? ent[@"com.apple.security.application-groups"] : nil;
+      NSArray *kc = [ent isKindOfClass:[NSDictionary class]] ? ent[@"keychain-access-groups"] : nil;
+      [full appendFormat:@"\n— AppGroup/NSE —\ngroups=[%@]\nkc=[%@]\n",
+       [groups isKindOfClass:[NSArray class]] ? [groups componentsJoinedByString:@","] : @"none",
+       [kc isKindOfClass:[NSArray class]] ? [kc componentsJoinedByString:@","] : @"none"];
+      if ([groups isKindOfClass:[NSArray class]] && groups.count > 0) {
+        NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:groups.firstObject];
+        [full appendFormat:@"groupURL=%@\n", gURL ? gURL.lastPathComponent : @"nil"];
+        if (gURL) {
+          NSString *nse = [NSString stringWithContentsOfURL:[gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"]
+                                                   encoding:NSUTF8StringEncoding error:nil];
+          if (nse.length > 0) [full appendFormat:@"NSE:\n%@\n", nse];
+        }
+      }
+    }
+  } @catch (NSException *e) {}
+
+  NSString *delDiag = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_del_diag.txt"]
+                                                encoding:NSUTF8StringEncoding error:nil];
+  if (delDiag.length > 0) {
+    if (delDiag.length > 800) delDiag = [delDiag substringFromIndex:delDiag.length - 800];
+    [full appendFormat:@"\n— DEL —\n%@\n", delDiag];
+  }
+  NSString *dbgTail = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_debug.txt"]
+                                                encoding:NSUTF8StringEncoding error:nil];
+  if (dbgTail.length > 0) {
+    if (dbgTail.length > 1000) dbgTail = [dbgTail substringFromIndex:dbgTail.length - 1000];
+    [full appendFormat:@"\n— DBG —\n%@\n", dbgTail];
+  }
+
   MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
   vc.sections = @[
     @{@"rows": summaryRows},
