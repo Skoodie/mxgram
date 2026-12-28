@@ -1493,19 +1493,20 @@ static const void *kMxScrolledHiddenKey = &kMxScrolledHiddenKey;
 static UIVisualEffect *mxCreateGlassEffect(void) {
     Class glassCls = NSClassFromString(@"UIGlassEffect");
     if (glassCls) {
-        // iOS 26/27 native Liquid Glass (style 0 = Regular, darker & closer to Telegram's Edit pill)
+        // Exact match to Swiftgram/Telegram-iOS GlassBackgroundComponent.swift:
+        // UIGlassEffect(style: .regular), no tintColor, isInteractive = false
         id eff = nil;
-        SEL classEffSel = NSSelectorFromString(@"effectWithStyle:");
-        Method cm = class_getClassMethod(glassCls, classEffSel);
-        if (cm) {
-            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 0);
+        SEL initEffSel = NSSelectorFromString(@"initWithStyle:");
+        Method im = class_getInstanceMethod(glassCls, initEffSel);
+        if (im) {
+            id raw = [glassCls alloc];
+            eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(im))(raw, initEffSel, 0);
         }
         if (!eff) {
-            SEL initEffSel = NSSelectorFromString(@"initWithStyle:");
-            Method im = class_getInstanceMethod(glassCls, initEffSel);
-            if (im) {
-                id raw = [glassCls alloc];
-                eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(im))(raw, initEffSel, 0);
+            SEL classEffSel = NSSelectorFromString(@"effectWithStyle:");
+            Method cm = class_getClassMethod(glassCls, classEffSel);
+            if (cm) {
+                eff = ((id (*)(id, SEL, NSInteger))method_getImplementation(cm))(glassCls, classEffSel, 0);
             }
         }
         if (!eff) {
@@ -1515,17 +1516,7 @@ static UIVisualEffect *mxCreateGlassEffect(void) {
             SEL intSel = NSSelectorFromString(@"setInteractive:");
             Method sm = class_getInstanceMethod(glassCls, intSel);
             if (sm) {
-                ((void (*)(id, SEL, BOOL))method_getImplementation(sm))(eff, intSel, YES);
-            }
-            SEL tintSel = NSSelectorFromString(@"setTintColor:");
-            Method tm = class_getInstanceMethod(glassCls, tintSel);
-            if (tm) {
-                UIColor *darkTint = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-                    return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
-                        ? [UIColor colorWithWhite:0.0 alpha:0.28]
-                        : [UIColor colorWithWhite:1.0 alpha:0.08];
-                }];
-                ((void (*)(id, SEL, id))method_getImplementation(tm))(eff, tintSel, darkTint);
+                ((void (*)(id, SEL, BOOL))method_getImplementation(sm))(eff, intSel, NO);
             }
             return (UIVisualEffect *)eff;
         }
