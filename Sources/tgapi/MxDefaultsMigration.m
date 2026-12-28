@@ -27,6 +27,9 @@ static NSString *const kNewPrefix = @"Mx";
 
 __attribute__((constructor(101))) static void MxMigrateDefaultsFromLead(void) {
   @autoreleasepool {
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+      return;
+    }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     if ([defaults boolForKey:kMxMigrationDoneKey]) {
       return;

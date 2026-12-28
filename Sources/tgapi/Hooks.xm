@@ -249,10 +249,12 @@ static inline BOOL mxNeedsResponsePatching(void) {
       atomic_fetch_add(&sMxParsedRespCount, 1);
       NSData *toUse = parsed ?: uncompressed;
 
-      // Strip noforwards from request responses (messages.getHistory, etc.)
-      // so the save/forward button appears for newly fetched restricted messages.
-      if (atomic_load(&sMxDisableForwardRestriction)) {
-        NSData *cleared = neutralizePayload(toUse, NO, NO);
+      // Fallback raw-TL anti-revoke when TLParser could not decode or rewrite
+      // a newer-layer response (e.g. updates.getDifference / getChannelDifference).
+      BOOL antiRev = atomic_load(&sMxAntiRevokeAny);
+      BOOL antiSD = atomic_load(&sMxAntiSelfDestruct);
+      if (!parsed && (antiRev || antiSD)) {
+        NSData *cleared = neutralizePayload(toUse, antiRev, antiSD);
         if (cleared)
           toUse = cleared;
       }

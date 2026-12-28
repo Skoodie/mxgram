@@ -246,6 +246,7 @@ class TLParser: NSObject {
             peerType = "private"
         }
         let textValue = cachedText ?? (isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)")
+        let now = Date().timeIntervalSince1970
         let entry: [String: Any] = [
             "id": id,
             "peer": resolvedPeer,
@@ -253,14 +254,23 @@ class TLParser: NSObject {
             "peerName": peerName,
             "username": uname,
             "text": textValue,
-            "ts": Date().timeIntervalSince1970
+            "ts": now
         ]
-        deletedQueue.async(flags: .barrier) {
+        var inserted = false
+        deletedQueue.sync(flags: .barrier) {
+            let isDup = _deletedLogCache.prefix(20).contains { existing in
+                let exId = (existing["id"] as? NSNumber)?.int32Value ?? 0
+                let exPeer = (existing["peer"] as? NSNumber)?.int64Value ?? 0
+                let exTs = (existing["ts"] as? NSNumber)?.doubleValue ?? 0
+                return exId == id && exPeer == resolvedPeer && (now - exTs) < 30.0
+            }
+            guard !isDup else { return }
             _deletedLogCache.insert(entry, at: 0)
             if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            inserted = true
         }
-        if UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
+        if inserted && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
             let bName = baseName
             let bText = textValue
             let bPeer = resolvedPeer
@@ -2396,7 +2406,7 @@ class TLParser: NSObject {
     /// exists nowhere, so Telegram applies the deletion to nothing.
     private static func neutralizeDeletions(_ ids: [Int32], peer: Int64) -> [Int32]? {
         let defaults = UserDefaults.standard
-        let antiRevoke = defaults.bool(forKey: "MxAntiRevoke")
+        let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
         let antiSelfDestruct = defaults.bool(forKey: "MxAntiSelfDestruct")
         guard antiRevoke || antiSelfDestruct else { return nil }
 
@@ -2439,7 +2449,8 @@ class TLParser: NSObject {
         // The last clause keeps the parser running while your own user id is
         // still unknown, so it can be picked off a users vector. It stops
         // applying the moment the id is learned, which takes a few seconds.
-        let isAntiRevoke = UserDefaults.standard.bool(forKey: "MxAntiRevoke")
+        let isAntiRevoke = UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+                           UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
         let isShowPeerInfo = UserDefaults.standard.bool(forKey: "MxShowPeerInfo")
         guard isAntiSelfDestruct || isNoForwardsBypass || isAntiEditEnabled
                 || isCustomStarsEnabled || isAntiRevoke || !isOwnIdKnown
