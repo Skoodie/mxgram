@@ -1489,6 +1489,26 @@ static UIView *mxProfileRootContainer(UIView *headerView) {
 }
 
 static const void *kMxScrolledHiddenKey = &kMxScrolledHiddenKey;
+static const void *kMxGlassEffectSigKey = &kMxGlassEffectSigKey;
+
+static BOOL mxIsGlassEffectView(UIView *view) {
+    if (!view || ![view isKindOfClass:[UIVisualEffectView class]]) return NO;
+    UIVisualEffect *eff = ((UIVisualEffectView *)view).effect;
+    if (!eff) return NO;
+    Class glassCls = NSClassFromString(@"UIGlassEffect");
+    return (glassCls && [eff isKindOfClass:glassCls]);
+}
+
+static UIVisualEffectView *mxFindGlassViewInSubtree(UIView *view, int depth, int maxDepth) {
+    if (!view || depth > maxDepth) return nil;
+    if (view.tag == kMxPeerInfoButtonTag || view.tag == kMxGhostExceptionButtonTag) return nil;
+    if (mxIsGlassEffectView(view)) return (UIVisualEffectView *)view;
+    for (UIView *sub in view.subviews) {
+        UIVisualEffectView *found = mxFindGlassViewInSubtree(sub, depth + 1, maxDepth);
+        if (found) return found;
+    }
+    return nil;
+}
 
 static UIVisualEffect *mxCreateGlassEffect(void) {
     Class glassCls = NSClassFromString(@"UIGlassEffect");
@@ -1524,39 +1544,143 @@ static UIVisualEffect *mxCreateGlassEffect(void) {
     return nil;
 }
 
-static void mxFindEditPillInView(UIView *view, UIWindow *win, CGFloat topIn, CGFloat winW, int depth, CGRect *bestRect, BOOL *foundLabel) {
-    if (!view || view.hidden || view.alpha < 0.05 || depth > 10) return;
+static UIVisualEffect *mxCloneGlassEffectFrom(UIVisualEffectView *refView, NSString **outSig) {
+    Class glassCls = NSClassFromString(@"UIGlassEffect");
+    if (refView && glassCls && refView.effect && [refView.effect isKindOfClass:glassCls]) {
+        id copied = nil;
+        if ([refView.effect conformsToProtocol:@protocol(NSCopying)]) {
+            copied = [refView.effect copy];
+        }
+        if (copied) {
+            SEL intSel = NSSelectorFromString(@"setInteractive:");
+            Method sm = class_getInstanceMethod(glassCls, intSel);
+            if (sm) {
+                ((void (*)(id, SEL, BOOL))method_getImplementation(sm))(copied, intSel, NO);
+            }
+            if (outSig) {
+                NSString *tintDesc = @"nil";
+                SEL tintGetSel = NSSelectorFromString(@"tintColor");
+                if ([copied respondsToSelector:tintGetSel]) {
+                    Method tm = class_getInstanceMethod(glassCls, tintGetSel);
+                    if (tm) {
+                        UIColor *tc = ((id (*)(id, SEL))method_getImplementation(tm))(copied, tintGetSel);
+                        if (tc) tintDesc = [tc description];
+                    }
+                }
+                *outSig = [NSString stringWithFormat:@"ref:%@:%ld", tintDesc, (long)refView.overrideUserInterfaceStyle];
+            }
+            return (UIVisualEffect *)copied;
+        }
+    }
+    if (outSig) *outSig = @"default";
+    return mxCreateGlassEffect();
+}
+
+static UIUserInterfaceStyle mxGlassOverrideStyle(UIVisualEffectView *refView) {
+    UIView *v = refView;
+    for (int i = 0; i < 4 && v; i++) {
+        if (v.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            return v.overrideUserInterfaceStyle;
+        }
+        v = v.superview;
+    }
+    return UIUserInterfaceStyleUnspecified;
+}
+
+static void mxFindProfileNavPills(UIView *view,
+                                  UIWindow *win,
+                                  CGFloat topIn,
+                                  CGFloat winW,
+                                  int depth,
+                                  CGRect *editLabelRect,
+                                  UIVisualEffectView *__autoreleasing *editLabelGlass,
+                                  BOOL *foundEditLabel,
+                                  CGRect *rightGlassRect,
+                                  UIVisualEffectView *__autoreleasing *rightGlassView,
+                                  CGRect *backGlassRect,
+                                  UIVisualEffectView *__autoreleasing *backGlassView) {
+    if (!view || view.hidden || view.alpha < 0.05 || depth > 12) return;
     if (view.tag == kMxPeerInfoButtonTag || view.tag == kMxGhostExceptionButtonTag) return;
-    if ([view isKindOfClass:[UILabel class]]) {
+
+    if (!*foundEditLabel && [view isKindOfClass:[UILabel class]]) {
         NSString *t = ((UILabel *)view).text;
         if (t && ([t isEqualToString:@"Изм."] || [t isEqualToString:@"Edit"])) {
-            // Walk up to the enclosing pill container (width 48..92, height 30..48)
+            // Walk ALL matching ancestors so we get the outermost GlassBackgroundView /
+            // UIVisualEffectView instead of stopping at a smaller inner text wrapper.
+            CGRect bestAncestorRect = CGRectZero;
+            UIVisualEffectView *bestGlass = nil;
+            CGRect bestGlassRect = CGRectZero;
             UIView *p = view.superview;
-            for (int up = 0; up < 5 && p; up++) {
+            for (int up = 0; up < 8 && p; up++) {
                 CGRect pr = [p convertRect:p.bounds toView:win];
-                if (CGRectGetWidth(pr) >= 48.0 && CGRectGetWidth(pr) <= 95.0 &&
-                    CGRectGetHeight(pr) >= 30.0 && CGRectGetHeight(pr) <= 48.0 &&
-                    CGRectGetMinX(pr) > winW * 0.55 && CGRectGetMaxY(pr) <= topIn + 60.0) {
-                    *bestRect = pr;
-                    *foundLabel = YES;
-                    return;
+                CGFloat pw = CGRectGetWidth(pr);
+                CGFloat ph = CGRectGetHeight(pr);
+                if (pw >= 48.0 && pw <= 125.0 &&
+                    ph >= 30.0 && ph <= 58.0 &&
+                    CGRectGetMinX(pr) > winW * 0.50 &&
+                    CGRectGetMaxX(pr) <= winW + 4.0 &&
+                    CGRectGetMinY(pr) >= topIn - 8.0 &&
+                    CGRectGetMaxY(pr) <= topIn + 72.0) {
+                    bestAncestorRect = pr;
+                    UIVisualEffectView *gv = mxFindGlassViewInSubtree(p, 0, 3);
+                    if (gv) {
+                        CGRect gr = [gv convertRect:gv.bounds toView:win];
+                        if (CGRectGetWidth(gr) >= 48.0 && CGRectGetWidth(gr) <= 125.0 &&
+                            CGRectGetHeight(gr) >= 32.0 && CGRectGetHeight(gr) <= 58.0 &&
+                            CGRectGetMaxX(gr) <= winW + 4.0) {
+                            bestGlass = gv;
+                            bestGlassRect = gr;
+                        }
+                    }
                 }
                 p = p.superview;
             }
+            if (!CGRectIsEmpty(bestGlassRect)) {
+                *editLabelRect = bestGlassRect;
+                *editLabelGlass = bestGlass;
+                *foundEditLabel = YES;
+                return;
+            }
+            if (!CGRectIsEmpty(bestAncestorRect)) {
+                *editLabelRect = bestAncestorRect;
+                *editLabelGlass = bestGlass;
+                *foundEditLabel = YES;
+                return;
+            }
         }
     }
-    if (!*foundLabel) {
+
+    if (mxIsGlassEffectView(view)) {
         CGRect r = [view convertRect:view.bounds toView:win];
-        if (CGRectGetWidth(r) >= 48.0 && CGRectGetWidth(r) <= 90.0 &&
-            CGRectGetHeight(r) >= 32.0 && CGRectGetHeight(r) <= 46.0 &&
-            CGRectGetMinY(r) >= topIn - 6.0 && CGRectGetMaxY(r) <= topIn + 56.0 &&
-            CGRectGetMinX(r) > winW * 0.65 && CGRectGetMaxX(r) <= winW + 2.0) {
-            *bestRect = r;
+        CGFloat rw = CGRectGetWidth(r);
+        CGFloat rh = CGRectGetHeight(r);
+        if (rh >= 34.0 && rh <= 58.0 &&
+            CGRectGetMinY(r) >= topIn - 8.0 && CGRectGetMaxY(r) <= topIn + 72.0) {
+            if (!*foundEditLabel && rw >= 38.0 && rw <= 125.0 &&
+                CGRectGetMinX(r) > winW * 0.60 && CGRectGetMaxX(r) <= winW + 4.0) {
+                if (CGRectIsEmpty(*rightGlassRect) ||
+                    CGRectGetMaxY(r) > CGRectGetMaxY(*rightGlassRect) + 1.0 ||
+                    (fabs(CGRectGetMaxY(r) - CGRectGetMaxY(*rightGlassRect)) <= 1.0 &&
+                     rw > CGRectGetWidth(*rightGlassRect))) {
+                    *rightGlassRect = r;
+                    *rightGlassView = (UIVisualEffectView *)view;
+                }
+            } else if (rw >= 36.0 && rw <= 84.0 &&
+                       CGRectGetMinX(r) >= -4.0 && CGRectGetMinX(r) < winW * 0.25) {
+                if (CGRectIsEmpty(*backGlassRect) ||
+                    CGRectGetMinX(r) < CGRectGetMinX(*backGlassRect)) {
+                    *backGlassRect = r;
+                    *backGlassView = (UIVisualEffectView *)view;
+                }
+            }
         }
     }
+
     for (UIView *sub in view.subviews) {
-        mxFindEditPillInView(sub, win, topIn, winW, depth + 1, bestRect, foundLabel);
-        if (*foundLabel) return;
+        mxFindProfileNavPills(sub, win, topIn, winW, depth + 1,
+                              editLabelRect, editLabelGlass, foundEditLabel,
+                              rightGlassRect, rightGlassView,
+                              backGlassRect, backGlassView);
     }
 }
 
@@ -1631,24 +1755,52 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
             }
         }
 
-        CGFloat buttonW = 64.0;
-        CGFloat buttonH = 38.0;
-        CGFloat topStart = 54.0;
+        CGFloat buttonW = 44.0;
+        CGFloat buttonH = 44.0;
+        CGFloat topStart = 4.0;
         const CGFloat rowGap = 8.0;
-        CGFloat rightMargin = 14.0;
+        CGFloat rightMargin = 16.0;
+        UIVisualEffectView *refGlassView = nil;
         UIWindow *window = headerView.window ?: mxActiveKeyWindow();
         if (window) {
-            CGRect editRect = CGRectZero;
-            BOOL foundLabel = NO;
-            mxFindEditPillInView(container, window, window.safeAreaInsets.top, CGRectGetWidth(window.bounds), 0, &editRect, &foundLabel);
-            if (CGRectIsEmpty(editRect)) {
-                mxFindEditPillInView(window, window, window.safeAreaInsets.top, CGRectGetWidth(window.bounds), 0, &editRect, &foundLabel);
+            CGRect editLabelRect = CGRectZero;
+            UIVisualEffectView *editLabelGlass = nil;
+            BOOL foundEditLabel = NO;
+            CGRect rightGlassRect = CGRectZero;
+            UIVisualEffectView *rightGlassView = nil;
+            CGRect backGlassRect = CGRectZero;
+            UIVisualEffectView *backGlassView = nil;
+
+            CGFloat topIn = window.safeAreaInsets.top;
+            CGFloat winW = CGRectGetWidth(window.bounds);
+            mxFindProfileNavPills(container, window, topIn, winW, 0,
+                                  &editLabelRect, &editLabelGlass, &foundEditLabel,
+                                  &rightGlassRect, &rightGlassView,
+                                  &backGlassRect, &backGlassView);
+            if (!foundEditLabel && CGRectIsEmpty(rightGlassRect)) {
+                mxFindProfileNavPills(window, window, topIn, winW, 0,
+                                      &editLabelRect, &editLabelGlass, &foundEditLabel,
+                                      &rightGlassRect, &rightGlassView,
+                                      &backGlassRect, &backGlassView);
             }
-            if (!CGRectIsEmpty(editRect)) {
-                buttonW = CGRectGetWidth(editRect);
-                buttonH = CGRectGetHeight(editRect);
-                rightMargin = MAX(8.0, CGRectGetWidth(window.bounds) - CGRectGetMaxX(editRect));
-                topStart = (CGRectGetMaxY(editRect) - window.safeAreaInsets.top) + 8.0;
+
+            CGRect topRightRect = !CGRectIsEmpty(editLabelRect) ? editLabelRect : rightGlassRect;
+            UIVisualEffectView *topRightGlass = !CGRectIsEmpty(editLabelRect) ? editLabelGlass : rightGlassView;
+            if (!CGRectIsEmpty(topRightRect)) {
+                // Contact / admin profile with "Edit"/"Изм." (or another top-right glass pill):
+                // match exact outer pill size, right edge, and glass tint, stacked directly below.
+                buttonW = CGRectGetWidth(topRightRect);
+                buttonH = CGRectGetHeight(topRightRect);
+                rightMargin = MAX(4.0, winW - CGRectGetMaxX(topRightRect));
+                topStart = (CGRectGetMaxY(topRightRect) - topIn) + rowGap;
+                refGlassView = topRightGlass ?: backGlassView;
+            } else if (!CGRectIsEmpty(backGlassRect)) {
+                // Non-contact profile (no right-side pill): move up to align with the "<" back button.
+                buttonH = CGRectGetHeight(backGlassRect);
+                buttonW = buttonH;
+                rightMargin = MAX(8.0, CGRectGetMinX(backGlassRect));
+                topStart = CGRectGetMinY(backGlassRect) - topIn;
+                refGlassView = backGlassView;
             }
         }
         BOOL hideOnScroll = NO;
@@ -1661,18 +1813,31 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         void (^applyGlassPill)(UIButton *) = ^(UIButton *btn) {
+            btn.clipsToBounds = NO;
+            NSString *sig = nil;
+            UIVisualEffect *glass = mxCloneGlassEffectFrom(refGlassView, &sig);
+            UIUserInterfaceStyle ovStyle = mxGlassOverrideStyle(refGlassView);
             UIView *oldBlur = [btn viewWithTag:887766];
             if (oldBlur) {
                 oldBlur.frame = CGRectMake(0, 0, buttonW, buttonH);
+                if ([oldBlur isKindOfClass:[UIVisualEffectView class]] && glass) {
+                    NSString *prevSig = objc_getAssociatedObject(oldBlur, kMxGlassEffectSigKey);
+                    if (!prevSig || ![prevSig isEqualToString:sig]) {
+                        ((UIVisualEffectView *)oldBlur).effect = glass;
+                        oldBlur.overrideUserInterfaceStyle = ovStyle;
+                        objc_setAssociatedObject(oldBlur, kMxGlassEffectSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
+                    }
+                }
                 mxApplyCapsuleCorner(oldBlur, buttonH);
                 return;
             }
-            UIVisualEffect *glass = mxCreateGlassEffect();
             if (glass) {
                 UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:glass];
                 blur.tag = 887766;
                 blur.frame = CGRectMake(0, 0, buttonW, buttonH);
                 blur.userInteractionEnabled = NO;
+                blur.overrideUserInterfaceStyle = ovStyle;
+                objc_setAssociatedObject(blur, kMxGlassEffectSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
                 mxApplyCapsuleCorner(blur, buttonH);
                 [btn insertSubview:blur atIndex:0];
                 [btn sendSubviewToBack:blur];
