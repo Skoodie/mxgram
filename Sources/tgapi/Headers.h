@@ -20,6 +20,7 @@
 + (void)inspectAndRegisterAccountContext:(id)host;
 + (void)clearAccountMappingForUserId:(int64_t)userId;
 + (NSNumber *)getPeerIdFromNode:(id)node;
++ (NSNumber *)getChatPeerKeyFromController:(id)controller;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;
 + (NSArray<NSDictionary *> *)deletedMessagesLogForPeer:(int64_t)peer;
 + (void)clearDeletedMessagesLog;

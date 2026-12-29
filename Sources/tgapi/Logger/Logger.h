@@ -33,7 +33,8 @@ typedef NS_OPTIONS(uint32_t, MxLogCategory) {
     MxLogCatFilePicker    = (1u << 14),
     MxLogCatTLParser      = (1u << 15),
     MxLogCatNSE           = (1u << 16),
-    MxLogCatAll           = 0x1FFFFu,
+    MxLogCatChatUI        = (1u << 17),
+    MxLogCatAll           = 0x3FFFFu,
 };
 
 typedef NS_ENUM(int32_t, MxTLParseOutcome) {
@@ -108,6 +109,27 @@ typedef NS_ENUM(int32_t, MxNSEStatKind) {
     MxNSEStatLocalMessagesRendered  = 26,
     MxNSEStatLocalMessagesRenderFailed = 27,
 };
+
+typedef NS_ENUM(int32_t, MxChatUIStatKind) {
+    MxChatUIStatControllersAttached   = 0,
+    MxChatUIStatControllersVisible    = 1,
+    MxChatUIStatRefreshRequests       = 2,
+    MxChatUIStatPeerResolutionSuccess = 3,
+    MxChatUIStatPeerResolutionFailure = 4,
+    MxChatUIStatAccountResFailure     = 5,
+    MxChatUIStatDeletedEntriesFound   = 6,
+    MxChatUIStatNativeMessagesFound   = 7,
+    MxChatUIStatNativeMessagesMissing = 8,
+    MxChatUIStatLocalEntriesPrepared  = 9,
+    MxChatUIStatLocalEntriesInserted  = 10,
+    MxChatUIStatLocalEntriesRendered  = 11,
+    MxChatUIStatLocalEntriesVisible   = 12,
+    MxChatUIStatRenderFailures        = 13,
+    MxChatUIStatDuplicatesPrevented   = 14,
+};
+
+void MxDebugLogRecordChatUIStat(int32_t statKind, int64_t delta);
+void MxDebugLogSetChatUIStringStat(const char *statName, const char *value);
 
 void MxDebugLogSetNSEStringStat(const char *statName, const char *value);
 void MxDebugLogSetNSEStatValue(int32_t statKind, int64_t value);

@@ -447,7 +447,9 @@ class TLParser: NSObject {
             "textSource": textSource,
             "status": entryStatus,
             "pendingText": isPending,
-            "ts": now
+            "ts": now,
+            "deletionTimestamp": now,
+            "timestampSource": "deletion"
         ]
         var inserted = false
         deletedQueue.sync(flags: .barrier) {
@@ -2409,6 +2411,57 @@ class TLParser: NSObject {
         }
 
         return NSString(string: out.isEmpty ? "(no peer-ish members)" : out.joined(separator: " | "))
+    }
+
+    /// Extracts the normalized Bot-API peer key directly from a Swift
+    /// `ChatControllerImpl` without relying on fragile `@objc` KVC selectors.
+    /// Checks `chatLocation` (.peer), `presentationInterfaceState.renderedPeer`,
+    /// and `chatDisplayNode.historyNode` in a single depth-limited Mirror walk.
+    @objc static func getChatPeerKey(fromController controller: Any) -> NSNumber? {
+        if let key = findChatPeerKeyDeep(controller, depth: 0) {
+            return NSNumber(value: key)
+        }
+        return nil
+    }
+
+    private static func findChatPeerKeyDeep(_ value: Any, depth: Int) -> Int64? {
+        guard depth <= 5 else { return nil }
+        let u = unwrapOptional(value)
+        let mirror = Mirror(reflecting: u)
+        var followQueue = [(String, Any)]()
+        for child in mirror.children {
+            let lbl = child.label ?? ""
+            if lbl == "chatLocation" || lbl == "location" {
+                let loc = unwrapOptional(child.value)
+                for inner in Mirror(reflecting: loc).children {
+                    if inner.label == "peer" {
+                        if let k = peerKey(fromPeerId: inner.value) { return k }
+                        if let idNum = findIdByReflection(inner.value, depth: 0) { return idNum.int64Value }
+                    }
+                    if inner.label == "replyThread" {
+                        for rt in Mirror(reflecting: unwrapOptional(inner.value)).children where rt.label == "peerId" {
+                            if let k = peerKey(fromPeerId: rt.value) { return k }
+                        }
+                    }
+                }
+            } else if lbl == "peerId" {
+                if let k = peerKey(fromPeerId: child.value) { return k }
+            } else if lbl == "renderedPeer" || lbl == "presentationInterfaceState" || lbl == "chatDisplayNode" || lbl == "historyNode" || lbl == "state" || lbl == "content" || lbl == "some" || lbl == "interfaceState" || lbl == "chatLocationContextHolder" {
+                followQueue.append((lbl, child.value))
+            }
+        }
+        for (_, nextVal) in followQueue {
+            if let k = findChatPeerKeyDeep(nextVal, depth: depth + 1) { return k }
+        }
+        if let superM = mirror.superclassMirror, depth < 2 {
+            for child in superM.children {
+                let lbl = child.label ?? ""
+                if lbl == "chatLocation" || lbl == "location" || lbl == "presentationInterfaceState" || lbl == "chatDisplayNode" {
+                    if let k = findChatPeerKeyDeep(child.value, depth: depth + 1) { return k }
+                }
+            }
+        }
+        return nil
     }
 
     @objc static func getPeerIdFromNode(_ node: Any) -> NSNumber? {

@@ -81,6 +81,9 @@ static atomic_int_least64_t sMxPriorTLUnexpected = 0;
 static atomic_int_least64_t sMxNSEStats[28];
 static atomic_int_least64_t sMxPriorNSEStats[28];
 static NSString *sMxLastImportFailureReason = nil;
+static atomic_int_least64_t sMxChatUIStats[15];
+static atomic_int_least64_t sMxPriorChatUIStats[15];
+static NSString *sMxLastRenderFailureReason = nil;
 static atomic_bool sMxViewerActive = false;
 static atomic_bool sMxNotifyScheduled = false;
 static atomic_uint_fast64_t sMxClearGeneration = 0;
@@ -354,6 +357,7 @@ NSString *MxDebugLogCategoryName(uint32_t category) {
     case MxLogCatFilePicker:    return @"FILE_PICKER";
     case MxLogCatTLParser:      return @"TL_PARSER";
     case MxLogCatNSE:           return @"NSE";
+    case MxLogCatChatUI:        return @"CHAT_UI";
     default:                    return @"CORE";
     }
 }
@@ -641,9 +645,9 @@ static void mxLoadSessionStateFromDefaults(void) {
     uint32_t mask = ([defaults objectForKey:kMxDiagCategoriesKey] != nil)
         ? (uint32_t)[[defaults objectForKey:kMxDiagCategoriesKey] unsignedIntValue]
         : MxLogCatAll;
-    // Upgrade previous "All" masks (0x7FFF / 0xFFFF before TL_PARSER / NSE were
-    // added) so existing sessions keep receiving new categories automatically.
-    if (mask == 0 || mask == 0x7FFFu || mask == 0xFFFFu) {
+    // Upgrade previous "All" masks (0x7FFF / 0xFFFF / 0x1FFFF) so existing
+    // sessions keep receiving new categories automatically.
+    if (mask == 0 || mask == 0x7FFFu || mask == 0xFFFFu || mask == 0x1FFFFu) {
         mask = MxLogCatAll;
         if ([defaults objectForKey:kMxDiagCategoriesKey] != nil) {
             [defaults setObject:@(mask) forKey:kMxDiagCategoriesKey];
@@ -1120,6 +1124,25 @@ void MxDebugLogSetNSEStringStat(const char *statName, const char *value) {
     }
 }
 
+void MxDebugLogRecordChatUIStat(int32_t statKind, int64_t delta) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 15 || delta == 0) return;
+    atomic_fetch_add(&sMxChatUIStats[statKind], delta);
+}
+
+void MxDebugLogSetChatUIStringStat(const char *statName, const char *value) {
+    if (!MxDebugLogIsEnabled() || !statName) return;
+    mxEnsureMetaState();
+    char cleanVal[52];
+    mxSanitizeField(value, cleanVal, sizeof(cleanVal), YES);
+    NSString *valStr = cleanVal[0] ? [NSString stringWithUTF8String:cleanVal] : @"none";
+    @synchronized(sMxMetaLock) {
+        if (strcmp(statName, "lastRenderFailureReason") == 0) {
+            sMxLastRenderFailureReason = valStr;
+        }
+    }
+}
+
 void MxDebugLogNSEEvent(int32_t level,
                         const char *event,
                         const char *reason,
@@ -1570,8 +1593,13 @@ void MxDebugLogClear(void) {
         atomic_store(&sMxNSEStats[i], 0);
         atomic_store(&sMxPriorNSEStats[i], 0);
     }
+    for (int i = 0; i < 15; i++) {
+        atomic_store(&sMxChatUIStats[i], 0);
+        atomic_store(&sMxPriorChatUIStats[i], 0);
+    }
     @synchronized(sMxMetaLock) {
         sMxLastImportFailureReason = nil;
+        sMxLastRenderFailureReason = nil;
     }
     atomic_store(&sMxLastErrorMs, 0);
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kMxDiagSessionStateKey];
@@ -2085,6 +2113,26 @@ NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions) {
     [r appendFormat:@"LocalMessagesRendered: %lld\n", [nse[@"localMessagesRendered"] longLongValue]];
     [r appendFormat:@"LocalMessagesRenderFailed: %lld\n", [nse[@"localMessagesRenderFailed"] longLongValue]];
     [r appendFormat:@"LastImportFailureReason: %@\n", nse[@"lastImportFailureReason"] ?: @"none"];
+
+    [r appendString:@"\n--- Chat UI Statistics ---\n"];
+    [r appendFormat:@"ControllersAttached: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[0]) + atomic_load(&sMxChatUIStats[0]))];
+    [r appendFormat:@"ControllersVisible: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[1]) + atomic_load(&sMxChatUIStats[1]))];
+    [r appendFormat:@"RefreshRequests: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[2]) + atomic_load(&sMxChatUIStats[2]))];
+    [r appendFormat:@"PeerResolutionSuccess: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[3]) + atomic_load(&sMxChatUIStats[3]))];
+    [r appendFormat:@"PeerResolutionFailures: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[4]) + atomic_load(&sMxChatUIStats[4]))];
+    [r appendFormat:@"AccountResolutionFailures: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[5]) + atomic_load(&sMxChatUIStats[5]))];
+    [r appendFormat:@"DeletedEntriesFound: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[6]) + atomic_load(&sMxChatUIStats[6]))];
+    [r appendFormat:@"NativeMessagesFound: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[7]) + atomic_load(&sMxChatUIStats[7]))];
+    [r appendFormat:@"NativeMessagesMissing: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[8]) + atomic_load(&sMxChatUIStats[8]))];
+    [r appendFormat:@"LocalEntriesPrepared: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[9]) + atomic_load(&sMxChatUIStats[9]))];
+    [r appendFormat:@"LocalEntriesInserted: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[10]) + atomic_load(&sMxChatUIStats[10]))];
+    [r appendFormat:@"LocalEntriesRendered: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[11]) + atomic_load(&sMxChatUIStats[11]))];
+    [r appendFormat:@"LocalEntriesVisible: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[12]) + atomic_load(&sMxChatUIStats[12]))];
+    [r appendFormat:@"RenderFailures: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[13]) + atomic_load(&sMxChatUIStats[13]))];
+    [r appendFormat:@"DuplicatesPrevented: %lld\n", (long long)(atomic_load(&sMxPriorChatUIStats[14]) + atomic_load(&sMxChatUIStats[14]))];
+    NSString *lastRenderFail = nil;
+    @synchronized(sMxMetaLock) { lastRenderFail = [sMxLastRenderFailureReason copy]; }
+    [r appendFormat:@"LastRenderFailureReason: %@\n", lastRenderFail ?: @"none"];
 
     [r appendString:@"\n--- Recent Events (anonymized) ---\n"];
     if (logText.length > 0) {

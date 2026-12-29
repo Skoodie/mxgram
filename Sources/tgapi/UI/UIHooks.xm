@@ -2570,50 +2570,96 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
 }
 @end
 
+static void mxLogChatUIReasonOnce(UIViewController *vc, const char *event, const char *reason) {
+    if (!vc) {
+        MX_LOG_DEBUG(MxLogCatChatUI, "Render failed");
+        MxDebugLogSetChatUIStringStat("lastRenderFailureReason", reason ?: "controller_nil");
+        return;
+    }
+    NSString *key = [NSString stringWithFormat:@"%s|%s", event ?: "", reason ?: ""];
+    NSString *prev = objc_getAssociatedObject(vc, "mxLastChatUIReason");
+    if ([prev isEqualToString:key]) return;
+    objc_setAssociatedObject(vc, "mxLastChatUIReason", key, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    MX_LOG(MxLogLevelDebug, MxLogCatChatUI, event ?: "Chat UI event", reason, NULL, -1.0, INT64_MIN, NULL);
+}
+
+static BOOL mxBoolDefaultTrue(NSString *key) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    return ([d objectForKey:key] == nil) ? YES : [d boolForKey:key];
+}
+
 static int64_t mxExtractChatPeerId(UIViewController *vc) {
     if (!vc) return 0;
+    NSNumber *cached = objc_getAssociatedObject(vc, "mxCachedChatPeerKey");
+    if (cached && cached.longLongValue != 0) {
+        return cached.longLongValue;
+    }
     @try {
-        if ([vc respondsToSelector:@selector(chatLocation)]) {
-            id loc = [vc valueForKey:@"chatLocation"];
-            if (loc) {
-                NSNumber *p = [TLParser getPeerIdFromNode:loc];
-                if (p && p.longLongValue != 0) return p.longLongValue;
-            }
+        // Primary: Swift Mirror walk over ChatControllerImpl.chatLocation /
+        // presentationInterfaceState.renderedPeer / chatDisplayNode.historyNode.
+        NSNumber *p = [TLParser getChatPeerKeyFromController:vc];
+        if (p && p.longLongValue != 0) {
+            objc_setAssociatedObject(vc, "mxCachedChatPeerKey", p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            MxDebugLogRecordChatUIStat(MxChatUIStatPeerResolutionSuccess, 1);
+            MX_LOG_DEBUG(MxLogCatChatUI, "Peer resolved");
+            return p.longLongValue;
         }
+        // Fallback: check legacy node peer extractor.
         NSNumber *direct = [TLParser getPeerIdFromNode:vc];
-        if (direct && direct.longLongValue != 0) return direct.longLongValue;
+        if (direct && direct.longLongValue != 0) {
+            objc_setAssociatedObject(vc, "mxCachedChatPeerKey", direct, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            MxDebugLogRecordChatUIStat(MxChatUIStatPeerResolutionSuccess, 1);
+            MX_LOG_DEBUG(MxLogCatChatUI, "Peer resolved");
+            return direct.longLongValue;
+        }
     } @catch (NSException *e) {}
+    MxDebugLogRecordChatUIStat(MxChatUIStatPeerResolutionFailure, 1);
+    mxLogChatUIReasonOnce(vc, "Peer resolution failed", "peer_unresolved");
     return 0;
 }
 
 static void mxUpdateChatInlineDeletedStrip(UIViewController *vc, int64_t peerId, NSArray<NSDictionary *> *items) {
-    if (!vc || !vc.isViewLoaded) return;
-    UIView *old = [vc.view viewWithTag:kMxChatInlineDeletedStripTag];
-    if (peerId == 0 || items.count == 0) {
-        [old removeFromSuperview];
+    if (!vc || !vc.isViewLoaded) {
+        mxLogChatUIReasonOnce(vc, "Render failed", "view_not_loaded");
         return;
     }
-    NSDictionary *latest = items.firstObject;
-    NSString *text = [latest[@"text"] isKindOfClass:[NSString class]] ? latest[@"text"] : @"";
-    NSString *src = [latest[@"textSource"] isKindOfClass:[NSString class]] ? latest[@"textSource"] : @"unavailable";
-    if (!text.length) {
+    UIView *old = [vc.view viewWithTag:kMxChatInlineDeletedStripTag];
+    BOOL showInline = mxBoolDefaultTrue(kShowDeletedInChat);
+    if (!showInline) {
         [old removeFromSuperview];
-        MxDebugLogRecordNSEStat(MxNSEStatLocalMessagesRenderFailed, 1);
-        MX_LOG_DEBUG(MxLogCatAntiDelete, "Local message render failed");
+        mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
+        return;
+    }
+    if (peerId == 0 || items.count == 0) {
+        [old removeFromSuperview];
+        mxLogChatUIReasonOnce(vc, "No matching entries", peerId == 0 ? "peer_unresolved" : "empty_history");
         return;
     }
 
-    double ts = [latest[@"ts"] doubleValue];
-    NSString *timeStr = @"";
-    if (ts > 0) {
-        static NSDateFormatter *inlineDf = nil;
-        static dispatch_once_t inlineOnce;
-        dispatch_once(&inlineOnce, ^{
-            inlineDf = [[NSDateFormatter alloc] init];
-            inlineDf.dateFormat = @"HH:mm";
-        });
-        timeStr = [inlineDf stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts]];
+    // Chronological order (oldest -> newest), capped at 10 recent entries in the inline drawer.
+    NSUInteger sliceCount = MIN(items.count, (NSUInteger)10);
+    NSMutableArray<NSDictionary *> *ordered = [NSMutableArray arrayWithCapacity:sliceCount];
+    for (NSInteger i = (NSInteger)sliceCount - 1; i >= 0; i--) {
+        NSDictionary *entry = items[(NSUInteger)i];
+        NSString *t = [entry[@"text"] isKindOfClass:[NSString class]] ? entry[@"text"] : @"";
+        if (t.length > 0) [ordered addObject:entry];
     }
+    if (ordered.count == 0) {
+        [old removeFromSuperview];
+        MxDebugLogRecordNSEStat(MxNSEStatLocalMessagesRenderFailed, 1);
+        MxDebugLogRecordChatUIStat(MxChatUIStatRenderFailures, 1);
+        MxDebugLogSetChatUIStringStat("lastRenderFailureReason", "missing_text");
+        MX_LOG_DEBUG(MxLogCatAntiDelete, "Local message render failed");
+        mxLogChatUIReasonOnce(vc, "Render failed", "missing_text");
+        return;
+    }
+
+    NSString *sig = [NSString stringWithFormat:@"%lld|%lu|%@|%d|%d",
+                     peerId,
+                     (unsigned long)ordered.count,
+                     ordered.lastObject[@"id"] ?: @0,
+                     mxBoolDefaultTrue(kShowDeletedBadge) ? 1 : 0,
+                     mxBoolDefaultTrue(kShowDeletedSource) ? 1 : 0];
 
     UIVisualEffectView *strip = [old isKindOfClass:[UIVisualEffectView class]]
         ? (UIVisualEffectView *)old
@@ -2629,25 +2675,11 @@ static void mxUpdateChatInlineDeletedStrip(UIViewController *vc, int64_t peerId,
         strip.layer.borderColor = [UIColor colorWithRed:0.95 green:0.26 blue:0.21 alpha:0.45].CGColor;
         strip.layer.zPosition = 899;
 
-        UIView *accent = [[UIView alloc] initWithFrame:CGRectZero];
-        accent.tag = 10;
-        accent.backgroundColor = [UIColor systemRedColor];
-        accent.layer.cornerRadius = 1.5;
-        [strip.contentView addSubview:accent];
-
-        UILabel *hdr = [[UILabel alloc] initWithFrame:CGRectZero];
-        hdr.tag = 11;
-        hdr.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-        hdr.textColor = [UIColor systemRedColor];
-        [strip.contentView addSubview:hdr];
-
-        UILabel *body = [[UILabel alloc] initWithFrame:CGRectZero];
-        body.tag = 12;
-        body.font = [UIFont systemFontOfSize:14.0];
-        body.textColor = [UIColor labelColor];
-        body.numberOfLines = 3;
-        body.lineBreakMode = NSLineBreakByTruncatingTail;
-        [strip.contentView addSubview:body];
+        UIScrollView *sv = [[UIScrollView alloc] initWithFrame:CGRectZero];
+        sv.tag = 20;
+        sv.showsVerticalScrollIndicator = YES;
+        sv.alwaysBounceVertical = NO;
+        [strip.contentView addSubview:sv];
 
         helper = [[MxChatDeletedPillHelper alloc] init];
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:helper action:@selector(didTapPill:)];
@@ -2662,48 +2694,127 @@ static void mxUpdateChatInlineDeletedStrip(UIViewController *vc, int64_t peerId,
 
     CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
     CGFloat maxW = MAX(200.0, vc.view.bounds.size.width - 96.0);
-    UILabel *hdr = (UILabel *)[strip.contentView viewWithTag:11];
-    UILabel *body = (UILabel *)[strip.contentView viewWithTag:12];
-    UIView *accent = [strip.contentView viewWithTag:10];
+    UIScrollView *sv = (UIScrollView *)[strip.contentView viewWithTag:20];
+    NSString *prevSig = objc_getAssociatedObject(strip, "mxInlineFeedSig");
+    BOOL needsRebuild = newlyCreated || ![prevSig isEqualToString:sig];
 
-    hdr.text = [NSString stringWithFormat:@"%@ · %@%@",
-                MxHookTxt(@"Удалено", @"Deleted"),
-                mxDeletedSourceLabel(src),
-                timeStr.length ? [NSString stringWithFormat:@" · %@", timeStr] : @""];
-    body.text = text;
-    CGSize bodySize = [body sizeThatFits:CGSizeMake(maxW - 22.0, 62.0)];
-    CGFloat bodyH = MAX(18.0, MIN(58.0, bodySize.height));
-    CGFloat stripH = 26.0 + bodyH + 8.0;
+    if (needsRebuild) {
+        objc_setAssociatedObject(strip, "mxInlineFeedSig", sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        for (UIView *sub in [sv.subviews copy]) [sub removeFromSuperview];
 
-    strip.frame = CGRectMake(12.0, safeTop + 56.0, maxW, stripH);
-    accent.frame = CGRectMake(8.0, 8.0, 3.0, stripH - 16.0);
-    hdr.frame = CGRectMake(16.0, 6.0, maxW - 24.0, 16.0);
-    body.frame = CGRectMake(16.0, 23.0, maxW - 24.0, bodyH);
-    strip.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", MxHookTxt(@"Удалено", @"Deleted"), text, mxDeletedSourceLabel(src)];
+        static NSDateFormatter *inlineDf = nil;
+        static dispatch_once_t inlineOnce;
+        dispatch_once(&inlineOnce, ^{
+            inlineDf = [[NSDateFormatter alloc] init];
+            inlineDf.dateFormat = @"HH:mm";
+        });
+        BOOL showBadge = mxBoolDefaultTrue(kShowDeletedBadge);
+        BOOL showSrc = mxBoolDefaultTrue(kShowDeletedSource);
+
+        CGFloat y = 6.0;
+        for (NSDictionary *entry in ordered) {
+            NSString *text = [entry[@"text"] isKindOfClass:[NSString class]] ? entry[@"text"] : @"";
+            NSString *src = [entry[@"textSource"] isKindOfClass:[NSString class]] ? entry[@"textSource"] : @"unavailable";
+            double ts = [entry[@"ts"] doubleValue];
+            NSString *timeStr = (ts > 0) ? [inlineDf stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts]] : @"";
+
+            NSMutableArray<NSString *> *parts = [NSMutableArray array];
+            if (showBadge) [parts addObject:MxHookTxt(@"🗑 Удалено", @"🗑 Deleted")];
+            if (showSrc) [parts addObject:mxDeletedSourceLabel(src)];
+            if (timeStr.length) [parts addObject:timeStr];
+
+            UIView *row = [[UIView alloc] initWithFrame:CGRectZero];
+            row.backgroundColor = [UIColor colorWithRed:0.95 green:0.26 blue:0.21 alpha:0.08];
+            row.layer.cornerRadius = 10.0;
+
+            UIView *accent = [[UIView alloc] initWithFrame:CGRectZero];
+            accent.backgroundColor = [UIColor systemRedColor];
+            accent.layer.cornerRadius = 1.5;
+            [row addSubview:accent];
+
+            CGFloat innerW = maxW - 28.0;
+            UILabel *hdr = [[UILabel alloc] initWithFrame:CGRectMake(12.0, 4.0, innerW, 14.0)];
+            hdr.text = [parts componentsJoinedByString:@" · "];
+            hdr.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+            hdr.textColor = [UIColor systemRedColor];
+            [row addSubview:hdr];
+
+            UILabel *body = [[UILabel alloc] initWithFrame:CGRectZero];
+            body.text = text;
+            body.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+            body.adjustsFontForContentSizeCategory = YES;
+            body.textColor = [UIColor labelColor];
+            body.numberOfLines = 0;
+            CGSize bSz = [body sizeThatFits:CGSizeMake(innerW, 120.0)];
+            CGFloat bodyH = MAX(16.0, MIN(96.0, bSz.height));
+            body.frame = CGRectMake(12.0, 19.0, innerW, bodyH);
+            [row addSubview:body];
+
+            CGFloat rowH = 19.0 + bodyH + 6.0;
+            row.frame = CGRectMake(6.0, y, maxW - 12.0, rowH);
+            accent.frame = CGRectMake(5.0, 6.0, 3.0, rowH - 12.0);
+            [sv addSubview:row];
+            y += rowH + 5.0;
+        }
+        sv.contentSize = CGSizeMake(maxW, y + 1.0);
+        if (sv.contentSize.height > 156.0) {
+            [sv setContentOffset:CGPointMake(0, sv.contentSize.height - 156.0) animated:NO];
+        }
+        MxDebugLogRecordChatUIStat(MxChatUIStatLocalEntriesPrepared, (int64_t)ordered.count);
+        MxDebugLogRecordChatUIStat(MxChatUIStatLocalEntriesInserted, (int64_t)ordered.count);
+        MX_LOG_DEBUG(MxLogCatChatUI, "Local entry inserted");
+    }
+
+    CGFloat totalH = MAX(48.0, MIN(156.0, sv.contentSize.height));
+    strip.frame = CGRectMake(12.0, safeTop + 56.0, maxW, totalH);
+    sv.frame = strip.bounds;
+    strip.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённые сообщения в чате: %lu", @"Deleted messages in chat: %lu"), (unsigned long)ordered.count];
     [vc.view bringSubviewToFront:strip];
 
     if (newlyCreated) {
-        MxDebugLogRecordNSEStat(MxNSEStatLocalMessagesRendered, 1);
+        MxDebugLogRecordNSEStat(MxNSEStatLocalMessagesRendered, (int64_t)ordered.count);
+        MxDebugLogRecordChatUIStat(MxChatUIStatLocalEntriesRendered, (int64_t)ordered.count);
+        MxDebugLogRecordChatUIStat(MxChatUIStatLocalEntriesVisible, (int64_t)ordered.count);
+        MX_LOG_DEBUG(MxLogCatChatUI, "Local entry rendered");
+        MX_LOG_DEBUG(MxLogCatChatUI, "Local entry visible");
+        NSString *lastSrc = [ordered.lastObject[@"textSource"] isKindOfClass:[NSString class]] ? ordered.lastObject[@"textSource"] : @"unavailable";
         MxDebugLogNSECorrelationEvent(MxLogLevelDebug, MxLogCatAntiDelete, "Local message rendered",
-                                      src.UTF8String, YES, YES, YES, YES, YES, YES,
-                                      ![src isEqualToString:@"unavailable"],
-                                      [src isEqualToString:@"notification"],
+                                      lastSrc.UTF8String, YES, YES, YES, YES, YES, YES,
+                                      ![lastSrc isEqualToString:@"unavailable"],
+                                      [lastSrc isEqualToString:@"notification"],
                                       NO, NO, YES);
     }
 }
 
 static void mxUpdateChatDeletedPill(UIViewController *vc) {
-    if (!vc || !vc.isViewLoaded) return;
+    if (!vc) {
+        mxLogChatUIReasonOnce(nil, "Refresh failed", "controller_nil");
+        return;
+    }
+    if (!vc.isViewLoaded) {
+        mxLogChatUIReasonOnce(vc, "Refresh failed", "view_not_loaded");
+        return;
+    }
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ mxUpdateChatDeletedPill(vc); });
         return;
     }
+    MxDebugLogRecordChatUIStat(MxChatUIStatRefreshRequests, 1);
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     BOOL enabled = [d boolForKey:kAntiRevoke] || [d boolForKey:kAntiAutoDelete];
     UIView *existing = [vc.view viewWithTag:kMxChatDeletedPillTag];
     if (!enabled) {
         [existing removeFromSuperview];
         [[vc.view viewWithTag:kMxChatInlineDeletedStripTag] removeFromSuperview];
+        mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
+        return;
+    }
+    int64_t activeAcc = [d integerForKey:@"MxLastKnownUserId"];
+    if (activeAcc <= 0) {
+        [existing removeFromSuperview];
+        [[vc.view viewWithTag:kMxChatInlineDeletedStripTag] removeFromSuperview];
+        MxDebugLogRecordChatUIStat(MxChatUIStatAccountResFailure, 1);
+        mxLogChatUIReasonOnce(vc, "Render failed", "account_unresolved");
         return;
     }
     int64_t peerId = mxExtractChatPeerId(vc);
@@ -2716,12 +2827,21 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     if (items.count == 0) {
         [existing removeFromSuperview];
         [[vc.view viewWithTag:kMxChatInlineDeletedStripTag] removeFromSuperview];
+        mxLogChatUIReasonOnce(vc, "No matching entries", "empty_history");
         return;
     }
+    MxDebugLogRecordChatUIStat(MxChatUIStatDeletedEntriesFound, (int64_t)items.count);
+    MX_LOG_DEBUG(MxLogCatChatUI, "Deleted entries found");
 
+    BOOL showPill = mxBoolDefaultTrue(kShowDeletedPill);
     UIVisualEffectView *pill = [existing isKindOfClass:[UIVisualEffectView class]]
         ? (UIVisualEffectView *)existing
         : nil;
+    if (!showPill) {
+        [pill removeFromSuperview];
+        mxUpdateChatInlineDeletedStrip(vc, peerId, items);
+        return;
+    }
     MxChatDeletedPillHelper *helper = pill ? objc_getAssociatedObject(pill, @selector(didTapPill:)) : nil;
     if (!pill) {
         pill = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
@@ -2790,6 +2910,8 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
             MxDebugLogSetModuleStatus("ChatScreen", YES, "attached");
             MX_LOG_DEBUG(MxLogCatUI, "Chat controller attached");
         });
+        MxDebugLogRecordChatUIStat(MxChatUIStatControllersAttached, 1);
+        MX_LOG_DEBUG(MxLogCatChatUI, "Controller attached");
         __weak UIViewController *weakSelf = (UIViewController *)self;
         id tok = [[NSNotificationCenter defaultCenter]
             addObserverForName:@"MxDeletedLogUpdated"
@@ -2803,8 +2925,14 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    MxDebugLogRecordChatUIStat(MxChatUIStatControllersVisible, 1);
+    MX_LOG_DEBUG(MxLogCatChatUI, "Controller appeared");
     @try { [TLParser inspectAndRegisterAccountContext:self]; } @catch (NSException *e) {}
     mxUpdateChatDeletedPill((UIViewController *)self);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    MX_LOG_DEBUG(MxLogCatChatUI, "Controller disappeared");
 }
 - (void)viewDidLayoutSubviews {
     %orig;

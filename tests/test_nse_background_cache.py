@@ -312,7 +312,7 @@ class TestNSEBackgroundCache(unittest.TestCase):
 
         # NSE category in Logger, Tweak.h, Debug VC, TLParser
         self.assertIn("MxLogCatNSE", lh)
-        self.assertIn("0x1FFFFu", lh)
+        self.assertIn("0x3FFFFu", lh)
         self.assertIn('return @"NSE";', lm)
         self.assertIn("mask == 0xFFFFu", lm)
         self.assertIn("MxLogCatNSE", vc)

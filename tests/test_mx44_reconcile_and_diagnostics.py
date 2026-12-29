@@ -348,7 +348,7 @@ class TestMx44All20(unittest.TestCase):
             self.assertIn(decl, hh)
 
         self.assertNotIn("[tlParser getPeerIdFromNode:", ui)
-        self.assertIn("[TLParser getPeerIdFromNode:loc]", ui)
+        self.assertIn("[TLParser getChatPeerKeyFromController:vc]", ui)
         self.assertIn("[TLParser getPeerIdFromNode:vc]", ui)
         self.assertIn("[TLParser registerAccountContext:context]", ui)
         self.assertIn("@objc static func registerAccountContext", tl)

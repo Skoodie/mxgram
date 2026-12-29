@@ -476,7 +476,7 @@ class TestTLParserAndDiagnostics(unittest.TestCase):
 
         # Logger & Tweak.h & Debug VC
         self.assertIn("MxLogCatTLParser", lh)
-        self.assertIn("0x1FFFFu", lh)
+        self.assertIn("0x3FFFFu", lh)
         self.assertIn("MxDebugLogRecordTLStat", th)
         self.assertIn("MxDebugLogTLParserEvent", th)
         self.assertIn("MxDebugLogIsEnabled", th)
