@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.47",
-      "versionDate": "2026-12-29T21:51:22+01:00",
-      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx47.\n— Убрана широкая панель, которая перекрывала переписку.\n— Компактная корзина показывает число удалённых сообщений и открывает журнал текущего чата.\n— Кнопку можно скрыть в Mx → Сообщения и приватность → Корзина в чате.\n— Временный баннер удаления автоматически скрывается через 3 секунды.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx47-test8/Swiftgram-13.5.1-Mx-test8.ipa",
-      "size": 95162852,
+      "version": "13.5.1.50",
+      "versionDate": "2026-12-29T23:12:09+01:00",
+      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx50.\n— Раздел «Защита сообщений»: режимы «Все аккаунты», «Только выбранные аккаунты», «Выключено».\n— Независимые переключатели Anti-Delete и Anti-Edit для каждого аккаунта.\n— Выбор конкретных чатов и собеседников с поиском по локальному кешу («＋ Добавить чат»).\n— Кнопка щита в шторке удалённых сообщений чата для быстрого управления.\n— Изоляция правил по (accountId, peerNamespace, peerId) и поддержка NSE с signed AccountRecordId.\n— Автообновление при смене/выходе из аккаунта и Account Protection Statistics.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx50-test10/Swiftgram-13.5.1-Mx-test10.ipa",
+      "size": 95195276,
       "versions": [
+        {
+          "version": "13.5.1.50",
+          "date": "2026-12-29T23:12:09+01:00",
+          "localizedDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx50.\n— Раздел «Защита сообщений»: режимы «Все аккаунты», «Только выбранные аккаунты», «Выключено».\n— Независимые переключатели Anti-Delete и Anti-Edit для каждого аккаунта.\n— Выбор конкретных чатов и собеседников с поиском по локальному кешу («＋ Добавить чат»).\n— Кнопка щита в шторке удалённых сообщений чата для быстрого управления.\n— Изоляция правил по (accountId, peerNamespace, peerId) и поддержка NSE с signed AccountRecordId.\n— Автообновление при смене/выходе из аккаунта и Account Protection Statistics.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx50-test10/Swiftgram-13.5.1-Mx-test10.ipa",
+          "size": 95195276
+        },
         {
           "version": "13.5.1.47",
           "date": "2026-12-29T21:51:22+01:00",
