@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.50",
-      "versionDate": "2026-12-29T23:12:09+01:00",
-      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx50.\n— Раздел «Защита сообщений»: режимы «Все аккаунты», «Только выбранные аккаунты», «Выключено».\n— Независимые переключатели Anti-Delete и Anti-Edit для каждого аккаунта.\n— Выбор конкретных чатов и собеседников с поиском по локальному кешу («＋ Добавить чат»).\n— Кнопка щита в шторке удалённых сообщений чата для быстрого управления.\n— Изоляция правил по (accountId, peerNamespace, peerId) и поддержка NSE с signed AccountRecordId.\n— Автообновление при смене/выходе из аккаунта и Account Protection Statistics.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx50-test10/Swiftgram-13.5.1-Mx-test10.ipa",
-      "size": 95195276,
+      "version": "13.5.1.51",
+      "versionDate": "2026-12-29T23:45:31+01:00",
+      "versionDescription": "Swiftgram 13.5.1 · Mx mx51 (test11) · 6e34e0c\nИсправлены исключения для чатов и сохранение оригиналов при выключенном антиредактировании. Если чат неизвестен, защита пропускает событие для функции с исключениями. Добавлена проверка повторных удалений и уточнена диагностика правок.\nИзвестное ограничение — удалённое после редактирования сообщение может исчезнуть из переписки и остаться только в журнале. Требуется проверка на iPhone.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx51-test11/Swiftgram-13.5.1-Mx-test11.ipa",
+      "size": 95197511,
       "versions": [
+        {
+          "version": "13.5.1.51",
+          "date": "2026-12-29T23:45:31+01:00",
+          "localizedDescription": "Swiftgram 13.5.1 · Mx mx51 (test11) · 6e34e0c\nИсправлены исключения для чатов и сохранение оригиналов при выключенном антиредактировании. Если чат неизвестен, защита пропускает событие для функции с исключениями. Добавлена проверка повторных удалений и уточнена диагностика правок.\nИзвестное ограничение — удалённое после редактирования сообщение может исчезнуть из переписки и остаться только в журнале. Требуется проверка на iPhone.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx51-test11/Swiftgram-13.5.1-Mx-test11.ipa",
+          "size": 95197511
+        },
         {
           "version": "13.5.1.50",
           "date": "2026-12-29T23:12:09+01:00",
