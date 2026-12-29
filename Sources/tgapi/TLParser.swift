@@ -200,7 +200,7 @@ class TLParser: NSObject {
                 mxLog(logVerbose, catStorage, "JSON saved", durMs: dur, count: Int64(data.count))
             }
         } catch let err as NSError {
-            mxLog(logError, catStorage, "Write failed", code: "E\(err.code)")
+            mxLog(logErr, catStorage, "Write failed", code: "E\(err.code)")
         }
     }
 
@@ -301,7 +301,11 @@ class TLParser: NSObject {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "peer_excluded")
             return
         }
-        mxLog(logDebug, catAntiDelete, cachedText != nil ? "Snapshot found" : "Snapshot unavailable")
+        if cachedText != nil {
+            mxLog(logDebug, catAntiDelete, "Snapshot found")
+        } else {
+            mxLog(logDebug, catAntiDelete, "Snapshot unavailable")
+        }
         let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : (isRu ? "Личный чат" : "Private chat"))
         let uname = info?["username"] ?? ""
         let peerName: String
