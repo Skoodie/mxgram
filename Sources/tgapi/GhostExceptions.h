@@ -44,6 +44,9 @@ extern NSString *const kMxGhostExceptionsChangedNotification;
 
 + (NSArray<NSDictionary *> *)all;
 
+// Clears both the in-memory cache and persisted NSUserDefaults entry.
++ (void)resetAll;
+
 // customName → name → @username → the raw ID, whichever comes first.
 + (NSString *)displayNameForEntry:(NSDictionary *)entry;
 

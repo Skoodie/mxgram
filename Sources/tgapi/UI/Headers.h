@@ -56,5 +56,6 @@ void MxOpenTelegramURL(NSURL *url);
 @end
 
 @interface LocationSelector : UIViewController <MKMapViewDelegate>
+@property (nonatomic, copy) void (^onLocationSelected)(CLLocationCoordinate2D coordinate);
 @end
 

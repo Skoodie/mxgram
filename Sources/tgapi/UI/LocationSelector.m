@@ -1,4 +1,5 @@
 #import "Headers.h"
+#import "../MxSettingsHelpers.h"
 #import <objc/runtime.h>
 
 @interface LocationSelector ()
@@ -89,21 +90,20 @@
 }
 
 - (void)loadDefaultLocation {
-  CGFloat savedLongitude =
-      [[NSUserDefaults standardUserDefaults] floatForKey:FAKE_LONGITUDE_KEY];
-  CGFloat savedLatitude =
-      [[NSUserDefaults standardUserDefaults] floatForKey:FAKE_LATITUDE_KEY];
+  double savedLatitude = 0.0;
+  double savedLongitude = 0.0;
 
   CLLocationCoordinate2D centerCoordinate;
-  if (savedLongitude && savedLatitude) {
+  if (mxReadSavedFakeCoordinate([NSUserDefaults standardUserDefaults],
+                                &savedLatitude, &savedLongitude)) {
     centerCoordinate =
         CLLocationCoordinate2DMake(savedLatitude, savedLongitude);
     // Add a pin for the saved location
     [self addPinAtCoordinate:centerCoordinate
                    withTitle:@"Last Selected Location"];
   } else {
-    centerCoordinate = CLLocationCoordinate2DMake(
-        37.7749, -122.4194); // Default to San Francisco
+    // Camera preview only — never saved or treated as a user-selected point.
+    centerCoordinate = CLLocationCoordinate2DMake(37.7749, -122.4194);
   }
 
   MKCoordinateRegion region =
@@ -118,19 +118,24 @@
   // Convert to map coordinates
   CLLocationCoordinate2D coordinate = [self.mapView convertPoint:touchPoint
                                             toCoordinateFromView:self.mapView];
+  if (!mxIsValidCoordinate(coordinate.latitude, coordinate.longitude)) {
+    return;
+  }
 
   // Add a pin at the selected location
   [self addPinAtCoordinate:coordinate withTitle:@"Selected Location"];
 
-  // Save the selected location to UserDefaults
-  [[NSUserDefaults standardUserDefaults] setFloat:coordinate.longitude
-                                           forKey:FAKE_LONGITUDE_KEY];
-  [[NSUserDefaults standardUserDefaults] setFloat:coordinate.latitude
-                                           forKey:FAKE_LATITUDE_KEY];
+  // Save the selected location as doubles to UserDefaults
+  mxSaveFakeCoordinate([NSUserDefaults standardUserDefaults],
+                       coordinate.latitude, coordinate.longitude);
 
   [[NSNotificationCenter defaultCenter]
       postNotificationName:@"MxLocationChanged"
                     object:nil];
+
+  if (self.onLocationSelected) {
+    self.onLocationSelected(coordinate);
+  }
 }
 
 - (void)addPinAtCoordinate:(CLLocationCoordinate2D)coordinate

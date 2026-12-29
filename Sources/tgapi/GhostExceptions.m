@@ -158,6 +158,19 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
   }
 }
 
++ (void)resetAll {
+  @synchronized(sLock) {
+    sEntries = [NSMutableArray array];
+    sIdCache = [NSSet set];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGhostExceptions];
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:kMxGhostExceptionsChangedNotification
+                      object:nil];
+  });
+}
+
 + (NSString *)displayNameForEntry:(NSDictionary *)entry {
   NSString *custom = entry[kMxGhostExceptionCustom];
   if (custom.length)

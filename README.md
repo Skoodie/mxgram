@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <img src="https://img.shields.io/badge/iOS-14.0%2B-lightgrey" alt="ios">
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20arm64e-informational" alt="arch">
-  <img src="https://img.shields.io/badge/languages-10-success" alt="languages">
+  <img src="https://img.shields.io/badge/languages-2-success" alt="languages">
 </p>
 
 ---
@@ -79,9 +79,9 @@ One master toggle hides every activity indicator you send. Fine-tune each one un
 
 ### 🌍 Languages
 
-10 built-in languages, switchable in-app under **Language → Change Language**:
+2 built-in languages, switchable in-app under **Language → Change Language**:
 
-Arabic · Simplified Chinese · Traditional Chinese · English · Spanish · French · Italian · Japanese · Russian · Vietnamese
+English · Russian
 
 ## Screenshots
 

@@ -80,6 +80,7 @@ static atomic_bool sMxFakeDeviceEnabled = false;
 static atomic_bool sMxDisableForwardRestriction = false;
 static atomic_bool sMxAntiRevokeAny = false;
 static atomic_bool sMxAntiSelfDestruct = false;
+static atomic_bool sMxReadOnReply = false;
 static atomic_bool sMxNeedsPatching = false;
 static atomic_bool sMxUserIdUnknown = true;
 
@@ -98,7 +99,13 @@ static void mxRefreshHooksPrefs(void) {
   BOOL hideStories = [defaults boolForKey:kHideStories];
   BOOL customStars = [defaults boolForKey:kCustomStarsEnabled];
   BOOL profileLog = [defaults boolForKey:kProfileChangesLog];
+  BOOL readOnReply = [defaults boolForKey:kReadOnReply];
   BOOL userIdUnknown = ([defaults integerForKey:@"MxLastKnownUserId"] == 0);
+
+  BOOL prevReadOnReply = atomic_exchange(&sMxReadOnReply, readOnReply);
+  if (prevReadOnReply && !readOnReply) {
+    mxClearAllPendingReadReceipts();
+  }
 
   atomic_store(&sMxDisableScreenshot, disableShot);
   atomic_store(&sMxForwardDropAuthor, dropAuthor);
@@ -135,14 +142,9 @@ static inline BOOL mxNeedsResponsePatching(void) {
   int32_t functionID;
   [payload getBytes:&functionID length:4];
   self.functionID = [NSNumber numberWithInt:functionID];
+  mxResetReadReceiptDecision(self);
   mxRecordFunctionID(functionID);
   atomic_fetch_add(&sMxNetReqCount, 1);
-
-  if (functionID == kMessagesSendMessage ||
-      functionID == kMessagesSendMedia ||
-      functionID == kMessagesSendMultiMedia) {
-    mxMarkPeerReplied(payload);
-  }
 
   if (functionID == kMessagesForwardMessages &&
       atomic_load(&sMxForwardDropAuthor) &&
@@ -210,7 +212,8 @@ static inline BOOL mxNeedsResponsePatching(void) {
     handleSetTyping(self, payload);
     break;
   case kMessagesReadHistory:
-    handleMessageReadReceipt(self, payload);
+    // Handled in MTRequestMessageService -addRequest: where the per-account
+    // MTContext and service instance are known.
     break;
   case kStoriesReadStories:
     handleStoriesReadReceipt(self, payload);
@@ -269,6 +272,13 @@ static inline BOOL mxNeedsResponsePatching(void) {
 
 %end
 
+static id mxContextForService(id service) {
+  if (!service) return nil;
+  Ivar ivar = class_getInstanceVariable([service class], "_context");
+  if (!ivar) return nil;
+  return object_getIvar(service, ivar);
+}
+
         // Manager which handles requests
         %hook MTRequestMessageService
 
@@ -278,9 +288,15 @@ static inline BOOL mxNeedsResponsePatching(void) {
     [request.payload getBytes:&fid length:4];
     mxRecordFunctionID(fid);
     if (!request.functionID) request.functionID = @(fid);
+    id accountCtx = mxContextForService(self);
     switch (fid) {
+    case kMessagesSendMessage:
+    case kMessagesSendMedia:
+    case kMessagesSendMultiMedia:
+      mxWrapReplyRequest(request, accountCtx, self);
+      break;
     case kMessagesReadHistory:
-      handleMessageReadReceipt(request, request.payload);
+      handleMessageReadReceipt(request, request.payload, accountCtx, self);
       break;
     case kChannelsReadHistory:
     case kMessagesReadDiscussion:

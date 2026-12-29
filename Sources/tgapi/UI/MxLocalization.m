@@ -85,8 +85,8 @@ NSString *MxBundlePath(void) {
   return instance;
 }
 
-// Which of the ten languages Mx ships comes closest to what the device is set
-// to, or nil when none does.
+// Which of the shipped languages (English or Russian) matches what the device
+// is set to.
 //
 // This only ever decides the *initial* value. Once someone picks a language in
 // the tweak it is written to MxLanguage and this is never consulted again — an

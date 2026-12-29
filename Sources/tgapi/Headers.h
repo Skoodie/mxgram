@@ -72,7 +72,12 @@ extern "C" {
 #endif
 void handleOnlineStatus(MTRequest *request, NSData *payload);
 void handleSetTyping(MTRequest *request, NSData *payload);
-void handleMessageReadReceipt(MTRequest *request, NSData *payload);
+void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountContext, MTRequestMessageService *service);
+void mxAllowReadReceiptRequest(MTRequest *request);
+void mxResetReadReceiptDecision(MTRequest *request);
+void mxWrapReplyRequest(MTRequest *request, id accountContext, MTRequestMessageService *service);
+void mxClearAllPendingReadReceipts(void);
+void read_Input_Peer(NSData *data, int *offset, int64_t *outUserId);
 void handleStoriesReadReceipt(MTRequest *request, NSData *payload);
 void handleGetSponsoredMessages(MTRequest *request, NSData *payload);
 void handleChannelsReadReceipt(MTRequest *request, NSData *payload);

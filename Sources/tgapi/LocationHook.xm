@@ -1,41 +1,60 @@
 #import "Headers.h"
+#import "MxSettingsHelpers.h"
 #import <objc/runtime.h>
 #import <CoreLocation/CoreLocation.h>
 #import <MapKit/MapKit.h>
 #import <os/lock.h>
-#include <stdatomic.h>
 
-static atomic_bool sMxFakeLocEnabled = false;
 static os_unfair_lock sMxFakeLocLock = OS_UNFAIR_LOCK_INIT;
+static BOOL sMxFakeLocEnabled = NO;
+static BOOL sMxHasFakeCoord = NO;
 static double sMxFakeLat = 0.0;
 static double sMxFakeLon = 0.0;
 
 static void mxRefreshFakeLocationCache(void) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    double lat = 0.0;
+    double lon = 0.0;
+    BOOL hasValidCoord = mxReadSavedFakeCoordinate(defaults, &lat, &lon);
     BOOL enabled = [defaults boolForKey:FAKE_LOCATION_ENABLED_KEY];
-    double lat = [defaults doubleForKey:FAKE_LATITUDE_KEY];
-    double lon = [defaults doubleForKey:FAKE_LONGITUDE_KEY];
-    atomic_store(&sMxFakeLocEnabled, enabled);
+    BOOL shouldClearFlag = (enabled && !hasValidCoord);
+    if (shouldClearFlag) {
+        enabled = NO;
+    }
+    BOOL effectiveEnabled = enabled && hasValidCoord;
+
     os_unfair_lock_lock(&sMxFakeLocLock);
-    sMxFakeLat = lat;
-    sMxFakeLon = lon;
+    sMxFakeLocEnabled = effectiveEnabled;
+    sMxHasFakeCoord = hasValidCoord;
+    sMxFakeLat = hasValidCoord ? lat : 0.0;
+    sMxFakeLon = hasValidCoord ? lon : 0.0;
     os_unfair_lock_unlock(&sMxFakeLocLock);
+
+    if (shouldClearFlag && !mxReadSavedFakeCoordinate(defaults, NULL, NULL)) {
+        // Perform defaults write outside sMxFakeLocLock to avoid re-entrant locking
+        // if NSUserDefaultsDidChangeNotification fires synchronously on this thread.
+        [defaults setBool:NO forKey:FAKE_LOCATION_ENABLED_KEY];
+    }
 }
 
 static BOOL mxGetFakeCoordinate(double *outLat, double *outLon) {
-    if (!atomic_load(&sMxFakeLocEnabled)) return NO;
     os_unfair_lock_lock(&sMxFakeLocLock);
+    BOOL enabled = sMxFakeLocEnabled;
+    BOOL hasCoord = sMxHasFakeCoord;
     double lat = sMxFakeLat;
     double lon = sMxFakeLon;
     os_unfair_lock_unlock(&sMxFakeLocLock);
-    if (lat == 0.0 && lon == 0.0) return NO;
+    if (!enabled || !hasCoord || !mxIsValidCoordinate(lat, lon)) return NO;
     if (outLat) *outLat = lat;
     if (outLon) *outLon = lon;
     return YES;
 }
 
 bool shouldFakeLocation() {
-    return atomic_load(&sMxFakeLocEnabled);
+    os_unfair_lock_lock(&sMxFakeLocLock);
+    BOOL enabled = sMxFakeLocEnabled && sMxHasFakeCoord;
+    os_unfair_lock_unlock(&sMxFakeLocLock);
+    return enabled;
 }
 
 @interface MKCoreLocationProvider : NSObject

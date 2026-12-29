@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <img src="https://img.shields.io/badge/iOS-14.0%2B-lightgrey" alt="ios">
   <img src="https://img.shields.io/badge/arch-arm64%20%7C%20arm64e-informational" alt="arch">
-  <img src="https://img.shields.io/badge/ngôn%20ngữ-10-success" alt="languages">
+  <img src="https://img.shields.io/badge/ngôn%20ngữ-2-success" alt="languages">
 </p>
 
 ---
@@ -79,9 +79,9 @@ Một công tắc tổng ẩn mọi trạng thái hoạt động bạn gửi đi
 
 ### 🌍 Ngôn ngữ
 
-10 ngôn ngữ tích hợp sẵn, đổi ngay trong app tại **Language → Change Language**:
+2 ngôn ngữ tích hợp sẵn, đổi ngay trong app tại **Language → Change Language**:
 
-Ả Rập · Trung giản thể · Trung phồn thể · Anh · Tây Ban Nha · Pháp · Ý · Nhật · Nga · Việt
+Anh · Nga
 
 ## Ảnh chụp màn hình
 

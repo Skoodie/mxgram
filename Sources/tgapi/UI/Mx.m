@@ -2,6 +2,7 @@
 #import "../GhostExceptions.h"
 #import "../Headers.h"
 #import "../Logger/Logger.h"
+#import "../MxSettingsHelpers.h"
 #import "Icons.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -95,6 +96,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)reloadGhostExceptions;
 - (void)openProfileForException:(NSDictionary *)entry;
 - (void)showRenamePromptForException:(NSDictionary *)entry;
+- (void)showLocationSelectorEnablingAfterSelection:(BOOL)enableAfterSelection;
 + (NSArray<NSString *> *)ghostSubFeatureKeys;
 @end
 
@@ -607,6 +609,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 @implementation Mx
 
 - (void)viewDidLoad {
+  mxSyncFakeLocationFlagWithSavedCoordinate([NSUserDefaults standardUserDefaults]);
   self.isGhostModeExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:kGhostDetailsToggle];
   self.isMessagesExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxMessagesExpanded"];
   self.isContentExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxContentExpanded"];
@@ -1417,7 +1420,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.accessoryType = UITableViewCellAccessoryNone;
       UISwitch *toggle = (UISwitch *)cell.accessoryView;
       if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
-      toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+      toggle.on = [key isEqualToString:FAKE_LOCATION_ENABLED_KEY]
+          ? mxIsFakeLocationEffectivelyEnabled([NSUserDefaults standardUserDefaults])
+          : [[NSUserDefaults standardUserDefaults] boolForKey:key];
       toggle.enabled = YES;
       objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, key, OBJC_ASSOCIATION_COPY_NONATOMIC);
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
@@ -1840,7 +1845,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       UISwitch *toggle = (UISwitch *)cell.accessoryView;
       if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
       NSString *switchKey = [self switchKeyForIndexPath:indexPath];
-      toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
+      toggle.on = [switchKey isEqualToString:FAKE_LOCATION_ENABLED_KEY]
+          ? mxIsFakeLocationEffectivelyEnabled([NSUserDefaults standardUserDefaults])
+          : [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
       toggle.enabled = YES;
       objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
@@ -1889,9 +1896,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.imageView.image = mxBadgedIcon(@"map.fill", [UIColor systemGreenColor]);
       cell.textLabel.text = TGLoc(@"SELECT_FAKE_LOCATION_TITLE");
       NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-      CGFloat savedLongitude = [defaults floatForKey:FAKE_LONGITUDE_KEY];
-      CGFloat savedLatitude = [defaults floatForKey:FAKE_LATITUDE_KEY];
-      cell.detailTextLabel.text = [NSString stringWithFormat:@"lon: %.4f · lat: %.4f", savedLongitude ?: 0, savedLatitude ?: 0];
+      double savedLatitude = 0.0;
+      double savedLongitude = 0.0;
+      if (mxReadSavedFakeCoordinate(defaults, &savedLatitude, &savedLongitude)) {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"lon: %.4f · lat: %.4f", savedLongitude, savedLatitude];
+      } else {
+        cell.detailTextLabel.text = MxTxt(@"Точка не выбрана", @"No location selected");
+      }
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (tRow == 4) {
       cell.imageView.image = mxBadgedIcon(@"iphone", [UIColor systemIndigoColor]);
@@ -2774,25 +2785,26 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                  style:UIAlertActionStyleDestructive
                                handler:^(UIAlertAction *action) {
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-                                 NSDictionary *all = [defaults dictionaryRepresentation];
-                                 NSSet *keep = [NSSet setWithArray:@[
-                                   @"MxProfileSnapshots", @"MxProfileChanges",
-                                   @"MxDeletedMessagesLog", @"MxEditedMessagesLog",
-                                   @"MxMsgSnapshots", @"MxDeletedMsgIds",
-                                   @"MxEditHistory", @"MxLanguage",
-                                   @"MxLastKnownUserId", @"MxWelcomeShown"
-                                 ]];
-                                 for (NSString *k in all) {
-                                   if (([k hasPrefix:@"Mx"] || [k hasPrefix:@"disable"]) && ![keep containsObject:k]) {
-                                     [defaults removeObjectForKey:k];
-                                   }
+                                 mxResetUserSettings(defaults);
+                                 [MxGhostExceptions resetAll];
+                                 [[NSNotificationCenter defaultCenter]
+                                     postNotificationName:@"MxLocationChanged"
+                                                   object:nil];
+                                 __strong typeof(weakSelf) strongSelf = weakSelf;
+                                 if (!strongSelf) {
+                                   MxHapticMedium();
+                                   MxShowToast(MxTxt(@"Настройки сброшены", @"Settings reset"));
+                                   return;
                                  }
-                                 [defaults setBool:YES forKey:kConfirmCalls];
-                                 [defaults setBool:YES forKey:kHideMxBadge];
+                                 strongSelf.isGhostModeExpanded = NO;
+                                 strongSelf.isMessagesExpanded = NO;
+                                 strongSelf.isContentExpanded = NO;
+                                 strongSelf.isMediaExpanded = NO;
+                                 strongSelf.isToolsExpanded = NO;
                                  MxHapticMedium();
-                                 [weakSelf markPendingChanges];
-                                 [weakSelf rebuildSearchResults];
-                                 [weakSelf.tableView reloadData];
+                                 [strongSelf markPendingChanges];
+                                 [strongSelf rebuildSearchResults];
+                                 [strongSelf.tableView reloadData];
                                  MxShowToast(MxTxt(@"Настройки сброшены", @"Settings reset"));
                                }]];
   [alert addAction:[UIAlertAction actionWithTitle:MxTxt(@"Отмена", @"Cancel")
@@ -2812,23 +2824,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                        actionWithTitle:MxTxt(@"Скопировать настройки (Экспорт)", @"Copy Settings (Export)")
                                  style:UIAlertActionStyleDefault
                                handler:^(UIAlertAction *action) {
-                                 NSDictionary *all = [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
-                                 NSMutableDictionary *exp = [NSMutableDictionary dictionary];
-                                 for (NSString *k in all) {
-                                   if ([k hasPrefix:@"Mx"] || [k hasPrefix:@"disable"]) {
-                                     if ([k isEqualToString:@"MxProfileSnapshots"] ||
-                                         [k isEqualToString:@"MxProfileChanges"] ||
-                                         [k isEqualToString:@"MxDeletedMessagesLog"] ||
-                                         [k isEqualToString:@"MxEditedMessagesLog"] ||
-                                         [k isEqualToString:@"MxMsgSnapshots"] ||
-                                         [k isEqualToString:@"MxSkipDeletedPeers"] ||
-                                         [k isEqualToString:@"MxDeletedMsgIds"] ||
-                                         [k isEqualToString:@"MxEditHistory"]) {
-                                       continue;
-                                     }
-                                     exp[k] = all[k];
-                                   }
-                                 }
+                                 NSDictionary<NSString *, id> *exp =
+                                     mxExportSettingsDictionary([NSUserDefaults standardUserDefaults]);
                                  NSData *json = [NSJSONSerialization dataWithJSONObject:exp options:NSJSONWritingPrettyPrinted error:nil];
                                  if (json) {
                                    UIPasteboard.generalPasteboard.string = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
@@ -2850,15 +2847,37 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                    return;
                                  }
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-                                 for (NSString *k in dict) {
-                                   if ([k hasPrefix:@"Mx"] || [k hasPrefix:@"disable"]) {
-                                     [defaults setObject:dict[k] forKey:k];
+                                 NSUInteger rejected = 0;
+                                 BOOL fakeLocBlocked = NO;
+                                 NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                 [[NSNotificationCenter defaultCenter]
+                                     postNotificationName:@"MxLocationChanged"
+                                                   object:nil];
+                                 __strong typeof(weakSelf) strongSelf = weakSelf;
+                                 if (strongSelf) {
+                                   strongSelf.isGhostModeExpanded = [defaults boolForKey:kGhostDetailsToggle];
+                                   strongSelf.isMessagesExpanded = [defaults boolForKey:@"MxMessagesExpanded"];
+                                   strongSelf.isContentExpanded = [defaults boolForKey:@"MxContentExpanded"];
+                                   strongSelf.isMediaExpanded = [defaults boolForKey:@"MxMediaExpanded"];
+                                   strongSelf.isToolsExpanded = [defaults boolForKey:@"MxToolsExpanded"];
+                                   if (imported > 0) {
+                                     [strongSelf markPendingChanges];
                                    }
+                                   [strongSelf rebuildSearchResults];
+                                   [strongSelf.tableView reloadData];
                                  }
-                                 [weakSelf markPendingChanges];
-                                 [weakSelf rebuildSearchResults];
-                                 [weakSelf.tableView reloadData];
-                                 MxShowToast(MxTxt(@"Настройки импортированы", @"Settings imported"));
+                                 if (fakeLocBlocked) {
+                                   UIAlertController *locAlert = [UIAlertController
+                                       alertControllerWithTitle:MxTxt(@"Геолокация не включена", @"Location Spoofing Kept Off")
+                                                        message:MxTxt(@"В импорте не было корректной пары координат, поэтому подмена геолокации осталась выключенной.", @"The imported config did not include a valid coordinate pair, so location spoofing was kept off.")
+                                                 preferredStyle:UIAlertControllerStyleAlert];
+                                   [locAlert addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleCancel handler:nil]];
+                                   [strongSelf presentViewController:locAlert animated:YES completion:nil];
+                                 } else if (rejected > 0) {
+                                   MxShowToast([NSString stringWithFormat:MxTxt(@"Импортировано: %lu · пропущено: %lu", @"Imported: %lu · skipped: %lu"), (unsigned long)imported, (unsigned long)rejected]);
+                                 } else {
+                                   MxShowToast(MxTxt(@"Настройки импортированы", @"Settings imported"));
+                                 }
                                }]];
 
   [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
@@ -2949,6 +2968,36 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   }
 
   if (switchKey) {
+    if ([switchKey isEqualToString:FAKE_LOCATION_ENABLED_KEY] && sender.isOn) {
+      NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+      if (!mxReadSavedFakeCoordinate(defaults, NULL, NULL)) {
+        [sender setOn:NO animated:YES];
+        [defaults setBool:NO forKey:FAKE_LOCATION_ENABLED_KEY];
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:@"MxLocationChanged"
+                          object:nil];
+
+        __weak typeof(self) weakSelf = self;
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:MxTxt(@"Сначала выберите точку", @"Select a Location First")
+                             message:MxTxt(@"Чтобы включить подмену геолокации, выберите точку на карте.", @"Choose a point on the map before enabling location spoofing.")
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction
+                             actionWithTitle:MxTxt(@"Выбрать на карте", @"Choose on Map")
+                                       style:UIAlertActionStyleDefault
+                                     handler:^(UIAlertAction *action) {
+                                       __strong typeof(weakSelf) strongSelf = weakSelf;
+                                       if (!strongSelf) return;
+                                       [strongSelf showLocationSelectorEnablingAfterSelection:YES];
+                                     }]];
+        [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL")
+                                                  style:UIAlertActionStyleCancel
+                                                handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+      }
+    }
+
     if ([switchKey isEqualToString:kGhostModeEnabled] && sender.isOn) {
       if (![self anyGhostSubFeatureEnabled]) {
         [sender setOn:NO animated:YES];
@@ -3186,7 +3235,32 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)showLocationSelector {
+  [self showLocationSelectorEnablingAfterSelection:NO];
+}
+
+- (void)showLocationSelectorEnablingAfterSelection:(BOOL)enableAfterSelection {
   LocationSelector *ui = [LocationSelector new];
+  if (enableAfterSelection) {
+    __weak typeof(self) weakSelf = self;
+    ui.onLocationSelected = ^(CLLocationCoordinate2D coordinate) {
+      if (!mxIsValidCoordinate(coordinate.latitude, coordinate.longitude)) return;
+      NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+      if (!mxReadSavedFakeCoordinate(defaults, NULL, NULL)) return;
+      [defaults setBool:YES forKey:FAKE_LOCATION_ENABLED_KEY];
+      [[NSNotificationCenter defaultCenter]
+          postNotificationName:@"MxLocationChanged"
+                        object:nil];
+      __strong typeof(weakSelf) strongSelf = weakSelf;
+      if (!strongSelf) return;
+      [strongSelf markPendingChanges];
+      if (strongSelf.searchQuery.length > 0) {
+        [strongSelf.tableView reloadData];
+      } else {
+        [strongSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:TOOLS]
+                            withRowAnimation:UITableViewRowAnimationNone];
+      }
+    };
+  }
   UINavigationController *navVC =
       [[UINavigationController alloc] initWithRootViewController:ui];
   [self presentViewController:navVC animated:YES completion:nil];
