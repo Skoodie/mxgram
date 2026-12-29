@@ -12,11 +12,27 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.39",
-      "versionDate": "2026-12-29T00:25:51+01:00",
-      "versionDescription": "Автосборка Codemagic (v13.5.1-mx39): свежий Mx.dylib + Pro + уведомления.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx39/Swiftgram-13.5.1-Mx.ipa",
-      "size": 95067608
+      "version": "13.5.1.40",
+      "versionDate": "2026-12-29T11:45:36+01:00",
+      "versionDescription": "Тестовая сборка (v13.5.1-mx40-test1, ветка test/stability-fixes): фиксы Ghost Mode / Read on Reply (maxId snapshot), приватный экспорт/импорт/сброс, единая валидация координат (double, 0/0), гонка LocationHook. Откат: v13.5.1-mx39.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx40-test1/Swiftgram-13.5.1-Mx-test1.ipa",
+      "size": 95075741,
+      "versions": [
+        {
+          "version": "13.5.1.40",
+          "date": "2026-12-29T11:45:36+01:00",
+          "localizedDescription": "Тестовая сборка (v13.5.1-mx40-test1, ветка test/stability-fixes): фиксы Ghost Mode / Read on Reply (maxId snapshot), приватный экспорт/импорт/сброс, единая валидация координат (double, 0/0), гонка LocationHook. Откат: v13.5.1-mx39.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx40-test1/Swiftgram-13.5.1-Mx-test1.ipa",
+          "size": 95075741
+        },
+        {
+          "version": "13.5.1.39",
+          "date": "2026-12-29T00:25:51+01:00",
+          "localizedDescription": "Автосборка Codemagic (v13.5.1-mx39): свежий Mx.dylib + Pro + уведомления.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx39/Swiftgram-13.5.1-Mx.ipa",
+          "size": 95067608
+        }
+      ]
     }
   ]
 }
