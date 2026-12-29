@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.41",
-      "versionDate": "2026-12-29T12:39:03+01:00",
-      "versionDescription": "— Исправлена история редактирования сообщений.\n— Добавлен полноценный журнал отладки.\n— Добавлены фильтры, поиск и экспорт диагностики.\n— Улучшена приватность диагностических отчётов.\n— Исправлена обработка устаревших правок после перезапуска.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx41-test2/Swiftgram-13.5.1-Mx-test2.ipa",
-      "size": 95082228,
+      "version": "13.5.1.42",
+      "versionDate": "2026-12-29T13:13:51+01:00",
+      "versionDescription": "— Улучшена совместимость обработки Telegram API.\n— Исправлены ложные предупреждения API layer mismatch.\n— Добавлена категория диагностики TL_PARSER.\n— Исправлена статистика после перезапуска приложения.\n— Улучшена диагностика «Читать при ответе».\n— Исправлена группировка повторяющихся событий.\n— Улучшена очистка диагностического журнала.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx42-test3/Swiftgram-13.5.1-Mx-test3.ipa",
+      "size": 95094385,
       "versions": [
+        {
+          "version": "13.5.1.42",
+          "date": "2026-12-29T13:13:51+01:00",
+          "localizedDescription": "— Улучшена совместимость обработки Telegram API.\n— Исправлены ложные предупреждения API layer mismatch.\n— Добавлена категория диагностики TL_PARSER.\n— Исправлена статистика после перезапуска приложения.\n— Улучшена диагностика «Читать при ответе».\n— Исправлена группировка повторяющихся событий.\n— Улучшена очистка диагностического журнала.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx42-test3/Swiftgram-13.5.1-Mx-test3.ipa",
+          "size": 95094385
+        },
         {
           "version": "13.5.1.41",
           "date": "2026-12-29T12:39:03+01:00",
