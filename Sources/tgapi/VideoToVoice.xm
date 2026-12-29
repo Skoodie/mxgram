@@ -307,7 +307,7 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
         return nil;
     }
     if ([asset tracksWithMediaType:AVMediaTypeAudio].count == 0) {
-        MX_LOG_INFO(MxLogCatMedia, "Export skipped", "no_audio_track");
+        MX_LOG(MxLogLevelInfo, MxLogCatMedia, "Export skipped", "no_audio_track", NULL, -1.0, INT64_MIN, NULL);
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_NO_AUDIO"]);
         return nil;
     }
