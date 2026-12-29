@@ -2440,10 +2440,11 @@ static Class mxChatControllerClass(void) {
 // %init below resolves Impl first and keeps the old name as a fallback for any
 // client still shipping it.
 static const NSInteger kMxChatDeletedPillTag = 998811;
+static const NSInteger kMxChatInlineDeletedStripTag = 998822;
 
 static NSString *mxDeletedSourceLabel(NSString *source) {
     if ([source isEqualToString:@"network"]) return MxHookTxt(@"Сеть", @"Network");
-    if ([source isEqualToString:@"notification"]) return MxHookTxt(@"Уведомление", @"Notification");
+    if ([source isEqualToString:@"notification"]) return MxHookTxt(@"Из уведомления", @"From notification");
     if ([source isEqualToString:@"edit_history"]) return MxHookTxt(@"История правок", @"Edit history");
     return MxHookTxt(@"Ожидание / недоступно", @"Pending / unavailable");
 }
@@ -2585,6 +2586,112 @@ static int64_t mxExtractChatPeerId(UIViewController *vc) {
     return 0;
 }
 
+static void mxUpdateChatInlineDeletedStrip(UIViewController *vc, int64_t peerId, NSArray<NSDictionary *> *items) {
+    if (!vc || !vc.isViewLoaded) return;
+    UIView *old = [vc.view viewWithTag:kMxChatInlineDeletedStripTag];
+    if (peerId == 0 || items.count == 0) {
+        [old removeFromSuperview];
+        return;
+    }
+    NSDictionary *latest = items.firstObject;
+    NSString *text = [latest[@"text"] isKindOfClass:[NSString class]] ? latest[@"text"] : @"";
+    NSString *src = [latest[@"textSource"] isKindOfClass:[NSString class]] ? latest[@"textSource"] : @"unavailable";
+    if (!text.length) {
+        [old removeFromSuperview];
+        MxDebugLogRecordNSEStat(MxNSEStatLocalMessagesRenderFailed, 1);
+        MX_LOG_DEBUG(MxLogCatAntiDelete, "Local message render failed");
+        return;
+    }
+
+    double ts = [latest[@"ts"] doubleValue];
+    NSString *timeStr = @"";
+    if (ts > 0) {
+        static NSDateFormatter *inlineDf = nil;
+        static dispatch_once_t inlineOnce;
+        dispatch_once(&inlineOnce, ^{
+            inlineDf = [[NSDateFormatter alloc] init];
+            inlineDf.dateFormat = @"HH:mm";
+        });
+        timeStr = [inlineDf stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts]];
+    }
+
+    UIVisualEffectView *strip = [old isKindOfClass:[UIVisualEffectView class]]
+        ? (UIVisualEffectView *)old
+        : nil;
+    MxChatDeletedPillHelper *helper = strip ? objc_getAssociatedObject(strip, @selector(didTapPill:)) : nil;
+    BOOL newlyCreated = NO;
+    if (!strip) {
+        strip = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        strip.tag = kMxChatInlineDeletedStripTag;
+        strip.layer.cornerRadius = 14.0;
+        strip.layer.masksToBounds = YES;
+        strip.layer.borderWidth = 0.5;
+        strip.layer.borderColor = [UIColor colorWithRed:0.95 green:0.26 blue:0.21 alpha:0.45].CGColor;
+        strip.layer.zPosition = 899;
+
+        UIView *accent = [[UIView alloc] initWithFrame:CGRectZero];
+        accent.tag = 10;
+        accent.backgroundColor = [UIColor systemRedColor];
+        accent.layer.cornerRadius = 1.5;
+        [strip.contentView addSubview:accent];
+
+        UILabel *hdr = [[UILabel alloc] initWithFrame:CGRectZero];
+        hdr.tag = 11;
+        hdr.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+        hdr.textColor = [UIColor systemRedColor];
+        [strip.contentView addSubview:hdr];
+
+        UILabel *body = [[UILabel alloc] initWithFrame:CGRectZero];
+        body.tag = 12;
+        body.font = [UIFont systemFontOfSize:14.0];
+        body.textColor = [UIColor labelColor];
+        body.numberOfLines = 3;
+        body.lineBreakMode = NSLineBreakByTruncatingTail;
+        [strip.contentView addSubview:body];
+
+        helper = [[MxChatDeletedPillHelper alloc] init];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:helper action:@selector(didTapPill:)];
+        [strip addGestureRecognizer:tap];
+        objc_setAssociatedObject(strip, @selector(didTapPill:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [vc.view addSubview:strip];
+        newlyCreated = YES;
+    }
+
+    helper.hostVC = vc;
+    helper.peerId = peerId;
+
+    CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
+    CGFloat maxW = MAX(200.0, vc.view.bounds.size.width - 96.0);
+    UILabel *hdr = (UILabel *)[strip.contentView viewWithTag:11];
+    UILabel *body = (UILabel *)[strip.contentView viewWithTag:12];
+    UIView *accent = [strip.contentView viewWithTag:10];
+
+    hdr.text = [NSString stringWithFormat:@"%@ · %@%@",
+                MxHookTxt(@"Удалено", @"Deleted"),
+                mxDeletedSourceLabel(src),
+                timeStr.length ? [NSString stringWithFormat:@" · %@", timeStr] : @""];
+    body.text = text;
+    CGSize bodySize = [body sizeThatFits:CGSizeMake(maxW - 22.0, 62.0)];
+    CGFloat bodyH = MAX(18.0, MIN(58.0, bodySize.height));
+    CGFloat stripH = 26.0 + bodyH + 8.0;
+
+    strip.frame = CGRectMake(12.0, safeTop + 56.0, maxW, stripH);
+    accent.frame = CGRectMake(8.0, 8.0, 3.0, stripH - 16.0);
+    hdr.frame = CGRectMake(16.0, 6.0, maxW - 24.0, 16.0);
+    body.frame = CGRectMake(16.0, 23.0, maxW - 24.0, bodyH);
+    strip.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", MxHookTxt(@"Удалено", @"Deleted"), text, mxDeletedSourceLabel(src)];
+    [vc.view bringSubviewToFront:strip];
+
+    if (newlyCreated) {
+        MxDebugLogRecordNSEStat(MxNSEStatLocalMessagesRendered, 1);
+        MxDebugLogNSECorrelationEvent(MxLogLevelDebug, MxLogCatAntiDelete, "Local message rendered",
+                                      src.UTF8String, YES, YES, YES, YES, YES, YES,
+                                      ![src isEqualToString:@"unavailable"],
+                                      [src isEqualToString:@"notification"],
+                                      NO, NO, YES);
+    }
+}
+
 static void mxUpdateChatDeletedPill(UIViewController *vc) {
     if (!vc || !vc.isViewLoaded) return;
     if (!NSThread.isMainThread) {
@@ -2596,16 +2703,19 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     UIView *existing = [vc.view viewWithTag:kMxChatDeletedPillTag];
     if (!enabled) {
         [existing removeFromSuperview];
+        [[vc.view viewWithTag:kMxChatInlineDeletedStripTag] removeFromSuperview];
         return;
     }
     int64_t peerId = mxExtractChatPeerId(vc);
     if (peerId == 0) {
         [existing removeFromSuperview];
+        [[vc.view viewWithTag:kMxChatInlineDeletedStripTag] removeFromSuperview];
         return;
     }
     NSArray<NSDictionary *> *items = [TLParser deletedMessagesLogForPeer:peerId];
     if (items.count == 0) {
         [existing removeFromSuperview];
+        [[vc.view viewWithTag:kMxChatInlineDeletedStripTag] removeFromSuperview];
         return;
     }
 
@@ -2654,24 +2764,26 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     CGFloat w = 64.0;
     pill.frame = CGRectMake(vc.view.bounds.size.width - w - 12.0, safeTop + 56.0, w, 32.0);
     [vc.view bringSubviewToFront:pill];
+    mxUpdateChatInlineDeletedStrip(vc, peerId, items);
 }
 
 %hook _TtC10TelegramUI18ChatControllerImpl
 - (void)viewDidLoad {
     %orig;
     @try {
-        id context = [((id)self) valueForKey:@"context"];
-        Class tlParser = NSClassFromString(@"TLParser");
+        [TLParser inspectAndRegisterAccountContext:self];
+        id context = nil;
+        @try { context = [((id)self) valueForKey:@"context"]; } @catch (NSException *ignored) {}
         if (context) {
             [TLParser registerAccountContext:context];
         }
-        if ([tlParser respondsToSelector:@selector(setSharedContext:)]) {
+        Class tlParser = NSClassFromString(@"TLParser");
+        if (context && [tlParser respondsToSelector:@selector(setSharedContext:)]) {
             [tlParser performSelector:@selector(setSharedContext:) withObject:context];
-            
-            NSNumber *currId = [TLParser getCurrentUserId];
-            if (currId) {
-                [[NSUserDefaults standardUserDefaults] setInteger:[currId integerValue] forKey:@"MxLastKnownUserId"];
-            }
+        }
+        NSNumber *currId = [TLParser getCurrentUserId];
+        if (currId) {
+            [[NSUserDefaults standardUserDefaults] setInteger:[currId integerValue] forKey:@"MxLastKnownUserId"];
         }
         static dispatch_once_t chatOnce;
         dispatch_once(&chatOnce, ^{
@@ -2691,6 +2803,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    @try { [TLParser inspectAndRegisterAccountContext:self]; } @catch (NSException *e) {}
     mxUpdateChatDeletedPill((UIViewController *)self);
 }
 - (void)viewDidLayoutSubviews {
@@ -2711,11 +2824,13 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
 - (void)loadView {
     %orig;
     @try {
-        id context = [((id)self) valueForKey:@"context"];
-        Class tlParser = NSClassFromString(@"TLParser");
+        [TLParser inspectAndRegisterAccountContext:self];
+        id context = nil;
+        @try { context = [((id)self) valueForKey:@"context"]; } @catch (NSException *ignored) {}
         if (context) {
             [TLParser registerAccountContext:context];
         }
+        Class tlParser = NSClassFromString(@"TLParser");
         if (context && [tlParser respondsToSelector:@selector(setSharedContext:)]) {
             [tlParser performSelector:@selector(setSharedContext:) withObject:context];
         }

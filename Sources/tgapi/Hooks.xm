@@ -236,6 +236,14 @@ static inline BOOL mxNeedsResponsePatching(void) {
   case kChannelsReadMessageContents:
     handleChannelsReadMessageContents(self, payload);
     break;
+  case 1047706137: // auth.logOut#3e72ba19
+    {
+      NSInteger uid = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+      if (uid > 0) {
+        [TLParser clearAccountMappingForUserId:(int64_t)uid];
+      }
+    }
+    break;
   default:
     break;
   }

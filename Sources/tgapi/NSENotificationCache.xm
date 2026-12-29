@@ -267,7 +267,7 @@ static void mxNSEExtractIds(NSDictionary *deliveredInfo,
         if (accountId == 0) {
             for (NSString *k in tgUserAccountKeys) {
                 int64_t a = mxNSEReadInt64FromDict(src, @[k]);
-                if (a > 0) {
+                if (a != 0) {
                     accountId = a;
                     accountKey = k;
                     accountNamespace = @"tg_user_id";
@@ -294,14 +294,14 @@ static void mxNSEExtractIds(NSDictionary *deliveredInfo,
         for (NSDictionary *src in sources) {
             for (NSString *k in genericAccountKeys) {
                 int64_t a = mxNSEReadInt64FromDict(src, @[k]);
-                if (a > 0) {
+                if (a != 0) {
                     accountId = a;
                     accountKey = k;
                     accountNamespace = @"account_id";
                     break;
                 }
             }
-            if (accountId > 0) break;
+            if (accountId != 0) break;
         }
     }
     if (peerKey == 0) {
@@ -555,7 +555,8 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
                     &accountId, &accountKey, &accountNamespace, &peerKey, &msgId);
     // Strict account isolation: refuse to cache messages whose owning account
     // cannot be established, so they can never be imported into another account.
-    if (accountId <= 0) {
+    // Note: AccountRecordId in Telegram/Postbox is a signed Int64 and can be negative.
+    if (accountId == 0) {
         mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_unscoped_account", "missing_account_id", -1.0, 0, corrId);
         return;
     }

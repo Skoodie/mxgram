@@ -369,13 +369,38 @@ class TestMx44All20(unittest.TestCase):
             "Account mapping resolved",
             "Pending entry reconciled",
             "Pending entry ambiguous",
-            "Chat message already present",
-            "Chat message missing",
+            "Network snapshot available",
+            "Native history entry missing",
+            "Local history entry created",
+            "Local history entry restored",
             "Duplicate prevented",
             "Account isolation rejected",
+            "Account context received",
+            "Account object resolved",
+            "Record ID extraction started",
+            "Record ID extraction succeeded",
+            "User ID extraction succeeded",
+            "Mapping created",
+            "Mapping restored",
+            "Mapping updated",
+            "Mapping lookup failed",
+            "Mapping lookup succeeded",
+            "Import started",
+            "Import completed",
+            "Reconciliation completed",
         ):
             self.assertIn(evt, tl)
         self.assertIn("Local preview displayed", ui)
+        self.assertIn("Local message rendered", ui)
+        self.assertIn("Local message render failed", ui)
+        self.assertIn("kMxChatInlineDeletedStripTag", ui)
+        self.assertIn("mxUpdateChatInlineDeletedStrip", ui)
+        self.assertIn("inspectAndRegisterAccountContext", ui)
+        self.assertIn("clearAccountMappingForUserId:", (HOOKS_XM).read_text(encoding="utf-8"))
+        self.assertIn("AccountRecordIdResolved:", lm)
+        self.assertIn("UniqueDeferredEntries:", lm)
+        self.assertIn("LocalMessagesRendered:", lm)
+        self.assertIn("LastImportFailureReason:", lm)
         for flag in (
             "accountResolved=%d", "namespaceResolved=%d", "accountMatches=%d",
             "peerResolved=%d", "peerMatches=%d", "messageMatches=%d",

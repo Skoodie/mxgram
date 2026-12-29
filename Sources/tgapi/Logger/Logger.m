@@ -78,8 +78,9 @@ static atomic_int_least64_t sMxPriorTLParseErrors = 0;
 static atomic_int_least64_t sMxPriorTLUnknownCtors = 0;
 static atomic_int_least64_t sMxPriorTLMalformed = 0;
 static atomic_int_least64_t sMxPriorTLUnexpected = 0;
-static atomic_int_least64_t sMxNSEStats[12];
-static atomic_int_least64_t sMxPriorNSEStats[12];
+static atomic_int_least64_t sMxNSEStats[28];
+static atomic_int_least64_t sMxPriorNSEStats[28];
+static NSString *sMxLastImportFailureReason = nil;
 static atomic_bool sMxViewerActive = false;
 static atomic_bool sMxNotifyScheduled = false;
 static atomic_uint_fast64_t sMxClearGeneration = 0;
@@ -453,6 +454,22 @@ static void mxPersistSessionState(BOOL force) {
             @(atomic_load(&sMxPriorNSEStats[9]) + atomic_load(&sMxNSEStats[9])),
             @(atomic_load(&sMxPriorNSEStats[10]) + atomic_load(&sMxNSEStats[10])),
             @(atomic_load(&sMxPriorNSEStats[11]) + atomic_load(&sMxNSEStats[11])),
+            @(atomic_load(&sMxPriorNSEStats[12]) + atomic_load(&sMxNSEStats[12])),
+            @(atomic_load(&sMxPriorNSEStats[13]) + atomic_load(&sMxNSEStats[13])),
+            @(atomic_load(&sMxPriorNSEStats[14]) + atomic_load(&sMxNSEStats[14])),
+            @(atomic_load(&sMxPriorNSEStats[15]) + atomic_load(&sMxNSEStats[15])),
+            @(atomic_load(&sMxNSEStats[16])),
+            @(atomic_load(&sMxPriorNSEStats[17]) + atomic_load(&sMxNSEStats[17])),
+            @(atomic_load(&sMxPriorNSEStats[18]) + atomic_load(&sMxNSEStats[18])),
+            @(atomic_load(&sMxPriorNSEStats[19]) + atomic_load(&sMxNSEStats[19])),
+            @(atomic_load(&sMxPriorNSEStats[20]) + atomic_load(&sMxNSEStats[20])),
+            @(atomic_load(&sMxPriorNSEStats[21]) + atomic_load(&sMxNSEStats[21])),
+            @(atomic_load(&sMxNSEStats[22])),
+            @(atomic_load(&sMxNSEStats[23])),
+            @(atomic_load(&sMxPriorNSEStats[24]) + atomic_load(&sMxNSEStats[24])),
+            @(atomic_load(&sMxPriorNSEStats[25]) + atomic_load(&sMxNSEStats[25])),
+            @(atomic_load(&sMxPriorNSEStats[26]) + atomic_load(&sMxNSEStats[26])),
+            @(atomic_load(&sMxPriorNSEStats[27]) + atomic_load(&sMxNSEStats[27])),
         ],
     };
     [[NSUserDefaults standardUserDefaults] setObject:state forKey:kMxDiagSessionStateKey];
@@ -692,7 +709,7 @@ static void mxLoadSessionStateFromDefaults(void) {
         atomic_store(&sMxPriorTLUnexpected, [saved[@"tlUnexpected"] longLongValue]);
         if ([saved[@"nseStats"] isKindOfClass:[NSArray class]]) {
             NSArray *arr = saved[@"nseStats"];
-            for (int i = 0; i < 12 && i < (int)arr.count; i++) {
+            for (int i = 0; i < 28 && i < (int)arr.count; i++) {
                 atomic_store(&sMxPriorNSEStats[i], [arr[i] longLongValue]);
             }
         }
@@ -1079,8 +1096,28 @@ void MxDebugLogReadOnReplyEvent(int32_t level,
 
 void MxDebugLogRecordNSEStat(int32_t statKind, int64_t delta) {
     if (!MxDebugLogIsEnabled()) return;
-    if (statKind < 0 || statKind >= 12 || delta == 0) return;
+    if (statKind < 0 || statKind >= 28 || delta == 0) return;
     atomic_fetch_add(&sMxNSEStats[statKind], delta);
+}
+
+void MxDebugLogSetNSEStatValue(int32_t statKind, int64_t value) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 28) return;
+    atomic_store(&sMxNSEStats[statKind], value);
+    atomic_store(&sMxPriorNSEStats[statKind], 0);
+}
+
+void MxDebugLogSetNSEStringStat(const char *statName, const char *value) {
+    if (!MxDebugLogIsEnabled() || !statName) return;
+    mxEnsureMetaState();
+    char cleanVal[52];
+    mxSanitizeField(value, cleanVal, sizeof(cleanVal), YES);
+    NSString *valStr = cleanVal[0] ? [NSString stringWithUTF8String:cleanVal] : @"none";
+    @synchronized(sMxMetaLock) {
+        if (strcmp(statName, "lastImportFailureReason") == 0) {
+            sMxLastImportFailureReason = valStr;
+        }
+    }
 }
 
 void MxDebugLogNSEEvent(int32_t level,
@@ -1529,9 +1566,12 @@ void MxDebugLogClear(void) {
     atomic_store(&sMxPriorTLUnknownCtors, 0);
     atomic_store(&sMxPriorTLMalformed, 0);
     atomic_store(&sMxPriorTLUnexpected, 0);
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 28; i++) {
         atomic_store(&sMxNSEStats[i], 0);
         atomic_store(&sMxPriorNSEStats[i], 0);
+    }
+    @synchronized(sMxMetaLock) {
+        sMxLastImportFailureReason = nil;
     }
     atomic_store(&sMxLastErrorMs, 0);
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kMxDiagSessionStateKey];
@@ -1679,6 +1719,27 @@ NSDictionary<NSString *, id> *MxDebugLogGetStats(void) {
             @"expiredDropped": @(atomic_load(&sMxPriorNSEStats[9]) + atomic_load(&sMxNSEStats[9])),
             @"rejectedEntries": @(atomic_load(&sMxPriorNSEStats[10]) + atomic_load(&sMxNSEStats[10])),
             @"lateReconciliations": @(atomic_load(&sMxPriorNSEStats[11]) + atomic_load(&sMxNSEStats[11])),
+            @"accountContextReceived": @(atomic_load(&sMxPriorNSEStats[12]) + atomic_load(&sMxNSEStats[12])),
+            @"accountObjectResolved": @(atomic_load(&sMxPriorNSEStats[13]) + atomic_load(&sMxNSEStats[13])),
+            @"accountRecordIdResolved": @(atomic_load(&sMxPriorNSEStats[14]) + atomic_load(&sMxNSEStats[14])),
+            @"accountUserIdResolved": @(atomic_load(&sMxPriorNSEStats[15]) + atomic_load(&sMxNSEStats[15])),
+            @"mappingsAvailable": @(atomic_load(&sMxNSEStats[16])),
+            @"mappingsCreated": @(atomic_load(&sMxPriorNSEStats[17]) + atomic_load(&sMxNSEStats[17])),
+            @"mappingsRestored": @(atomic_load(&sMxPriorNSEStats[18]) + atomic_load(&sMxNSEStats[18])),
+            @"mappingsUpdated": @(atomic_load(&sMxPriorNSEStats[19]) + atomic_load(&sMxNSEStats[19])),
+            @"mappingLookupSuccess": @(atomic_load(&sMxPriorNSEStats[20]) + atomic_load(&sMxNSEStats[20])),
+            @"mappingLookupFailure": @(atomic_load(&sMxPriorNSEStats[21]) + atomic_load(&sMxNSEStats[21])),
+            @"pendingCacheEntries": @(atomic_load(&sMxNSEStats[22])),
+            @"uniqueDeferredEntries": @(atomic_load(&sMxNSEStats[23])),
+            @"importAttempts": @(atomic_load(&sMxPriorNSEStats[24]) + atomic_load(&sMxNSEStats[24])),
+            @"importSuccess": @(atomic_load(&sMxPriorNSEStats[25]) + atomic_load(&sMxNSEStats[25])),
+            @"localMessagesRendered": @(atomic_load(&sMxPriorNSEStats[26]) + atomic_load(&sMxNSEStats[26])),
+            @"localMessagesRenderFailed": @(atomic_load(&sMxPriorNSEStats[27]) + atomic_load(&sMxNSEStats[27])),
+            @"lastImportFailureReason": ({
+                NSString *v = nil;
+                @synchronized(sMxMetaLock) { v = [sMxLastImportFailureReason copy]; }
+                v ?: @"none";
+            }),
         },
         @"modules": modCopy ?: @{},
     };
@@ -2005,6 +2066,25 @@ NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions) {
     [r appendFormat:@"ExpiredDropped: %lld\n", [nse[@"expiredDropped"] longLongValue]];
     [r appendFormat:@"RejectedEntries: %lld\n", [nse[@"rejectedEntries"] longLongValue]];
     [r appendFormat:@"LateReconciliations: %lld\n", [nse[@"lateReconciliations"] longLongValue]];
+    [r appendFormat:@"AccountContextReceived: %lld\n", [nse[@"accountContextReceived"] longLongValue]];
+    [r appendFormat:@"AccountObjectResolved: %lld\n", [nse[@"accountObjectResolved"] longLongValue]];
+    [r appendFormat:@"AccountRecordIdResolved: %lld\n", [nse[@"accountRecordIdResolved"] longLongValue]];
+    [r appendFormat:@"AccountUserIdResolved: %lld\n", [nse[@"accountUserIdResolved"] longLongValue]];
+    [r appendFormat:@"MappingsAvailable: %lld\n", [nse[@"mappingsAvailable"] longLongValue]];
+    [r appendFormat:@"MappingsCreated: %lld\n", [nse[@"mappingsCreated"] longLongValue]];
+    [r appendFormat:@"MappingsRestored: %lld\n", [nse[@"mappingsRestored"] longLongValue]];
+    [r appendFormat:@"MappingsUpdated: %lld\n", [nse[@"mappingsUpdated"] longLongValue]];
+    [r appendFormat:@"MappingLookupSuccess: %lld\n", [nse[@"mappingLookupSuccess"] longLongValue]];
+    [r appendFormat:@"MappingLookupFailure: %lld\n", [nse[@"mappingLookupFailure"] longLongValue]];
+    [r appendFormat:@"PendingCacheEntries: %lld\n", [nse[@"pendingCacheEntries"] longLongValue]];
+    [r appendFormat:@"UniqueDeferredEntries: %lld\n", [nse[@"uniqueDeferredEntries"] longLongValue]];
+    [r appendFormat:@"ImportAttempts: %lld\n", [nse[@"importAttempts"] longLongValue]];
+    [r appendFormat:@"ImportSuccess: %lld\n", [nse[@"importSuccess"] longLongValue]];
+    [r appendFormat:@"ImportedEntries: %lld\n", [nse[@"cacheEntriesImported"] longLongValue]];
+    [r appendFormat:@"ReconciledMessages: %lld\n", [nse[@"lateReconciliations"] longLongValue]];
+    [r appendFormat:@"LocalMessagesRendered: %lld\n", [nse[@"localMessagesRendered"] longLongValue]];
+    [r appendFormat:@"LocalMessagesRenderFailed: %lld\n", [nse[@"localMessagesRenderFailed"] longLongValue]];
+    [r appendFormat:@"LastImportFailureReason: %@\n", nse[@"lastImportFailureReason"] ?: @"none"];
 
     [r appendString:@"\n--- Recent Events (anonymized) ---\n"];
     if (logText.length > 0) {

@@ -236,6 +236,22 @@ class TLParser: NSObject {
     private static let nseStatExpiredDropped: Int32 = 9
     private static let nseStatRejectedEntries: Int32 = 10
     private static let nseStatLateReconciliations: Int32 = 11
+    private static let nseStatAccountContextReceived: Int32 = 12
+    private static let nseStatAccountObjectResolved: Int32 = 13
+    private static let nseStatAccountRecordIdResolved: Int32 = 14
+    private static let nseStatAccountUserIdResolved: Int32 = 15
+    private static let nseStatMappingsAvailable: Int32 = 16
+    private static let nseStatMappingsCreated: Int32 = 17
+    private static let nseStatMappingsRestored: Int32 = 18
+    private static let nseStatMappingsUpdated: Int32 = 19
+    private static let nseStatMappingLookupSuccess: Int32 = 20
+    private static let nseStatMappingLookupFailure: Int32 = 21
+    private static let nseStatPendingCacheEntries: Int32 = 22
+    private static let nseStatUniqueDeferredEntries: Int32 = 23
+    private static let nseStatImportAttempts: Int32 = 24
+    private static let nseStatImportSuccess: Int32 = 25
+    private static var _uniqueDeferredKeys = Set<String>()
+    private static var _mappingsRestoredLogged = false
 
     private static var _msgTextSnapshots: [String: String] = {
         return mxLoadJSON("msg_snapshots_v2.json", udKey: "", as: [String: String].self, fallback: [:])
@@ -368,18 +384,21 @@ class TLParser: NSObject {
         }
         let nseEnabled = UserDefaults.standard.bool(forKey: "MxBackgroundNotificationCache")
         let isPending = (cachedText == nil)
+        let entryStatus: String
         if !isPending {
-            mxLog(logDebug, catAntiDelete, "Snapshot found", reason: textSource)
-            mxCorrLog(logDebug, catAntiDelete, "Chat message already present", reason: textSource,
+            entryStatus = "resolved"
+            mxLog(logDebug, catAntiDelete, "Network snapshot available", reason: textSource)
+            mxCorrLog(logDebug, catAntiDelete, "Network snapshot available", reason: textSource,
                       accountResolved: ownId > 0, namespaceResolved: ownId > 0, accountMatches: ownId > 0,
                       peerResolved: resolvedPeer != 0, peerMatches: resolvedPeer != 0, messageMatches: true,
                       snapshotAvailable: true, notificationPreviewAvailable: textSource == "notification",
-                      reconciliationSucceeded: false, chatHistoryEntryAvailable: textSource == "network",
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
                       localPreviewDisplayed: false)
         } else {
             textSource = "unavailable"
+            entryStatus = nseEnabled ? "pending" : "unavailable"
             mxLog(logDebug, catAntiDelete, "Snapshot unavailable", reason: nseEnabled ? "pending_nse_retry" : "not_cached")
-            mxCorrLog(logDebug, catAntiDelete, "Chat message missing", reason: nseEnabled ? "pending_nse_retry" : "not_cached",
+            mxCorrLog(logDebug, catAntiDelete, "Native history entry missing", reason: nseEnabled ? "pending_nse_retry" : "not_cached",
                       accountResolved: ownId > 0, namespaceResolved: ownId > 0, accountMatches: ownId > 0,
                       peerResolved: resolvedPeer != 0, peerMatches: false, messageMatches: true,
                       snapshotAvailable: false, notificationPreviewAvailable: false,
@@ -426,6 +445,7 @@ class TLParser: NSObject {
             "username": uname,
             "text": textValue,
             "textSource": textSource,
+            "status": entryStatus,
             "pendingText": isPending,
             "ts": now
         ]
@@ -445,7 +465,7 @@ class TLParser: NSObject {
             inserted = true
         }
         if inserted {
-            mxLog(logInfo, catAntiDelete, "Deleted entry recorded", count: Int64(_deletedLogCache.count))
+            mxLog(logInfo, catAntiDelete, "Local history entry created", count: Int64(_deletedLogCache.count))
             DispatchQueue.main.async {
                 NotificationCenter.default.post(
                     name: NSNotification.Name("MxDeletedLogUpdated"),
@@ -521,6 +541,7 @@ class TLParser: NSObject {
                 guard isPending || existingSource == "unavailable" else { continue }
                 item["text"] = text
                 item["textSource"] = source
+                item["status"] = "resolved"
                 item["pendingText"] = false
                 _deletedLogCache[idx] = item
                 mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
@@ -530,6 +551,8 @@ class TLParser: NSObject {
         }
         if reconciled {
             MxDebugLogRecordNSEStat(nseStatLateReconciliations, 1)
+            mxLog(logInfo, catAntiDelete, "Local history entry restored", reason: source)
+            mxLog(logInfo, catNSE, "Reconciliation completed", reason: source)
             mxCorrLog(logInfo, catNSE, "Pending entry reconciled", reason: source,
                       accountResolved: true, namespaceResolved: true, accountMatches: true,
                       peerResolved: true, peerMatches: true, messageMatches: true,
@@ -655,6 +678,7 @@ class TLParser: NSObject {
     // MARK: - Background Notification Cache Import (from NotificationServiceExtension)
 
     // Minimal local-only mapping: confirmed AccountRecordId -> Telegram User ID.
+    // AccountRecordId in Telegram/Postbox is a signed Int64 (can be negative!).
     // Never stores tokens, auth keys, names, or phone numbers.
     private static let kAccountMappingKey = "MxAccountMappingTable"
     private static let accountMapQueue = DispatchQueue(label: "com.mx.accountMap")
@@ -664,7 +688,7 @@ class TLParser: NSObject {
         }
         var out = [Int64: Int64]()
         for (k, v) in raw {
-            if let recId = Int64(k), recId > 0, v.int64Value > 0 {
+            if let recId = Int64(k), recId != 0, v.int64Value > 0 {
                 out[recId] = v.int64Value
             }
         }
@@ -673,48 +697,113 @@ class TLParser: NSObject {
 
     private static func persistAccountMappingLocked() {
         var out = [String: NSNumber]()
-        for (recId, uid) in _accountRecordToUserId where recId > 0 && uid > 0 {
+        for (recId, uid) in _accountRecordToUserId where recId != 0 && uid > 0 {
             out["\(recId)"] = NSNumber(value: uid)
         }
         UserDefaults.standard.set(out, forKey: kAccountMappingKey)
+        MxDebugLogSetNSEStatValue(nseStatMappingsAvailable, Int64(out.count))
     }
 
     private static func mappedUserId(forAccountRecordId recordId: Int64) -> Int64? {
-        guard recordId > 0 else { return nil }
-        return accountMapQueue.sync { _accountRecordToUserId[recordId] }
+        guard recordId != 0 else { return nil }
+        return accountMapQueue.sync {
+            if !_mappingsRestoredLogged && !_accountRecordToUserId.isEmpty {
+                _mappingsRestoredLogged = true
+                MxDebugLogRecordNSEStat(nseStatMappingsRestored, Int64(_accountRecordToUserId.count))
+                MxDebugLogSetNSEStatValue(nseStatMappingsAvailable, Int64(_accountRecordToUserId.count))
+                mxLog(logInfo, catNSE, "Mapping restored", count: Int64(_accountRecordToUserId.count))
+            }
+            return _accountRecordToUserId[recordId]
+        }
     }
 
-    private static func findAccountRecordId(_ value: Any, depth: Int) -> Int64? {
-        guard depth < 5 else { return nil }
+    private static func findAccountObject(_ value: Any, depth: Int) -> Any? {
+        guard depth < 6 else { return nil }
         let u = unwrapOptional(value)
         let mirror = Mirror(reflecting: u)
-        for child in mirror.children {
-            if child.label == "account" {
-                let accMirror = Mirror(reflecting: unwrapOptional(child.value))
-                for ac in accMirror.children where ac.label == "id" {
-                    let idObj = unwrapOptional(ac.value)
-                    if let n = rawNumber(idObj), n > 0 { return n }
-                    for inner in Mirror(reflecting: idObj).children {
-                        if (inner.label == "int64" || inner.label == "rawValue"),
-                           let n = rawNumber(inner.value), n > 0 {
-                            return n
-                        }
-                    }
-                }
+        for child in mirror.children where child.label == "account" {
+            let acc = unwrapOptional(child.value)
+            let accMirror = Mirror(reflecting: acc)
+            if !accMirror.children.isEmpty {
+                return acc
             }
         }
         for child in mirror.children {
-            let followable = (child.label == "context") || (child.label == "some") || (child.label == nil)
+            let lbl = child.label ?? ""
+            let followable = lbl == "context" || lbl == "_context" || lbl == "sharedContext" || lbl == "some" || lbl.isEmpty
             guard followable || mirror.displayStyle == .optional else { continue }
-            if let found = findAccountRecordId(child.value, depth: depth + 1) { return found }
+            if let found = findAccountObject(child.value, depth: depth + 1) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func extractSignedRecordId(fromAccount account: Any) -> Int64? {
+        let accMirror = Mirror(reflecting: unwrapOptional(account))
+        for ac in accMirror.children where ac.label == "id" {
+            let idObj = unwrapOptional(ac.value)
+            if let n = rawNumber(idObj), n != 0 { return n }
+            for inner in Mirror(reflecting: idObj).children {
+                if inner.label == "int64" || inner.label == "rawValue" || inner.label == "_value" || inner.label == "value" {
+                    let v = unwrapOptional(inner.value)
+                    if let n = rawNumber(v), n != 0 { return n }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func findAccountRecordId(_ value: Any, depth: Int) -> Int64? {
+        guard let acc = findAccountObject(value, depth: depth) else { return nil }
+        return extractSignedRecordId(fromAccount: acc)
+    }
+
+    @objc static func inspectAndRegisterAccountContext(_ host: Any?) {
+        guard let host = host else { return }
+        if let ctx = findAccountContextByMirror(host) {
+            sharedContext = ctx
+            registerAccountContext(ctx)
+        } else {
+            registerAccountContext(host)
+        }
+    }
+
+    private static func findAccountContextByMirror(_ host: Any) -> Any? {
+        var cur: Mirror? = Mirror(reflecting: unwrapOptional(host))
+        var depth = 0
+        while let m = cur, depth < 4 {
+            for child in m.children {
+                if child.label == "context" || child.label == "_context" {
+                    return unwrapOptional(child.value)
+                }
+            }
+            cur = m.superclassMirror
+            depth += 1
         }
         return nil
     }
 
     @objc static func registerAccountContext(_ context: Any?) {
         guard let ctx = context else { return }
-        guard let userIdNum = findOwnPeerId(ctx, depth: 0), userIdNum.int64Value > 0 else { return }
+        MxDebugLogRecordNSEStat(nseStatAccountContextReceived, 1)
+        mxLog(logDebug, catNSE, "Account context received")
+
+        guard let account = findAccountObject(ctx, depth: 0) else {
+            mxLog(logDebug, catNSE, "Account object unavailable")
+            return
+        }
+        MxDebugLogRecordNSEStat(nseStatAccountObjectResolved, 1)
+        mxLog(logDebug, catNSE, "Account object resolved")
+
+        guard let userIdNum = findOwnPeerId(ctx, depth: 0), userIdNum.int64Value > 0 else {
+            mxLog(logDebug, catNSE, "User ID extraction failed")
+            return
+        }
         let userId = userIdNum.int64Value
+        MxDebugLogRecordNSEStat(nseStatAccountUserIdResolved, 1)
+        mxLog(logDebug, catNSE, "User ID extraction succeeded")
+
         let prevOwn = currentAccountId()
         if prevOwn != userId {
             UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
@@ -725,7 +814,15 @@ class TLParser: NSObject {
                       reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
                       localPreviewDisplayed: false)
         }
-        guard let recordId = findAccountRecordId(ctx, depth: 0), recordId > 0 else { return }
+
+        mxLog(logDebug, catNSE, "Record ID extraction started")
+        guard let recordId = extractSignedRecordId(fromAccount: account), recordId != 0 else {
+            mxLog(logDebug, catNSE, "Record ID extraction failed")
+            return
+        }
+        MxDebugLogRecordNSEStat(nseStatAccountRecordIdResolved, 1)
+        mxLog(logDebug, catNSE, "Record ID extraction succeeded")
+
         var created = false
         var updated = false
         accountMapQueue.sync {
@@ -742,6 +839,8 @@ class TLParser: NSObject {
             }
         }
         if created {
+            MxDebugLogRecordNSEStat(nseStatMappingsCreated, 1)
+            mxLog(logInfo, catNSE, "Mapping created")
             mxCorrLog(logInfo, catNSE, "Account mapping created", reason: "account_context",
                       accountResolved: true, namespaceResolved: true, accountMatches: true,
                       peerResolved: false, peerMatches: false, messageMatches: false,
@@ -750,6 +849,8 @@ class TLParser: NSObject {
                       localPreviewDisplayed: false)
             importBackgroundNotificationCache()
         } else if updated {
+            MxDebugLogRecordNSEStat(nseStatMappingsUpdated, 1)
+            mxLog(logInfo, catNSE, "Mapping updated")
             mxCorrLog(logInfo, catNSE, "Account mapping updated", reason: "account_switched",
                       accountResolved: true, namespaceResolved: true, accountMatches: true,
                       peerResolved: false, peerMatches: false, messageMatches: false,
@@ -941,7 +1042,38 @@ class TLParser: NSObject {
                 return
             }
 
+            MxDebugLogRecordNSEStat(nseStatImportAttempts, 1)
+            mxLog(logDebug, catNSE, "Import started")
+
+            // Expire any stale `pending` deleted-log entries older than 48h so
+            // entries never remain stuck in "waiting" forever.
+            let staleCutoff = Date().timeIntervalSince1970 - (48.0 * 3600.0)
+            deletedQueue.async(flags: .barrier) {
+                var changed = false
+                for idx in _deletedLogCache.indices {
+                    var item = _deletedLogCache[idx]
+                    let status = (item["status"] as? String) ?? ""
+                    let isPending = (item["pendingText"] as? NSNumber)?.boolValue ?? false
+                    let ts = (item["ts"] as? NSNumber)?.doubleValue ?? 0
+                    if (isPending || status == "pending") && ts > 0 && ts < staleCutoff {
+                        item["status"] = "expired"
+                        item["pendingText"] = false
+                        item["textSource"] = "unavailable"
+                        item["text"] = isRu ? "(срок ожидания истёк)" : "(waiting period expired)"
+                        _deletedLogCache[idx] = item
+                        changed = true
+                    }
+                }
+                if changed {
+                    mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil)
+                    }
+                }
+            }
+
             guard let items = readItems else { return }
+            MxDebugLogSetNSEStatValue(nseStatPendingCacheEntries, Int64(items.count))
 
             var keysToRemove = Set<String>()
             var remainingKeys = Set<String>()
@@ -964,7 +1096,8 @@ class TLParser: NSObject {
                 }
                 // Strict account isolation: NEVER attach an unknown-account entry
                 // (accId == 0) to an arbitrary active account.
-                if accId <= 0 {
+                // Note: AccountRecordId is a signed Int64 and can be negative.
+                if accId == 0 {
                     unscopedCount += 1
                     if !entryKey.isEmpty { keysToRemove.insert(entryKey) }
                     continue
@@ -981,14 +1114,17 @@ class TLParser: NSObject {
                         continue
                     }
                 } else {
-                    // `account_id` / `unknown` (including legacy mx43 entries): resolve
+                    // `account_id` / `unknown` (including legacy mx43/mx44 entries): resolve
                     // ONLY through the confirmed AccountRecordId -> Telegram User ID map.
-                    // Never compare raw numbers across different ID namespaces.
                     guard let mappedUid = mappedUserId(forAccountRecordId: accId) else {
+                        MxDebugLogRecordNSEStat(nseStatMappingLookupFailure, 1)
+                        mxLog(logDebug, catNSE, "Mapping lookup failed", reason: accNamespace)
                         deferredNamespaceMismatch += 1
                         if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
                         continue
                     }
+                    MxDebugLogRecordNSEStat(nseStatMappingLookupSuccess, 1)
+                    mxLog(logDebug, catNSE, "Mapping lookup succeeded", reason: accNamespace)
                     mxCorrLog(logDebug, catNSE, "Account mapping resolved", reason: accNamespace,
                               accountResolved: true, namespaceResolved: true, accountMatches: mappedUid == ownId,
                               peerResolved: peer != 0, peerMatches: peer != 0, messageMatches: msgId > 0,
@@ -1058,9 +1194,23 @@ class TLParser: NSObject {
                 }
             }
 
+            for k in remainingKeys { _uniqueDeferredKeys.insert(k) }
+            for k in keysToRemove { _uniqueDeferredKeys.remove(k) }
+            MxDebugLogSetNSEStatValue(nseStatUniqueDeferredEntries, Int64(_uniqueDeferredKeys.count))
+
             if importedCount > 0 {
+                MxDebugLogRecordNSEStat(nseStatImportSuccess, 1)
                 MxDebugLogRecordNSEStat(nseStatCacheEntriesImported, importedCount)
+                "lastImportFailureReason".withCString { kC in "none".withCString { vC in MxDebugLogSetNSEStringStat(kC, vC) } }
+                mxLog(logInfo, catNSE, "Import completed", count: importedCount)
                 mxLog(logInfo, catNSE, "Cache entry imported", count: importedCount)
+            }
+            if deferredOwnUnknown > 0 {
+                "lastImportFailureReason".withCString { kC in "own_account_unknown".withCString { vC in MxDebugLogSetNSEStringStat(kC, vC) } }
+            } else if deferredNamespaceMismatch > 0 {
+                "lastImportFailureReason".withCString { kC in "unsupported_account_namespace".withCString { vC in MxDebugLogSetNSEStringStat(kC, vC) } }
+            } else if deferredOtherAccount > 0 {
+                "lastImportFailureReason".withCString { kC in "different_account".withCString { vC in MxDebugLogSetNSEStringStat(kC, vC) } }
             }
             if deferredOwnUnknown > 0 {
                 MxDebugLogRecordNSEStat(nseStatOwnAccountUnavailable, deferredOwnUnknown)

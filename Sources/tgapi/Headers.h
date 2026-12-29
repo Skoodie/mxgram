@@ -17,6 +17,7 @@
 + (NSArray<NSDictionary *> *)allProfileChanges;
 + (void)clearProfileChanges;
 + (void)registerAccountContext:(id)context;
++ (void)inspectAndRegisterAccountContext:(id)host;
 + (void)clearAccountMappingForUserId:(int64_t)userId;
 + (NSNumber *)getPeerIdFromNode:(id)node;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;

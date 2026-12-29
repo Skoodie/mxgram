@@ -283,7 +283,7 @@ class TestNSEBackgroundCache(unittest.TestCase):
         self.assertIn("kMxNSEWriteTimeoutMs = 1500", nse)
         self.assertIn("device_locked", nse)
         self.assertIn("nse_skipped_unscoped_account", nse)
-        self.assertIn("if (accountId <= 0)", nse)
+        self.assertIn("if (accountId == 0)", nse)
         self.assertLess(nse.index("mxNSEProcessDeliveredContent(capturedDelivered"), nse.index("[call tryDeliver:finalContent];", nse.index("@finally")))
         self.assertIn("NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication", nse)
         self.assertIn("NSURLIsExcludedFromBackupKey", nse)
@@ -291,8 +291,8 @@ class TestNSEBackgroundCache(unittest.TestCase):
         self.assertIn("CC_SHA256", nse)
         self.assertNotIn("NSLog(", nse)
 
-        # TLParser strictly rejects accId <= 0 on import as well
-        self.assertIn("if accId <= 0 {", tl)
+        # TLParser strictly rejects accId == 0 on import as well
+        self.assertIn("if accId == 0 {", tl)
         self.assertIn("unscopedCount += 1", tl)
 
         # Shared App Group helpers & recursion guard on NSUserDefaultsDidChangeNotification
