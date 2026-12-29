@@ -12,6 +12,7 @@ typedef struct {
 } MxPeerRuleFlags;
 
 @interface MxCachedAccountRule : NSObject
+@property (nonatomic, readonly) MxPeerRuleFlags blockedForUnknownPeer;
 @property (nonatomic, assign) BOOL antiDelete;
 @property (nonatomic, assign) BOOL antiEdit;
 @property (nonatomic, assign) BOOL hasExplicitFlags;
@@ -20,6 +21,20 @@ typedef struct {
 @end
 
 @implementation MxCachedAccountRule
+@synthesize peers = _peers;
+
+// Recompute only when rules change, never scan the chat list per incoming message.
+- (void)setPeers:(NSDictionary<NSString *, NSDictionary *> *)peers {
+    MxPeerRuleFlags blocked = {NO, NO};
+    for (NSDictionary *entry in peers.objectEnumerator) {
+        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+        if (entry[@"antiDelete"] && ![entry[@"antiDelete"] boolValue]) blocked.antiDelete = YES;
+        if (entry[@"antiEdit"] && ![entry[@"antiEdit"] boolValue]) blocked.antiEdit = YES;
+        if (blocked.antiDelete && blocked.antiEdit) break;
+    }
+    _peers = peers;
+    _blockedForUnknownPeer = blocked;
+}
 @end
 
 static os_unfair_lock sPolicyLock = OS_UNFAIR_LOCK_INIT;
@@ -219,14 +234,18 @@ static BOOL mxEvalRuleForFeature(MxAccountProtectionMode mode,
             }
             return NO;
         }
-        if (rule.chatMode == MxChatProtectionModeSelected) {
-            if (peerId == 0) {
+        if (peerId == 0) {
+            MxPeerRuleFlags blocked = rule.blockedForUnknownPeer;
+            if (rule.chatMode == MxChatProtectionModeSelected ||
+                (isDelete ? blocked.antiDelete : blocked.antiEdit)) {
                 MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedUnknown, 1);
                 if (!isNSE && MxDebugLogShouldLog(MxLogLevelDebug, MxLogCatCore)) {
                     MX_LOG_DEBUG(MxLogCatCore, "Unknown peer rejected");
                 }
                 return NO;
             }
+        }
+        if (rule.chatMode == MxChatProtectionModeSelected) {
             NSString *pk = MxProtectionPeerNamespaceKey(peerId);
             NSDictionary *pr = rule.peers[pk];
             if (![pr isKindOfClass:[NSDictionary class]]) {

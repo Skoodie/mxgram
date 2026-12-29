@@ -76,7 +76,10 @@ class Mx51PolicyAndDedupSim:
                     return False
             else:
                 # BOTH All and AllExcept respect explicit per-peer overrides!
-                if peer != 0:
+                if peer == 0:
+                    feature = "antiDelete" if is_delete else "antiEdit"
+                    return all(p.get(feature, True) for p in r["peers"].values())
+                else:
                     pr = r["peers"].get(peer_ns(peer))
                     if pr and not (pr["antiDelete"] if is_delete else pr["antiEdit"]):
                         return False
@@ -137,6 +140,36 @@ class TestMx51Bugfixes(unittest.TestCase):
         # Bug #4 telemetry
         self.assertIn("Edited message deletion received", tl)
         self.assertIn("Edited message snapshot found", tl)
+
+    def test_unknown_peer_respects_exclusions_per_feature(self):
+        for mode in (0, 2):
+            s = Mx51PolicyAndDedupSim()
+            s.set_chat_mode(100, mode)
+            for delete, edit in ((False, True), (True, False), (False, False), (True, True)):
+                s.set_peer_rule(100, 42, delete, edit)
+                self.assertEqual(s.allow(100, 0, True), delete)
+                self.assertEqual(s.allow(100, 0, False), edit)
+                self.assertTrue(s.allow(100, 43, True))
+                self.assertTrue(s.allow(200, 0, False))
+            s.set_peer_rule(100, 43, False, False)
+            self.assertFalse(s.record_deleted(100, 777, 0, "pending", 100.0))
+            self.assertEqual(s.deleted_log, [])
+            s.remove_peer_rule(100, 43)
+            self.assertTrue(s.allow(100, 0, True))
+            s.set_chat_mode(100, s.CHAT_SELECTED)
+            self.assertFalse(s.allow(100, 0, True))
+
+    def test_unknown_peer_guard_in_shared_policy(self):
+        policy = read("Sources/tgapi/MxProtectionPolicy.m")
+        self.assertIn("isDelete ? blocked.antiDelete : blocked.antiEdit", policy)
+        for key in ("antiDelete", "antiEdit"):
+            self.assertIn(f'![entry[@"{key}"] boolValue]) blocked.{key} = YES', policy)
+
+    def test_original_alone_is_not_an_edit_in_deletion_telemetry(self):
+        source = read("Sources/tgapi/TLParser.swift")
+        check = source.split("let hadEditHistory: Bool =", 1)[1].split("if hadEditHistory", 1)[0]
+        self.assertIn("EditKey(accountId: ownId, peer: resolvedPeer, id: id)", check)
+        self.assertIn("(_editHistory[key]?.count ?? 0) > 1", check)
 
     def test_all_chats_with_individual_disable_via_shield(self):
         s = Mx51PolicyAndDedupSim()

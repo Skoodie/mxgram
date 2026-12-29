@@ -488,7 +488,8 @@ class TLParser: NSObject {
         }
         // Track whether this deleted message previously had edit history (Bug #4 telemetry).
         let hadEditHistory: Bool = (resolvedPeer != 0) && editQueue.sync {
-            _editHistory[EditKey(accountId: ownId, peer: resolvedPeer, id: id)] != nil
+            let key = EditKey(accountId: ownId, peer: resolvedPeer, id: id)
+            return (_editHistory[key]?.count ?? 0) > 1
         }
         if hadEditHistory {
             mxLog(logDebug, catAntiDelete, "Edited message deletion received")
