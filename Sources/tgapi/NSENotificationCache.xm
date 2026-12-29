@@ -1,0 +1,590 @@
+#import <Foundation/Foundation.h>
+#import <UserNotifications/UserNotifications.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <os/lock.h>
+#import <objc/runtime.h>
+#include <stdatomic.h>
+#include <sys/time.h>
+#import "Logger/Logger.h"
+
+// Runs ONLY inside NotificationServiceExtensionv1.appex.
+// Captures decrypted notification text ONLY when:
+//   - user enabled MxBackgroundNotificationCache (opt-in, default OFF)
+//   - at least one of Anti-Revoke / Anti-AutoDelete / Anti-Edit is enabled
+//   - notification text is not empty and not a hidden-preview privacy placeholder
+//   - notification is not marked as secret/encrypted
+//   - accountId > 0, peerKey != 0, and msgId > 0 are ALL explicitly present
+//     (never associates unknown-account messages with an arbitrary active account)
+//
+// Lifecycle & delivery guarantee:
+//   - Persistence runs on mxNSECacheQueue() BEFORE calling origHandler so iOS
+//     does not terminate the extension mid-write.
+//   - Bounded 1.5s deadline ensures delivery is never stalled if disk I/O or
+//     NSFileCoordinator blocks (e.g. locked device / contention).
+//   - serviceExtensionTimeWillExpire flushes any pending call immediately.
+//   - atomic_flag guarantees origHandler is invoked AT MOST/EXACTLY ONCE across
+//     normal completion, error, timeout, and time-will-expire paths.
+
+static const NSUInteger kMxNSEMaxEntries = 250;
+static const NSUInteger kMxNSEMaxCacheBytes = 256 * 1024;
+static const NSTimeInterval kMxNSEEntryTTLSeconds = 48.0 * 3600.0;
+static const NSUInteger kMxNSEMaxDiagEntries = 64;
+static const NSUInteger kMxNSEMaxDiagBytes = 16 * 1024;
+static const int64_t kMxNSEWriteTimeoutMs = 1500;
+
+@interface MxNSECallState : NSObject {
+@public
+    atomic_flag _delivered;
+}
+@property (nonatomic, copy) void (^origHandler)(UNNotificationContent *);
+@property (atomic, copy) UNNotificationContent *bestContent;
+- (instancetype)initWithHandler:(void (^)(UNNotificationContent *))handler
+                 initialContent:(UNNotificationContent *)initialContent;
+- (BOOL)tryDeliver:(UNNotificationContent *)content;
+@end
+
+@implementation MxNSECallState
+
+- (instancetype)initWithHandler:(void (^)(UNNotificationContent *))handler
+                 initialContent:(UNNotificationContent *)initialContent {
+    self = [super init];
+    if (self) {
+        atomic_flag_clear(&_delivered);
+        _origHandler = [handler copy];
+        _bestContent = [initialContent copy];
+    }
+    return self;
+}
+
+- (BOOL)tryDeliver:(UNNotificationContent *)content {
+    if (atomic_flag_test_and_set(&_delivered)) {
+        return NO;
+    }
+    void (^handler)(UNNotificationContent *) = self.origHandler;
+    UNNotificationContent *toSend = content ?: self.bestContent;
+    self.origHandler = nil;
+    if (handler) {
+        handler(toSend);
+    }
+    return YES;
+}
+
+@end
+
+static os_unfair_lock sActiveCallsLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableArray<MxNSECallState *> *sActiveCalls = nil;
+
+static void mxNSERegisterCall(MxNSECallState *call) {
+    if (!call) return;
+    os_unfair_lock_lock(&sActiveCallsLock);
+    if (!sActiveCalls) sActiveCalls = [NSMutableArray array];
+    [sActiveCalls addObject:call];
+    os_unfair_lock_unlock(&sActiveCallsLock);
+}
+
+static void mxNSEUnregisterCall(MxNSECallState *call) {
+    if (!call) return;
+    os_unfair_lock_lock(&sActiveCallsLock);
+    [sActiveCalls removeObjectIdenticalTo:call];
+    os_unfair_lock_unlock(&sActiveCallsLock);
+}
+
+static NSArray<MxNSECallState *> *mxNSEDrainActiveCalls(void) {
+    os_unfair_lock_lock(&sActiveCallsLock);
+    NSArray<MxNSECallState *> *copy = sActiveCalls ? [sActiveCalls copy] : @[];
+    [sActiveCalls removeAllObjects];
+    os_unfair_lock_unlock(&sActiveCallsLock);
+    return copy;
+}
+
+static int64_t mxNSENowMs(void) {
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (int64_t)tv.tv_sec * 1000LL + (int64_t)(tv.tv_usec / 1000);
+}
+
+static dispatch_queue_t mxNSECacheQueue(void) {
+    static dispatch_queue_t q = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+            DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+        q = dispatch_queue_create("com.mx.nse.cache", attr);
+    });
+    return q;
+}
+
+static NSURL *mxNSECacheDirectory(void) {
+    NSURL *groupURL = mxSharedAppGroupContainerURL();
+    if (!groupURL) return nil;
+    NSURL *dir = [groupURL URLByAppendingPathComponent:@"mx_nse_cache" isDirectory:YES];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:dir.path]) {
+        NSError *dirErr = nil;
+        BOOL created = [fm createDirectoryAtURL:dir
+                      withIntermediateDirectories:YES
+                                       attributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication}
+                                            error:&dirErr];
+        if (!created) return nil;
+    }
+    [dir setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    return dir;
+}
+
+static NSString *mxNSESha256Prefix16(NSString *text) {
+    NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (!utf8) return @"";
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(utf8.bytes, (CC_LONG)utf8.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:16];
+    for (int i = 0; i < 8; i++) {
+        [hex appendFormat:@"%02x", digest[i]];
+    }
+    return [hex copy];
+}
+
+static BOOL mxNSEIsPrivacyPlaceholder(NSString *body) {
+    if (!body.length) return YES;
+    NSString *trimmed = [[body stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!trimmed.length) return YES;
+    static NSSet<NSString *> *placeholders = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        placeholders = [NSSet setWithArray:@[
+            @"message",
+            @"new message",
+            @"you have a new message",
+            @"incoming message",
+            @"locked",
+            @"hidden",
+            @"сообщение",
+            @"новое сообщение",
+            @"у вас новое сообщение",
+            @"входящее сообщение",
+            @"скрыто",
+        ]];
+    });
+    return [placeholders containsObject:trimmed];
+}
+
+static BOOL mxNSEIsEncryptedOrPrivateDict(NSDictionary *userInfo, NSString *categoryId) {
+    if (categoryId.length) {
+        NSString *catLow = [categoryId lowercaseString];
+        if ([catLow containsString:@"secret"] || [catLow containsString:@"encrypted"]) {
+            return YES;
+        }
+    }
+    if (![userInfo isKindOfClass:[NSDictionary class]]) return NO;
+    for (NSString *flagKey in @[@"encrypted", @"is_secret", @"secret", @"isEncrypted"]) {
+        id v = userInfo[flagKey];
+        if ([v respondsToSelector:@selector(boolValue)] && [v boolValue]) {
+            return YES;
+        }
+    }
+    id aps = userInfo[@"aps"];
+    if ([aps isKindOfClass:[NSDictionary class]]) {
+        id alert = aps[@"alert"];
+        if ([alert isKindOfClass:[NSDictionary class]]) {
+            NSString *lk = [alert[@"loc-key"] isKindOfClass:[NSString class]] ? [alert[@"loc-key"] lowercaseString] : @"";
+            if ([lk containsString:@"locked"] || [lk containsString:@"secret"] || [lk containsString:@"encrypted"]) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static int64_t mxNSEReadInt64FromDict(NSDictionary *dict, NSArray<NSString *> *keys) {
+    if (![dict isKindOfClass:[NSDictionary class]]) return 0;
+    for (NSString *k in keys) {
+        id v = dict[k];
+        if ([v isKindOfClass:[NSNumber class]]) {
+            int64_t val = [v longLongValue];
+            if (val != 0) return val;
+        } else if ([v isKindOfClass:[NSString class]]) {
+            NSString *s = (NSString *)v;
+            if (s.length > 0) {
+                long long val = [s longLongValue];
+                if (val != 0) return val;
+            }
+        }
+    }
+    return 0;
+}
+
+static int64_t mxNSEParseThreadPeerKey(NSString *threadId) {
+    if (![threadId isKindOfClass:[NSString class]] || threadId.length == 0) return 0;
+    if ([threadId hasPrefix:@"c:"]) {
+        int64_t cid = [[threadId substringFromIndex:2] longLongValue];
+        return (cid > 0) ? -(1000000000000LL + cid) : 0;
+    }
+    if ([threadId hasPrefix:@"g:"]) {
+        int64_t gid = [[threadId substringFromIndex:2] longLongValue];
+        return (gid > 0) ? -gid : 0;
+    }
+    if ([threadId hasPrefix:@"p:"]) {
+        int64_t uid = [[threadId substringFromIndex:2] longLongValue];
+        return (uid > 0) ? uid : 0;
+    }
+    return 0;
+}
+
+static void mxNSEExtractIds(NSDictionary *deliveredInfo,
+                            NSDictionary *requestInfo,
+                            NSString *threadId,
+                            int64_t *outAccountId,
+                            int64_t *outPeerKey,
+                            int32_t *outMsgId) {
+    int64_t accountId = 0;
+    int64_t peerKey = 0;
+    int32_t msgId = 0;
+
+    NSArray<NSDictionary *> *sources = @[
+        [deliveredInfo isKindOfClass:[NSDictionary class]] ? deliveredInfo : @{},
+        [requestInfo isKindOfClass:[NSDictionary class]] ? requestInfo : @{},
+    ];
+    NSArray<NSString *> *accountKeys = @[@"account_id", @"accountId", @"account", @"uid", @"to_user_id"];
+    NSArray<NSString *> *msgKeys = @[@"msg_id", @"message_id", @"mid", @"messageId"];
+
+    for (NSDictionary *src in sources) {
+        if (accountId == 0) {
+            int64_t a = mxNSEReadInt64FromDict(src, accountKeys);
+            if (a > 0) accountId = a;
+        }
+        if (msgId <= 0) {
+            int64_t m = mxNSEReadInt64FromDict(src, msgKeys);
+            if (m > 0 && m <= INT32_MAX) msgId = (int32_t)m;
+        }
+        if (peerKey == 0) {
+            int64_t channelId = mxNSEReadInt64FromDict(src, @[@"channel_id", @"channelId"]);
+            int64_t chatId = mxNSEReadInt64FromDict(src, @[@"chat_id", @"chatId"]);
+            int64_t fromId = mxNSEReadInt64FromDict(src, @[@"from_id", @"fromId"]);
+            int64_t directPeer = mxNSEReadInt64FromDict(src, @[@"peer_id", @"peerId"]);
+            if (channelId > 0) peerKey = -(1000000000000LL + channelId);
+            else if (chatId > 0) peerKey = -chatId;
+            else if (fromId > 0) peerKey = fromId;
+            else if (directPeer != 0) peerKey = directPeer;
+        }
+    }
+    if (peerKey == 0) {
+        peerKey = mxNSEParseThreadPeerKey(threadId);
+    }
+
+    if (outAccountId) *outAccountId = accountId;
+    if (outPeerKey) *outPeerKey = peerKey;
+    if (outMsgId) *outMsgId = msgId;
+}
+
+static BOOL mxNSEDiagAllowed(void) {
+    NSUserDefaults *shared = mxSharedAppGroupDefaults();
+    if (!shared || ![shared boolForKey:@"MxDiagSessionEnabled"]) return NO;
+    id maskObj = [shared objectForKey:@"MxDiagSessionCategories"];
+    uint32_t mask = maskObj ? (uint32_t)[maskObj unsignedIntValue] : MxLogCatAll;
+    return (mask & MxLogCatNSE) != 0;
+}
+
+// Writes ONLY anonymized technical tokens (never message text, peerId, accountId, or msgId).
+static void mxNSERecordDiag(int32_t level, const char *event, const char *reason, double durMs, int64_t count) {
+    if (!mxNSEDiagAllowed()) return;
+    NSURL *dir = mxNSECacheDirectory();
+    if (!dir) return;
+    NSURL *fileURL = [dir URLByAppendingPathComponent:@"nse_diag.json"];
+    int64_t tsMs = mxNSENowMs();
+    NSString *evt = event ? [NSString stringWithUTF8String:event] : @"nse_event";
+    NSString *rsn = reason ? [NSString stringWithUTF8String:reason] : @"";
+
+    NSFileCoordinator *coord = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSError *coordErr = nil;
+    [coord coordinateWritingItemAtURL:fileURL
+                              options:NSFileCoordinatorWritingForReplacing
+                                error:&coordErr
+                           byAccessor:^(NSURL *newURL) {
+        NSMutableArray *entries = [NSMutableArray array];
+        NSData *existingData = [NSData dataWithContentsOfURL:newURL];
+        if (existingData.length > 0 && existingData.length <= kMxNSEMaxDiagBytes * 2) {
+            id obj = [NSJSONSerialization JSONObjectWithData:existingData options:0 error:nil];
+            if ([obj isKindOfClass:[NSArray class]]) {
+                [entries addObjectsFromArray:obj];
+            }
+        }
+        [entries addObject:@{
+            @"ts": @(tsMs),
+            @"level": @(level),
+            @"event": evt,
+            @"reason": rsn,
+            @"durMs": @(durMs >= 0.0 ? durMs : -1.0),
+            @"count": @(count),
+        }];
+        while (entries.count > kMxNSEMaxDiagEntries) {
+            [entries removeObjectAtIndex:0];
+        }
+        NSData *out = [NSJSONSerialization dataWithJSONObject:entries options:0 error:nil];
+        if (!out) return;
+        while (out.length > kMxNSEMaxDiagBytes && entries.count > 1) {
+            [entries removeObjectAtIndex:0];
+            out = [NSJSONSerialization dataWithJSONObject:entries options:0 error:nil];
+        }
+        if (out) {
+            [out writeToURL:newURL
+                    options:(NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication)
+                      error:nil];
+            [newURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        }
+    }];
+}
+
+static void mxNSEPersistCachedMessage(int64_t accountId,
+                                      int64_t peerKey,
+                                      int32_t msgId,
+                                      NSString *text,
+                                      int64_t startMs) {
+    NSURL *dir = mxNSECacheDirectory();
+    if (!dir) {
+        mxNSERecordDiag(MxLogLevelWarning, "nse_appgroup_missing", "container_nil", -1.0, 0);
+        return;
+    }
+    NSURL *cacheURL = [dir URLByAppendingPathComponent:@"pending_cache.json"];
+    NSString *dedupKey = [NSString stringWithFormat:@"%lld:%lld:%d", accountId, peerKey, msgId];
+    NSString *textHash = mxNSESha256Prefix16(text);
+    NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval cutoff = nowSec - kMxNSEEntryTTLSeconds;
+    NSString *safeText = (text.length > 4096) ? [text substringToIndex:4096] : text;
+
+    NSFileCoordinator *coord = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSError *coordErr = nil;
+    __block NSString *outcomeEvent = @"nse_write_failed";
+    __block NSString *outcomeReason = @"coord_error";
+    __block int32_t outcomeLevel = MxLogLevelWarning;
+    __block int64_t outcomeCount = 0;
+
+    [coord coordinateWritingItemAtURL:cacheURL
+                              options:NSFileCoordinatorWritingForReplacing
+                                error:&coordErr
+                           byAccessor:^(NSURL *newURL) {
+        NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+        NSData *existing = [NSData dataWithContentsOfURL:newURL];
+        if (existing.length > 0 && existing.length <= kMxNSEMaxCacheBytes * 2) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:existing options:0 error:nil];
+            if ([parsed isKindOfClass:[NSArray class]]) {
+                for (id el in parsed) {
+                    if (![el isKindOfClass:[NSDictionary class]]) continue;
+                    double ts = [el[@"ts"] doubleValue];
+                    if (ts > 0 && ts < cutoff) continue;
+                    [items addObject:el];
+                }
+            }
+        }
+
+        for (NSDictionary *el in items) {
+            if ([el[@"key"] isEqualToString:dedupKey]) {
+                BOOL sameHash = [el[@"hash"] isEqualToString:textHash];
+                outcomeEvent = @"nse_skipped_duplicate";
+                outcomeReason = sameHash ? @"same_key_and_hash" : @"original_already_cached";
+                outcomeLevel = MxLogLevelDebug;
+                outcomeCount = (int64_t)items.count;
+                return;
+            }
+        }
+
+        [items addObject:@{
+            @"key": dedupKey,
+            @"accountId": @(accountId),
+            @"peer": @(peerKey),
+            @"msgId": @(msgId),
+            @"text": safeText,
+            @"hash": textHash,
+            @"ts": @(nowSec),
+        }];
+        while (items.count > kMxNSEMaxEntries) {
+            [items removeObjectAtIndex:0];
+        }
+
+        NSError *serErr = nil;
+        NSData *out = [NSJSONSerialization dataWithJSONObject:items options:0 error:&serErr];
+        if (!out || serErr) {
+            outcomeEvent = @"nse_write_failed";
+            outcomeReason = @"json_serialize";
+            outcomeLevel = MxLogLevelError;
+            return;
+        }
+        while (out.length > kMxNSEMaxCacheBytes && items.count > 1) {
+            [items removeObjectAtIndex:0];
+            out = [NSJSONSerialization dataWithJSONObject:items options:0 error:&serErr];
+        }
+        NSError *writeErr = nil;
+        BOOL ok = [out writeToURL:newURL
+                          options:(NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication)
+                            error:&writeErr];
+        if (ok) {
+            [newURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+            outcomeEvent = @"nse_cached";
+            outcomeReason = @"account_scoped";
+            outcomeLevel = MxLogLevelInfo;
+            outcomeCount = (int64_t)items.count;
+        } else {
+            BOOL locked = (writeErr &&
+                           [writeErr.domain isEqualToString:NSCocoaErrorDomain] &&
+                           writeErr.code == NSFileWriteNoPermissionError);
+            outcomeEvent = @"nse_write_failed";
+            outcomeReason = locked ? @"device_locked" : @"file_write";
+            outcomeLevel = locked ? MxLogLevelWarning : MxLogLevelError;
+        }
+    }];
+
+    double dur = (double)(mxNSENowMs() - startMs);
+    mxNSERecordDiag(outcomeLevel, outcomeEvent.UTF8String, outcomeReason.UTF8String, dur, outcomeCount);
+}
+
+static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
+                                         UNNotificationContent *originalReq,
+                                         int64_t startMs) {
+    NSUserDefaults *shared = mxSharedAppGroupDefaults();
+    if (!shared) {
+        mxNSERecordDiag(MxLogLevelWarning, "nse_appgroup_missing", "defaults_nil", -1.0, 0);
+        return;
+    }
+    if (![shared boolForKey:@"MxBackgroundNotificationCache"]) {
+        mxNSERecordDiag(MxLogLevelVerbose, "nse_skipped_disabled", "toggle_off", -1.0, 0);
+        return;
+    }
+    BOOL wantFeatures = [shared boolForKey:@"MxAntiRevoke"] ||
+                        [shared boolForKey:@"MxAntiAutoDelete"] ||
+                        [shared boolForKey:@"MxAntiEdit"];
+    if (!wantFeatures) {
+        mxNSERecordDiag(MxLogLevelVerbose, "nse_skipped_disabled", "features_off", -1.0, 0);
+        return;
+    }
+    if (!delivered) {
+        mxNSERecordDiag(MxLogLevelDebug, "nse_skipped_empty", "nil_content", -1.0, 0);
+        return;
+    }
+    if (mxNSEIsEncryptedOrPrivateDict(delivered.userInfo, delivered.categoryIdentifier) ||
+        mxNSEIsEncryptedOrPrivateDict(originalReq.userInfo, originalReq.categoryIdentifier)) {
+        mxNSERecordDiag(MxLogLevelDebug, "nse_skipped_privacy", "encrypted_or_locked", -1.0, 0);
+        return;
+    }
+    NSString *body = delivered.body;
+    if (!body.length) {
+        mxNSERecordDiag(MxLogLevelDebug, "nse_skipped_empty", "empty_body", -1.0, 0);
+        return;
+    }
+    if (mxNSEIsPrivacyPlaceholder(body)) {
+        mxNSERecordDiag(MxLogLevelDebug, "nse_skipped_privacy", "preview_hidden", -1.0, 0);
+        return;
+    }
+
+    int64_t accountId = 0;
+    int64_t peerKey = 0;
+    int32_t msgId = 0;
+    mxNSEExtractIds(delivered.userInfo, originalReq.userInfo, delivered.threadIdentifier,
+                    &accountId, &peerKey, &msgId);
+    // Strict account isolation: refuse to cache messages whose owning account
+    // cannot be established, so they can never be imported into another account.
+    if (accountId <= 0) {
+        mxNSERecordDiag(MxLogLevelDebug, "nse_skipped_unscoped_account", "missing_account_id", -1.0, 0);
+        return;
+    }
+    if (peerKey == 0 || msgId <= 0) {
+        const char *rsn = (peerKey == 0 && msgId <= 0) ? "missing_both"
+                        : (peerKey == 0 ? "missing_peer" : "missing_msg_id");
+        mxNSERecordDiag(MxLogLevelDebug, "nse_skipped_no_ids", rsn, -1.0, 0);
+        return;
+    }
+
+    mxNSEPersistCachedMessage(accountId, peerKey, msgId, body, startMs);
+}
+
+%group MxNSECacheHooks
+
+%hook NotificationService
+
+- (void)didReceiveNotificationRequest:(UNNotificationRequest *)request
+                   withContentHandler:(void (^)(UNNotificationContent *contentToDeliver))contentHandler {
+    if (!contentHandler) {
+        %orig;
+        return;
+    }
+    int64_t startMs = mxNSENowMs();
+    UNNotificationContent *origContent = request.content;
+    MxNSECallState *call = [[MxNSECallState alloc] initWithHandler:contentHandler
+                                                    initialContent:origContent];
+    mxNSERegisterCall(call);
+
+    void (^wrappedHandler)(UNNotificationContent *) = ^(UNNotificationContent *contentToDeliver) {
+        UNNotificationContent *finalContent = contentToDeliver ?: call.bestContent;
+        call.bestContent = finalContent;
+
+        // Fast path: if feature is disabled or App Group is absent, deliver immediately.
+        NSUserDefaults *shared = mxSharedAppGroupDefaults();
+        BOOL shouldAttempt = shared &&
+                             [shared boolForKey:@"MxBackgroundNotificationCache"] &&
+                             ([shared boolForKey:@"MxAntiRevoke"] ||
+                              [shared boolForKey:@"MxAntiAutoDelete"] ||
+                              [shared boolForKey:@"MxAntiEdit"]);
+        if (!shouldAttempt) {
+            mxNSEUnregisterCall(call);
+            [call tryDeliver:finalContent];
+            if (shared && mxNSEDiagAllowed()) {
+                dispatch_async(mxNSECacheQueue(), ^{
+                    @autoreleasepool {
+                        mxNSERecordDiag(MxLogLevelVerbose, "nse_skipped_disabled", "toggle_off", -1.0, 0);
+                    }
+                });
+            }
+            return;
+        }
+
+        UNNotificationContent *capturedDelivered = [finalContent copy];
+        UNNotificationContent *capturedReq = [origContent copy];
+
+        // Bounded deadline guarantees delivery even if disk I/O or file coordination stalls.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kMxNSEWriteTimeoutMs * NSEC_PER_MSEC),
+                       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if ([call tryDeliver:finalContent]) {
+                mxNSEUnregisterCall(call);
+                mxNSERecordDiag(MxLogLevelWarning, "nse_write_timeout", "delivered_before_write_end",
+                                (double)(mxNSENowMs() - startMs), 0);
+            }
+        });
+
+        // Perform persistence BEFORE invoking origHandler so iOS cannot terminate
+        // the extension process mid-write.
+        dispatch_async(mxNSECacheQueue(), ^{
+            @autoreleasepool {
+                @try {
+                    mxNSEProcessDeliveredContent(capturedDelivered, capturedReq, startMs);
+                } @catch (NSException *e) {
+                    mxNSERecordDiag(MxLogLevelError, "nse_write_failed", "exception", -1.0, 0);
+                } @finally {
+                    [call tryDeliver:finalContent];
+                    mxNSEUnregisterCall(call);
+                }
+            }
+        });
+    };
+
+    %orig(request, wrappedHandler);
+}
+
+- (void)serviceExtensionTimeWillExpire {
+    // Guarantee every pending notification is delivered once before iOS kills NSE.
+    NSArray<MxNSECallState *> *pending = mxNSEDrainActiveCalls();
+    for (MxNSECallState *call in pending) {
+        [call tryDeliver:call.bestContent];
+    }
+    %orig;
+}
+
+%end
+
+%end // MxNSECacheHooks
+
+%ctor {
+    if (![NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+        return;
+    }
+    Class nseCls = objc_getClass("NotificationService");
+    if (nseCls) {
+        %init(MxNSECacheHooks, NotificationService = nseCls);
+    }
+}

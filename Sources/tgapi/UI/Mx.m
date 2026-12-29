@@ -842,6 +842,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed"), @"sub": MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played."), @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
     @{@"title": TGLoc(@"ANTI_REVOKE_TITLE"), @"sub": TGLoc(@"ANTI_REVOKE_SUBTITLE"), @"key": kAntiRevoke, @"icon": @"trash.slash.fill", @"color": [UIColor systemPinkColor]},
+    @{@"title": MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache"), @"sub": MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden)."), @"key": kBackgroundNotificationCache, @"icon": @"bell.and.waves.left.and.right.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": TGLoc(@"ANTI_EDIT_TITLE"), @"sub": TGLoc(@"ANTI_EDIT_SUBTITLE"), @"key": kAntiEdit, @"icon": @"pencil.slash", @"color": [UIColor systemOrangeColor]},
     @{@"title": TGLoc(@"ANTI_AUTO_DELETE_TITLE"), @"sub": TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE"), @"key": kAntiAutoDelete, @"icon": @"clock.arrow.circlepath", @"color": [UIColor systemPurpleColor]},
     @{@"title": TGLoc(@"ANTI_SELF_DESTRUCT_TITLE"), @"sub": TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE"), @"key": kAntiSelfDestruct, @"icon": @"flame.fill", @"color": [UIColor systemRedColor]},
@@ -1306,7 +1307,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 11 : 0);
+    return 1 + (self.isMessagesExpanded ? 12 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 7 : 0);
   case MEDIA:
@@ -1581,13 +1582,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
       cell.detailTextLabel.text = self.isMessagesExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Анти-удаление, фильтры, баннер, редакт. и журнал (11)", @"Anti-revoke, filters, banner, edit & log (11)");
+          : MxTxt(@"Анти-удаление, фон. кеш, фильтры, баннер, редакт. и журнал (12)", @"Anti-revoke, bg cache, filters, banner, edit & log (12)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       return cell;
     }
     NSInteger mIdx = indexPath.row - 1;
-    if (mIdx == 9) {
+    if (mIdx == 10) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = mxBadgedIcon(@"tray.full.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Журнал сообщений", @"Message Log");
@@ -1601,7 +1602,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.detailTextLabel.numberOfLines = 0;
       return cell;
     }
-    if (mIdx == 10) {
+    if (mIdx == 11) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = mxBadgedIcon(@"line.3.horizontal.decrease.circle.fill", [UIColor systemPinkColor]);
       cell.textLabel.text = MxTxt(@"Где сохранять удалённые", @"Keep Deleted In");
@@ -1652,6 +1653,10 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.imageView.image = mxBadgedIcon(@"bell.badge.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Баннер при удалении", @"Delete Banner");
       cell.detailTextLabel.text = MxTxt(@"Показывать баннер с именем и текстом при удалении сообщения.", @"Shows a banner with the name and text when someone deletes a message.");
+    } else if (mIdx == 9) {
+      cell.imageView.image = mxBadgedIcon(@"bell.and.waves.left.and.right.fill", [UIColor systemIndigoColor]);
+      cell.textLabel.text = MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache");
+      cell.detailTextLabel.text = MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden).");
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -2025,9 +2030,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                     withRowAnimation:UITableViewRowAnimationAutomatic];
       return;
     }
-    if (indexPath.row == 10) {
+    if (indexPath.row == 11) {
       [self showDeletedMessagesLog];
-    } else if (indexPath.row == 11) {
+    } else if (indexPath.row == 12) {
       [self showDeletedScopeSelector];
     }
     return;
@@ -3018,6 +3023,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
+    mxSyncSettingsToSharedGroup();
     [self markPendingChanges];
     MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Toggle changed", NULL, NULL, -1.0, sender.isOn ? 1 : 0, NULL);
 
@@ -3085,6 +3091,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     case 6: return kForwardDropAuthor;
     case 7: return kDisableScreenshotNotification;
     case 8: return kDeleteBanner;
+    case 9: return kBackgroundNotificationCache;
     default: return nil;
     }
   case CONTENT:

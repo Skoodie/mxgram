@@ -283,8 +283,21 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 @implementation MxPendingRead
 @end
 
+@interface MxLastReadTrace : NSObject
+@property (nonatomic, weak) id context;
+@property (nonatomic, assign) int64_t peerUserId;
+@property (nonatomic, assign) int32_t maxId;
+@property (nonatomic, assign) NSTimeInterval ts;
+@property (nonatomic, copy) NSString *opId;
+@property (nonatomic, assign) BOOL replayCompleted;
+@end
+
+@implementation MxLastReadTrace
+@end
+
 static id sPendingLock = nil;
 static uint64_t sPendingGeneration = 0;
+static MxLastReadTrace *sLastReadTrace = nil;
 // Weak MTContext* -> (NSNumber(peerUserId) -> MxPendingRead*)
 // Weak keys automatically drop state when an account's MTContext is torn down
 // on logout, and strictly isolate concurrent/background requests per account.
@@ -310,6 +323,7 @@ void mxClearAllPendingReadReceipts(void) {
 	@synchronized(sPendingLock) {
 		sPendingGeneration++;
 		[sPendingReadsByContext removeAllObjects];
+		sLastReadTrace = nil;
 	}
 	MX_LOG_INFO(MxLogCatReadOnReply, "Pending reads cleared");
 }
@@ -325,6 +339,9 @@ static void mxSavePendingRead(id accountContext,
 	id keyCtx = accountContext ?: mxFallbackContext();
 	NSString *savedOpId = nil;
 	BOOL replacedExisting = NO;
+	BOOL sameOp = NO, sameConv = NO, sameCtx = NO, sameMax = NO, hiMax = NO, loMax = NO, replayDone = NO;
+	double elapsedMs = -1.0;
+	NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
 	@synchronized(sPendingLock) {
 		NSMutableDictionary<NSNumber *, MxPendingRead *> *perPeer = [sPendingReadsByContext objectForKey:keyCtx];
 		if (!perPeer) {
@@ -333,14 +350,43 @@ static void mxSavePendingRead(id accountContext,
 		}
 		NSNumber *peerKey = @(peerUserId);
 		MxPendingRead *existing = perPeer[peerKey];
+		MxLastReadTrace *prevTrace = sLastReadTrace;
+		if (prevTrace) {
+			sameCtx = (prevTrace.context == keyCtx);
+			sameConv = sameCtx && (prevTrace.peerUserId == peerUserId);
+			sameMax = (prevTrace.maxId == maxId);
+			hiMax = (maxId > prevTrace.maxId);
+			loMax = (maxId < prevTrace.maxId);
+			replayDone = prevTrace.replayCompleted;
+			if (nowSec >= prevTrace.ts) {
+				elapsedMs = (nowSec - prevTrace.ts) * 1000.0;
+			}
+		}
 		if (existing && maxId > 0 && existing.maxId >= maxId) {
-			MX_LOG(MxLogLevelVerbose, MxLogCatReadOnReply, "Pending read kept existing", "not_newer", NULL, -1.0, INT64_MIN, existing.opId.UTF8String);
+			sameOp = (prevTrace && existing.opId && [prevTrace.opId isEqualToString:existing.opId]);
+			sameCtx = YES;
+			sameConv = YES;
+			sameMax = (existing.maxId == maxId);
+			hiMax = (maxId > existing.maxId);
+			loMax = (maxId < existing.maxId);
+			MxDebugLogReadOnReplyEvent(MxLogLevelVerbose, "Pending read kept existing", "not_newer",
+			                           sameOp, sameConv, sameCtx, sameMax, hiMax, loMax,
+			                           YES, existing.replayed, elapsedMs, existing.opId.UTF8String);
 			return;
 		}
 		replacedExisting = (existing != nil);
+		if (existing) {
+			sameCtx = YES;
+			sameConv = YES;
+			sameMax = (existing.maxId == maxId);
+			hiMax = (maxId > existing.maxId);
+			loMax = (maxId < existing.maxId);
+			replayDone = existing.replayed || replayDone;
+		}
 		char opBuf[9];
 		MxDebugLogNewOpId(opBuf);
 		savedOpId = [NSString stringWithUTF8String:opBuf];
+		sameOp = (prevTrace && prevTrace.opId && [prevTrace.opId isEqualToString:savedOpId]);
 		MxPendingRead *pending = [MxPendingRead new];
 		pending.payload = [payload copy];
 		pending.maxId = maxId;
@@ -352,8 +398,20 @@ static void mxSavePendingRead(id accountContext,
 		pending.responseParser = request.responseParser;
 		pending.service = service;
 		perPeer[peerKey] = pending;
+
+		MxLastReadTrace *trace = [MxLastReadTrace new];
+		trace.context = keyCtx;
+		trace.peerUserId = peerUserId;
+		trace.maxId = maxId;
+		trace.ts = nowSec;
+		trace.opId = savedOpId;
+		trace.replayCompleted = NO;
+		sLastReadTrace = trace;
 	}
-	MX_LOG(MxLogLevelDebug, MxLogCatReadOnReply, "Pending read saved", replacedExisting ? "updated_higher_max_id" : "new_pending", NULL, -1.0, INT64_MIN, savedOpId.UTF8String);
+	MxDebugLogReadOnReplyEvent(MxLogLevelDebug, "Pending read saved",
+	                           replacedExisting ? "updated_higher_max_id" : "new_pending",
+	                           sameOp, sameConv, sameCtx, sameMax, hiMax, loMax,
+	                           replacedExisting, replayDone, elapsedMs, savedOpId.UTF8String);
 }
 
 static MxPendingRead *mxPeekPendingRead(id accountContext, int64_t peerUserId) {
@@ -395,7 +453,7 @@ static BOOL mxClaimPendingReadForReplay(id accountContext,
 	}
 }
 
-static void mxReplayPendingRead(MxPendingRead *pending, id accountContext) {
+static void mxReplayPendingRead(MxPendingRead *pending, id accountContext, int64_t peerUserId) {
 	if (!pending || !pending.payload || !pending.responseParser) return;
 	MTRequestMessageService *service = pending.service;
 	if (!service) return;
@@ -410,7 +468,37 @@ static void mxReplayPendingRead(MxPendingRead *pending, id accountContext) {
 	replayReq.completed = ^(__unused id r, __unused MTRequestResponseInfo *i, __unused MTRpcError *e) {};
 	mxAllowReadReceiptRequest(replayReq);
 	[service addRequest:replayReq];
-	MX_LOG(MxLogLevelInfo, MxLogCatReadOnReply, "Pending read replayed", "reply_succeeded", NULL, -1.0, INT64_MIN, pending.opId.UTF8String);
+
+	id keyCtx = accountContext ?: mxFallbackContext();
+	NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
+	BOOL sameOp = NO, sameConv = NO, sameCtx = NO, sameMax = NO, hiMax = NO, loMax = NO;
+	double elapsedMs = -1.0;
+	mxEnsurePendingStorage();
+	@synchronized(sPendingLock) {
+		MxLastReadTrace *prevTrace = sLastReadTrace;
+		if (prevTrace) {
+			sameCtx = (prevTrace.context == keyCtx);
+			sameConv = sameCtx && (prevTrace.peerUserId == peerUserId);
+			sameOp = (prevTrace.opId && pending.opId && [prevTrace.opId isEqualToString:pending.opId]);
+			sameMax = (prevTrace.maxId == pending.maxId);
+			hiMax = (pending.maxId > prevTrace.maxId);
+			loMax = (pending.maxId < prevTrace.maxId);
+			if (nowSec >= prevTrace.ts) {
+				elapsedMs = (nowSec - prevTrace.ts) * 1000.0;
+			}
+		}
+		MxLastReadTrace *trace = [MxLastReadTrace new];
+		trace.context = keyCtx;
+		trace.peerUserId = peerUserId;
+		trace.maxId = pending.maxId;
+		trace.ts = nowSec;
+		trace.opId = pending.opId;
+		trace.replayCompleted = YES;
+		sLastReadTrace = trace;
+	}
+	MxDebugLogReadOnReplyEvent(MxLogLevelInfo, "Pending read replayed", "reply_succeeded",
+	                           sameOp, sameConv, sameCtx, sameMax, hiMax, loMax,
+	                           NO, YES, elapsedMs, pending.opId.UTF8String);
 }
 
 void mxMarkPeerReplied(NSData *payload) {
@@ -477,7 +565,7 @@ void mxWrapReplyRequest(MTRequest *request, id accountContext, MTRequestMessageS
 				id ctx = weakContext;
 				if (!hadContext || ctx != nil) {
 					if (mxClaimPendingReadForReplay(ctx, peerUserId, capturedPending)) {
-						mxReplayPendingRead(capturedPending, ctx);
+						mxReplayPendingRead(capturedPending, ctx, peerUserId);
 					}
 				} else {
 					MX_LOG(MxLogLevelDebug, MxLogCatReadOnReply, "Reply context released", "context_deallocated", NULL, -1.0, INT64_MIN, capturedOpId.UTF8String);

@@ -32,7 +32,8 @@ typedef NS_OPTIONS(uint32_t, MxLogCategory) {
     MxLogCatPerformance   = (1u << 13),
     MxLogCatFilePicker    = (1u << 14),
     MxLogCatTLParser      = (1u << 15),
-    MxLogCatAll           = 0xFFFFu,
+    MxLogCatNSE           = (1u << 16),
+    MxLogCatAll           = 0x1FFFFu,
 };
 
 typedef NS_ENUM(int32_t, MxTLParseOutcome) {
@@ -41,6 +42,8 @@ typedef NS_ENUM(int32_t, MxTLParseOutcome) {
     MxTLOutcomeUnsupportedSkipped = 2,
     MxTLOutcomeParseError         = 3,
     MxTLOutcomeUnknownCtor        = 4,
+    MxTLOutcomeMalformed          = 5,
+    MxTLOutcomeUnexpected         = 6,
 };
 
 // Fast atomic gate: call before formatting any diagnostic fields.
@@ -74,6 +77,22 @@ void MxDebugLogTLParserEvent(int32_t level,
                              const char *source,
                              int64_t occurrences);
 
+// Privacy-safe boolean correlation flags for Read on Reply diagnostics.
+// Never logs peerId, accountId, or messageId.
+void MxDebugLogReadOnReplyEvent(int32_t level,
+                                const char *event,
+                                const char *reason,
+                                BOOL sameOperation,
+                                BOOL sameConversation,
+                                BOOL sameContext,
+                                BOOL sameMaxId,
+                                BOOL higherMaxId,
+                                BOOL lowerMaxId,
+                                BOOL pendingAlreadyExists,
+                                BOOL replayAlreadyCompleted,
+                                double elapsedMs,
+                                const char *opId);
+
 // Runtime control (persisted locally, excluded from settings backup/import).
 BOOL MxDebugLogIsEnabled(void);
 void MxDebugLogSetEnabled(BOOL enabled, NSInteger durationMinutes);
@@ -92,12 +111,21 @@ void MxDebugLogClear(void);
 NSDictionary<NSString *, id> *MxDebugLogGetStats(void);
 NSArray<NSDictionary<NSString *, id> *> *MxDebugLogRecentEntries(void);
 NSString *MxDebugLogExportSanitizedText(void);
+NSString *MxDebugLogExportCurrentSessionText(void);
+NSString *MxDebugLogExportAllLogsText(void);
 NSString *MxDebugLogBuildDiagnosticReport(void);
+NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions);
 NSString *MxDebugLogCategoryName(uint32_t category);
 NSString *MxDebugLogLevelName(int32_t level);
 
 // Module status hook updated by runtime/init checks.
 void MxDebugLogSetModuleStatus(const char *moduleName, BOOL ok, const char *detail);
+
+// Shared App Group helpers (implemented in SideloadAppGroupFix.xm).
+NSString *mxSharedAppGroupId(void);
+NSURL *mxSharedAppGroupContainerURL(void);
+NSUserDefaults *mxSharedAppGroupDefaults(void);
+void mxSyncSettingsToSharedGroup(void);
 
 // Legacy compatibility shims — now gated by MX Debug Logger and sanitized.
 void customLog(NSString *format, ...);

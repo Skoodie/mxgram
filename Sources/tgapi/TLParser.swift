@@ -133,12 +133,15 @@ class TLParser: NSObject {
     private static let catStorage: UInt32 = 1 << 11
     private static let catPerf: UInt32 = 1 << 13
     private static let catTLParser: UInt32 = 1 << 15
+    private static let catNSE: UInt32 = 1 << 16
 
     private static let tlOutcomeParsedOK: Int32 = 0
     private static let tlOutcomeTransportSkipped: Int32 = 1
     private static let tlOutcomeUnsupportedSkipped: Int32 = 2
     private static let tlOutcomeParseError: Int32 = 3
     private static let tlOutcomeUnknownCtor: Int32 = 4
+    private static let tlOutcomeMalformed: Int32 = 5
+    private static let tlOutcomeUnexpected: Int32 = 6
 
     @inline(__always)
     private static func mxLog(_ level: Int32,
@@ -445,6 +448,188 @@ class TLParser: NSObject {
         installApiLogger()
     }
 
+    // MARK: - Background Notification Cache Import (from NotificationServiceExtension)
+
+    private static let nseImportQueue = DispatchQueue(label: "com.mx.nse.import", qos: .utility)
+
+    private static func importNSEDiagEntries(from dir: URL) {
+        let diagURL = dir.appendingPathComponent("nse_diag.json")
+        guard FileManager.default.fileExists(atPath: diagURL.path) else { return }
+        var loaded: [[String: Any]] = []
+        let coord = NSFileCoordinator(filePresenter: nil)
+        var coordErr: NSError?
+        coord.coordinate(writingItemAt: diagURL, options: .forDeleting, error: &coordErr) { url in
+            if let data = try? Data(contentsOf: url),
+               let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                loaded = arr
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+        guard !loaded.isEmpty else { return }
+        for item in loaded {
+            let lvl = (item["level"] as? NSNumber)?.int32Value ?? logDebug
+            let evt = (item["event"] as? String) ?? "nse_event"
+            let rsn = (item["reason"] as? String)
+            let dur = (item["durMs"] as? NSNumber)?.doubleValue ?? -1.0
+            let cnt = (item["count"] as? NSNumber)?.int64Value ?? Int64.min
+            guard MxDebugLogShouldLog(lvl, catNSE) else { continue }
+            evt.withCString { eC in
+                let sendWithReason: (UnsafePointer<CChar>?) -> Void = { rC in
+                    MxDebugLogEvent(lvl, catNSE, eC, rC, nil, dur, cnt, nil)
+                }
+                if let r = rsn, !r.isEmpty {
+                    r.withCString { rC in sendWithReason(rC) }
+                } else {
+                    sendWithReason(nil)
+                }
+            }
+        }
+    }
+
+    private static func cacheMessageSnapshotIfMissing(id: Int32, peer: Int64, text: String) {
+        guard id != 0, peer != 0, !text.isEmpty else { return }
+        deletedQueue.async(flags: .barrier) {
+            let key = "\(peer):\(id)"
+            if _msgTextSnapshots[key] == nil {
+                _msgTextSnapshots[key] = text
+                if _msgTextSnapshots.count > 3000 {
+                    for k in _msgTextSnapshots.keys.prefix(600) {
+                        _msgTextSnapshots.removeValue(forKey: k)
+                    }
+                }
+            }
+            if peer >= -1_000_000_000_000 && _msgTextById["\(id)"] == nil {
+                _msgTextById["\(id)"] = ["peer": peer, "text": text]
+                if _msgTextById.count > 2000 {
+                    for k in _msgTextById.keys.prefix(400) {
+                        _msgTextById.removeValue(forKey: k)
+                    }
+                }
+            }
+            scheduleSnapshotPersistLocked()
+        }
+    }
+
+    @objc static func importBackgroundNotificationCache() {
+        nseImportQueue.async {
+            guard let groupURL = mxSharedAppGroupContainerURL() else {
+                mxLog(logWarn, catNSE, "NSE import skipped", reason: "appgroup_nil")
+                return
+            }
+            let dir = groupURL.appendingPathComponent("mx_nse_cache", isDirectory: true)
+            importNSEDiagEntries(from: dir)
+
+            let cacheURL = dir.appendingPathComponent("pending_cache.json")
+            guard FileManager.default.fileExists(atPath: cacheURL.path) else { return }
+
+            let defaults = UserDefaults.standard
+            let cacheEnabled = defaults.bool(forKey: "MxBackgroundNotificationCache")
+            let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
+            let antiEdit = defaults.bool(forKey: "MxAntiEdit")
+            let ownId = Int64(defaults.integer(forKey: "MxLastKnownUserId"))
+            let cutoff = Date().timeIntervalSince1970 - (48.0 * 3600.0)
+
+            var toImport: [(peer: Int64, msgId: Int32, text: String)] = []
+            var deferredCount: Int64 = 0
+            var unscopedCount: Int64 = 0
+            var expiredCount: Int64 = 0
+            var skippedScopeCount: Int64 = 0
+
+            let coord = NSFileCoordinator(filePresenter: nil)
+            var coordErr: NSError?
+            coord.coordinate(writingItemAt: cacheURL, options: .forReplacing, error: &coordErr) { url in
+                guard let data = try? Data(contentsOf: url),
+                      let items = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                if !cacheEnabled {
+                    // User disabled background caching: drop pending queue without importing.
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                var remaining: [[String: Any]] = []
+                for el in items {
+                    let ts = (el["ts"] as? NSNumber)?.doubleValue ?? 0
+                    if ts > 0 && ts < cutoff {
+                        expiredCount += 1
+                        continue
+                    }
+                    let accId = (el["accountId"] as? NSNumber)?.int64Value ?? 0
+                    let peer = (el["peer"] as? NSNumber)?.int64Value ?? 0
+                    let msgId = (el["msgId"] as? NSNumber)?.int32Value ?? 0
+                    guard peer != 0, msgId > 0, let text = el["text"] as? String, !text.isEmpty else {
+                        continue
+                    }
+                    // Strict account isolation: NEVER attach an unknown-account entry
+                    // (accId == 0) to an arbitrary active account.
+                    if accId <= 0 {
+                        unscopedCount += 1
+                        continue
+                    }
+                    if ownId == 0 || accId != ownId {
+                        remaining.append(el)
+                        deferredCount += 1
+                        continue
+                    }
+                    toImport.append((peer: peer, msgId: msgId, text: text))
+                }
+
+                if remaining.isEmpty {
+                    try? FileManager.default.removeItem(at: url)
+                } else if let out = try? JSONSerialization.data(withJSONObject: remaining, options: []) {
+                    try? out.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    var rv = URLResourceValues()
+                    rv.isExcludedFromBackup = true
+                    var mutURL = url
+                    try? mutURL.setResourceValues(rv)
+                }
+            }
+
+            if !cacheEnabled {
+                mxLog(logDebug, catNSE, "NSE cache cleared", reason: "toggle_off")
+                return
+            }
+
+            var importedCount: Int64 = 0
+            for item in toImport {
+                var used = false
+                if antiRevoke {
+                    if isDeletedScopeAllowed(peer: item.peer) && !isPeerSkippedForDeleted(item.peer) {
+                        cacheMessageSnapshotIfMissing(id: item.msgId, peer: item.peer, text: item.text)
+                        used = true
+                    } else {
+                        skippedScopeCount += 1
+                    }
+                }
+                if antiEdit {
+                    // Never overwrites an already-recorded network original.
+                    recordOriginalText(item.text, forId: item.msgId, peer: item.peer)
+                    used = true
+                }
+                if used {
+                    importedCount += 1
+                }
+            }
+
+            if importedCount > 0 {
+                mxLog(logInfo, catNSE, "NSE cache imported", count: importedCount)
+            }
+            if deferredCount > 0 {
+                mxLog(logDebug, catNSE, "NSE cache deferred other account", count: deferredCount)
+            }
+            if unscopedCount > 0 {
+                mxLog(logDebug, catNSE, "NSE cache dropped unscoped account", count: unscopedCount)
+            }
+            if expiredCount > 0 {
+                mxLog(logDebug, catNSE, "NSE cache expired dropped", count: expiredCount)
+            }
+            if skippedScopeCount > 0 {
+                mxLog(logDebug, catNSE, "NSE cache skipped scope", count: skippedScopeCount)
+            }
+        }
+    }
+
     // MARK: - Anti-Edit
 
     /// Every text version of a message we have seen, oldest first. Element 0 is
@@ -619,13 +804,71 @@ class TLParser: NSObject {
         0x62D6B459: "msgs_ack",
         0x347773C5: "pong",
         0x9EC20908: "new_session_created",
+        0xEDAB447B: "bad_server_salt",
+    ]
+
+    /// Standard TL containers whose element type is determined by the RPC
+    /// request schema rather than encoded inside the container header itself.
+    /// `users.getUsers` parses `0x1CB5C415` directly inside `harvestPeerNames`;
+    /// other RPC replies cannot be guessed safely without request type info.
+    private static let knownContainerConstructors: [UInt32: String] = [
+        0x1CB5C415: "vector",
     ]
 
     /// Known Telegram API objects intentionally absent from the slim Layer 236
-    /// subset generated for MxGram (unused by any rewriting feature).
+    /// subset generated for MxGram (all confirmed unused by any rewriting feature
+    /// against official Telegram / MTProto TL schemas).
     private static let knownUnsupportedApiConstructors: [UInt32: String] = [
+        // Previously verified in mx41-test2 / mx42-test3:
         0x8DCA6AA5: "photos.photos",
         0xCC1A241E: "config",
+        // Confirmed from mx42-test3 (09fe3cb) real iPhone diagnostic report:
+        0x0E1F6896: "wallet.tonConnectSessions",
+        0x114FF30D: "contacts.contactBirthdays",
+        0x17D7F87B: "account.connectedBots",
+        0x2AD93719: "messages.dialogFilters",
+        0x2BA1F5CE: "help.peerColorsNotModified",
+        0x2CB51097: "messages.favedStickers",
+        0x30A6EC7E: "messages.stickers",
+        0x34A2F297: "users.savedMusic",
+        0x3C4301C0: "attachMenuBots",
+        0x43B46B20: "defaultHistoryTTL",
+        0x4BFF8EA0: "account.authorizations",
+        0x4D22FF98: "webViewResultUrl",
+        0x4FCBA9C8: "messages.archivedStickers",
+        0x5334759C: "help.premiumPromo",
+        0x63CACF26: "account.autoDownloadSettings",
+        0x6FB4AD87: "messages.emojiGroupsNotModified",
+        0x7A1E11D1: "emojiList",
+        0x7A3F6DFF: "shareThemeBackdropsNotModified",
+        0x84A02A0D: "messages.savedGifs",
+        0x84D19185: "messages.affectedMessages",
+        0x88D37C56: "messages.recentStickers",
+        0x8A2932F3: "payments.starGiftCollections",
+        0x90C467D1: "account.emojiStatuses",
+        0x93CC1F32: "help.countriesListNotModified",
+        0x957B50FB: "account.password",
+        0x998D6636: "account.savedMusicIds",
+        0x9F071957: "messages.availableReactionsNotModified",
+        0xB74BA9D2: "contacts.contactsNotModified",
+        0xB8D0AFDF: "accountDaysTTL",
+        0xBE382906: "messages.featuredStickers",
+        0xC1F46103: "aicompose.tonesNotModified",
+        0xC31C8F4E: "account.webBrowserSettingsNotModified",
+        0xC3987A3A: "stories.albums",
+        0xC45A6536: "help.noAppUpdate",
+        0xC6DC0C66: "messages.featuredStickersNotModified",
+        0xCDBBCEBB: "messages.allStickers",
+        0xD1ED9A5B: "messages.availableEffectsNotModified",
+        0xDD18782E: "help.appConfig",
+        0xE021F2F6: "messages.botResults",
+        0xE3309F7F: "help.termsOfServiceUpdateEmpty",
+        0xE86602C3: "messages.allStickersNotModified",
+        0xEAFDF716: "messages.reactions",
+        0xED56C9FC: "account.webAuthorizations",
+        0xF41EB622: "account.themesNotModified",
+        0xFBF6E8B1: "account.savedRingtonesNotModified",
+        0xFE41B34F: "globalPrivacySettings",
     ]
 
     private static var tlConstructorCounts = [String: Int64]()
@@ -693,6 +936,13 @@ class TLParser: NSObject {
             recordTLIssue(ctor: ctor,
                           typeName: transportName,
                           reason: "unsupported_transport_object",
+                          source: source,
+                          outcome: tlOutcomeTransportSkipped,
+                          level: logDebug)
+        } else if let containerName = knownContainerConstructors[ctor] {
+            recordTLIssue(ctor: ctor,
+                          typeName: containerName,
+                          reason: "unsupported_container",
                           source: source,
                           outcome: tlOutcomeTransportSkipped,
                           level: logDebug)
@@ -1101,8 +1351,11 @@ class TLParser: NSObject {
         }
 
         if let reason = skipReason {
-            if reason == "no_edit_date" || reason == "stale_edit_date" {
+            if reason == "no_edit_date" {
                 mxLog(logWarn, catAntiEdit, "Edit skipped", reason: reason)
+            } else if reason == "stale_edit_date" {
+                // Out-of-order / older edit_date ignored by design; not an error.
+                mxLog(logDebug, catAntiEdit, "Edit skipped", reason: reason)
             } else {
                 mxLog(logVerbose, catAntiEdit, "Edit skipped", reason: reason)
             }
@@ -2733,7 +2986,7 @@ class TLParser: NSObject {
                 || isProfileLogEnabled || isShowPeerInfo else { return nil }
         guard depth <= 4 else {
             if recordTLStats {
-                recordTLIssue(ctor: 0, typeName: nil, reason: "invalid_object_format", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                recordTLIssue(ctor: 0, typeName: nil, reason: "invalid_object_format", source: source, outcome: tlOutcomeMalformed, level: logWarn)
             }
             return nil
         }
@@ -2741,7 +2994,7 @@ class TLParser: NSObject {
         let reader = BufferReader(buffer)
         guard let signature = reader.readInt32() else {
             if recordTLStats && data.length > 0 {
-                recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
             }
             return nil
         }
@@ -2763,7 +3016,7 @@ class TLParser: NSObject {
                     return outBuf.makeData() as NSData
                 }
             } else if recordTLStats {
-                recordTLIssue(ctor: sigU32, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                recordTLIssue(ctor: sigU32, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
             }
             return nil
         }
@@ -2771,7 +3024,7 @@ class TLParser: NSObject {
         if sigU32 == 0x73F1F8DC { // msg_container
             guard let count = reader.readInt32(), count >= 0, count <= 1024 else {
                 if recordTLStats {
-                    recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "invalid_object_format", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                    recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "invalid_object_format", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                 }
                 return nil
             }
@@ -2786,14 +3039,14 @@ class TLParser: NSObject {
                       let bytes = reader.readInt32(),
                       bytes >= 0 else {
                     if recordTLStats {
-                        recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                        recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                     }
                     return nil
                 }
                 
                 guard let bodyBuffer = reader.readBuffer(Int(bytes)) else {
                     if recordTLStats {
-                        recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                        recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                     }
                     return nil
                 }
@@ -2820,13 +3073,13 @@ class TLParser: NSObject {
         if sigU32 == 0x3072CFA1 { // gzip_packed (e.g. nested inside msg_container)
             guard let packed = parseBytes(reader), let ptr = packed.data, packed.size > 0 else {
                 if recordTLStats {
-                    recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                    recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                 }
                 return nil
             }
             guard let decompressed = decompressGzip(ptr, packed.size) else {
                 if recordTLStats {
-                    recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "decompression_failed", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                    recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "decompression_failed", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                 }
                 return nil
             }
@@ -2836,9 +3089,11 @@ class TLParser: NSObject {
             return stripAntiSelfDestruct(decompressed as NSData, source: "gzip_packed", depth: depth + 1, recordTLStats: true)
         }
 
-        // Skip MTProto transport/service frames and known slim-pruned API objects
-        // cleanly before entering Api.parse so they never fire misleading warnings.
-        if knownTransportConstructors[sigU32] != nil || knownUnsupportedApiConstructors[sigU32] != nil {
+        // Skip MTProto transport/service frames, standard untyped containers, and
+        // confirmed unused API objects cleanly before entering Api.parse.
+        if knownTransportConstructors[sigU32] != nil ||
+           knownContainerConstructors[sigU32] != nil ||
+           knownUnsupportedApiConstructors[sigU32] != nil {
             if recordTLStats {
                 classifyAndRecordUnparsed(signature, source: source)
             }
@@ -3220,7 +3475,7 @@ class TLParser: NSObject {
         let reader = BufferReader(Buffer(data: data as Data))
         guard let signature = reader.readInt32() else {
             if data.length > 0 {
-                recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: "peer_lookup", outcome: tlOutcomeParseError, level: logWarn)
+                recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: "peer_lookup", outcome: tlOutcomeMalformed, level: logWarn)
                 return .handledWithoutStrip
             }
             return .notParsed

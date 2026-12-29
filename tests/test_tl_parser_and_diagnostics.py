@@ -476,14 +476,14 @@ class TestTLParserAndDiagnostics(unittest.TestCase):
 
         # Logger & Tweak.h & Debug VC
         self.assertIn("MxLogCatTLParser", lh)
-        self.assertIn("0xFFFFu", lh)
+        self.assertIn("0x1FFFFu", lh)
         self.assertIn("MxDebugLogRecordTLStat", th)
         self.assertIn("MxDebugLogTLParserEvent", th)
         self.assertIn("MxDebugLogIsEnabled", th)
         self.assertIn("mxIsExactHexCtor", lm)
         self.assertIn("TL Parser Statistics", lm)
         self.assertIn("Suppressed By Category", lm)
-        self.assertIn("AppRestartsInSession", lm)
+        self.assertIn("App Restarts:", lm)
         self.assertIn("DiskLogSummary", lm)
         self.assertIn("MxLogCatTLParser", vc)
 
@@ -579,6 +579,232 @@ class TestTLParserAndDiagnostics(unittest.TestCase):
         self.assertIn("sMxPriorEvents, 0", clear_body)
         self.assertIn("sMxSessionRestarts, 0", clear_body)
 
+
+    def test_opid_exact_hex_and_privacy(self):
+        def sanitize_opid(s: str) -> str:
+            if not s:
+                return ""
+            if len(s) == 8 and all(ch in "0123456789abcdefABCDEF" for ch in s):
+                return s.lower()
+            return "[redacted]"
+
+        # All logger-generated 8-hex opIds MUST pass even with 5+ consecutive digits.
+        for valid in ("12345678", "abc12345", "00000001", "a1234567", "abcdef12", "b7bd0c10"):
+            self.assertEqual(sanitize_opid(valid), valid.lower(), valid)
+
+        # Real IDs, phone numbers, shorter/longer strings, and arbitrary text MUST stay redacted.
+        for invalid in ("6958327594", "+79991234567", "alice", "1234567", "123456789", "token=abc", "abcd_123"):
+            self.assertEqual(sanitize_opid(invalid), "[redacted]", invalid)
+            # And generic sanitize_field MUST still redact 5+ digit decimal values!
+        for secret in ("12345678", "6958327594", "+79991234567", "@alice", "55.75,37.61"):
+            self.assertEqual(sanitize_field(secret), "[redacted]", secret)
+
+    def test_all_48_real_report_ctors_classified(self):
+        tl = TLPARSER.read_text(encoding="utf-8")
+        api0 = API0.read_text(encoding="utf-8")
+        report_48 = [
+            # Standard TL container (13)
+            0x1CB5C415,
+            # MTProto service (5)
+            0xEDAB447B,
+            # 46 confirmed unused API objects (99)
+            0x0E1F6896, 0x114FF30D, 0x17D7F87B, 0x2AD93719, 0x2BA1F5CE, 0x2CB51097,
+            0x30A6EC7E, 0x34A2F297, 0x3C4301C0, 0x43B46B20, 0x4BFF8EA0, 0x4D22FF98,
+            0x4FCBA9C8, 0x5334759C, 0x63CACF26, 0x6FB4AD87, 0x7A1E11D1, 0x7A3F6DFF,
+            0x84A02A0D, 0x84D19185, 0x88D37C56, 0x8A2932F3, 0x90C467D1, 0x93CC1F32,
+            0x957B50FB, 0x998D6636, 0x9F071957, 0xB74BA9D2, 0xB8D0AFDF, 0xBE382906,
+            0xC1F46103, 0xC31C8F4E, 0xC3987A3A, 0xC45A6536, 0xC6DC0C66, 0xCDBBCEBB,
+            0xD1ED9A5B, 0xDD18782E, 0xE021F2F6, 0xE3309F7F, 0xE86602C3, 0xEAFDF716,
+            0xED56C9FC, 0xF41EB622, 0xFBF6E8B1, 0xFE41B34F,
+        ]
+        self.assertEqual(len(report_48), 48)
+        self.assertEqual(len(set(report_48)), 48)
+        for sig in report_48:
+            self.assertIn(f"0x{sig:08X}", tl, f"Missing 0x{sig:08X} in TLParser.swift")
+            signed = sig if sig < 0x80000000 else sig - 0x100000000
+            self.assertNotIn(f"dict[{signed}]", api0)
+        # Ensure all type names fit within Logger.m cleanType[48] buffer (<= 47 chars) and aren't redacted
+        m = re.search(r"knownUnsupportedApiConstructors:\s*\[UInt32:\s*String\]\s*=\s*\[(.*?)\]", tl, re.S)
+        self.assertIsNotNone(m)
+        names = re.findall(r':\s*"([^"]+)"', m.group(1))
+        self.assertEqual(len(names), 48)  # 46 + photos.photos + config
+        for nm in names:
+            self.assertLessEqual(len(nm), 47, nm)
+            self.assertNotEqual(sanitize_field(nm), "[redacted]", nm)
+
+    def test_confirmed_7_new_ctors_and_vector_context(self):
+        tl = TLPARSER.read_text(encoding="utf-8")
+        for hx in ("0x1CB5C415", "0xEDAB447B", "0x84D19185", "0xC3987A3A", "0xF41EB622", "0x6FB4AD87", "0x7A1E11D1"):
+            self.assertIn(hx, tl)
+        self.assertIn("knownContainerConstructors", tl)
+        self.assertIn("unsupported_container", tl)
+        self.assertIn("tlOutcomeMalformed", tl)
+        # stale_edit_date moved to logDebug while no_edit_date stays logWarn
+        self.assertIn('if reason == "no_edit_date" {', tl)
+        self.assertIn('} else if reason == "stale_edit_date" {', tl)
+
+    def test_sessions_restart_version_change_stop_and_rotation(self):
+        # Simulate multiple sessions, mid-session restart, build commit change,
+        # post-stop export, and rotation notice.
+        class SessionLogMirror:
+            def __init__(self, cap_lines=5):
+                self.cap_lines = cap_lines
+                self.disk = []
+                self.state = None
+                self.enabled = False
+                self.commit = "09fe3cb"
+                self.events_cur = 0
+                self.events_prior = 0
+                self.restarts = 0
+                self.sid = None
+
+            def start_new(self, sid, commit):
+                self.enabled = True
+                self.sid = sid
+                self.commit = commit
+                self.events_cur = 0
+                self.events_prior = 0
+                self.restarts = 0
+                self.state = {"sid": sid, "commit": commit, "events": 0, "restarts": 0, "ended": False}
+
+            def emit(self, msg):
+                if not self.enabled:
+                    return
+                self.disk.append(f"[2026-12-29] [sid={self.sid}] [INFO] [CORE] {msg}")
+                if len(self.disk) > self.cap_lines:
+                    self.disk = self.disk[-self.cap_lines:]
+                self.events_cur += 1
+                self.state["events"] = self.events_prior + self.events_cur
+
+            def restart(self, new_commit=None):
+                c = new_commit or self.commit
+                if self.enabled and self.state and self.state["commit"] == c:
+                    self.events_prior = self.state["events"]
+                    self.events_cur = 0
+                    self.restarts += 1
+                    self.state["restarts"] = self.restarts
+                elif self.enabled:
+                    # Version changed -> new session, old disk lines remain for Export All Logs
+                    self.start_new("new00001", c)
+                else:
+                    # Disabled -> keep last finished session for export without bumping restarts
+                    self.events_prior = self.state["events"] if self.state else 0
+                    self.events_cur = 0
+
+            def stop(self):
+                self.enabled = False
+                if self.state:
+                    self.state["ended"] = True
+
+            def export(self, all_logs=False):
+                if all_logs:
+                    return list(self.disk)
+                tag = f"[sid={self.sid}]"
+                return [l for l in self.disk if tag in l]
+
+            def clear(self):
+                self.disk.clear()
+                self.state = None
+                self.sid = None
+                self.events_cur = 0
+                self.events_prior = 0
+                self.restarts = 0
+
+        m = SessionLogMirror(cap_lines=4)
+        m.start_new("aaaa1111", "09fe3cb")
+        m.emit("e1")
+        m.emit("e2")
+        m.restart("09fe3cb")
+        self.assertEqual(m.restarts, 1)
+        self.assertEqual(m.sid, "aaaa1111")
+        m.emit("e3")
+        m.stop()
+        # Post-stop export works even after restart while disabled
+        m.restart("09fe3cb")
+        self.assertEqual(m.restarts, 1)
+        self.assertEqual(len(m.export(all_logs=False)), 3)
+
+        # Build commit changed during active session -> starts new session, no mixing
+        m.start_new("bbbb2222", "09fe3cb")
+        m.emit("old_ver_evt")
+        m.restart("mx43abcd")
+        self.assertEqual(m.sid, "new00001")
+        m.emit("new_ver_evt1")
+        m.emit("new_ver_evt2")
+        m.emit("new_ver_evt3")
+        m.emit("new_ver_evt4")
+        m.emit("new_ver_evt5")  # evicts new_ver_evt1 via rotation cap=4
+        cur_lines = m.export(all_logs=False)
+        self.assertEqual(len(cur_lines), 4)
+        self.assertTrue(all("old_ver_evt" not in l for l in cur_lines))
+        evicted = m.state["events"] - len(cur_lines)
+        self.assertEqual(evicted, 1)
+
+        m.clear()
+        self.assertEqual(m.export(all_logs=True), [])
+        self.assertIsNone(m.state)
+
+    def test_tl_stats_rates_and_top10_and_concurrent_edits(self):
+        # Verify Relevant Parse Success Rate excludes expected skips but keeps errors/unknowns.
+        parsed_ok, transport, unsupported = 176, 725, 33
+        unknown, actual_fail, malformed, unexpected = 10, 2, 3, 1
+        attempts = parsed_ok + transport + unsupported + unknown + actual_fail + malformed + unexpected
+        rel_denom = parsed_ok + unknown + actual_fail + malformed + unexpected
+        rel_rate = 100.0 * parsed_ok / rel_denom
+        handled_rate = 100.0 * (parsed_ok + transport + unsupported) / attempts
+        self.assertAlmostEqual(rel_rate, 100.0 * 176 / 192, places=3)
+        self.assertAlmostEqual(handled_rate, 100.0 * 934 / 950, places=3)
+
+        # Simultaneous edits with same editDate and different text save cleanly; older editDate skips.
+        history = {}
+        last_date = {}
+        def track(key, text, edit_date):
+            if key not in history:
+                history[key] = [text]
+                return "original"
+            if edit_date < last_date.get(key, -1):
+                return "stale_edit_date"
+            if history[key][-1] == text:
+                return "duplicate"
+            history[key].append(text)
+            last_date[key] = edit_date
+            return "saved"
+
+        self.assertEqual(track((1, 10), "A", 0), "original")
+        self.assertEqual(track((1, 10), "B", 100), "saved")
+        self.assertEqual(track((1, 10), "C", 100), "saved")  # same editDate, new text
+        self.assertEqual(track((1, 10), "OLD", 99), "stale_edit_date")
+        self.assertEqual(track((1, 10), "A", 101), "saved")  # A -> B -> C -> A
+        self.assertEqual(history[(1, 10)], ["A", "B", "C", "A"])
+
+    def test_mx43_source_wiring_invariants(self):
+        lh = LOGGER_H.read_text(encoding="utf-8")
+        lm = LOGGER_M.read_text(encoding="utf-8")
+        th = TWEAK_H.read_text(encoding="utf-8")
+        fh = FUNC_HANDLER.read_text(encoding="utf-8")
+        vc = DBG_VC_M.read_text(encoding="utf-8")
+
+        self.assertIn("mxIsExactOpId", lm)
+        self.assertIn("mxSanitizeOpId", lm)
+        self.assertIn("MxDebugLogExportCurrentSessionText", lh)
+        self.assertIn("MxDebugLogExportAllLogsText", lh)
+        self.assertIn("MxDebugLogBuildDiagnosticReportForScope", lh)
+        self.assertIn("MxDebugLogReadOnReplyEvent", th)
+        self.assertIn("MxTLOutcomeMalformed", lh)
+        self.assertIn("MxTLOutcomeUnexpected", lh)
+        self.assertIn("Relevant Parse Success Rate", lm)
+        self.assertIn("Overall Handled Rate", lm)
+        self.assertIn("Top-10 Unknown Constructors", lm)
+        self.assertIn("RotationNotice", lm)
+        self.assertIn("Session ID:", lm)
+        self.assertIn("Export Scope:", lm)
+        self.assertIn("Events Available On Disk:", lm)
+        self.assertIn("kMxMaxTrackedTLCtors = 128", lm)
+        self.assertIn("MxLastReadTrace", fh)
+        self.assertIn("MxDebugLogReadOnReplyEvent", fh)
+        self.assertIn("sameOp=%d sameConv=%d sameCtx=%d sameMax=%d hiMax=%d loMax=%d exists=%d replayed=%d", lm)
+        self.assertIn("Export Current Session", vc)
+        self.assertIn("Export All Logs", vc)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

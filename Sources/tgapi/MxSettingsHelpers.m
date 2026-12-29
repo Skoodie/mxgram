@@ -135,6 +135,7 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             kAntiRevokePrivate: @(MxSettingTypeBool),
             kAntiRevokeGroups: @(MxSettingTypeBool),
             kAntiRevokeChannels: @(MxSettingTypeBool),
+            // Background cache requires consent on this device, never via import.
             kAntiEdit: @(MxSettingTypeBool),
             kAntiAutoDelete: @(MxSettingTypeBool),
             kAntiSelfDestruct: @(MxSettingTypeBool),
@@ -202,6 +203,7 @@ NSArray<NSString *> *mxResettableSettingKeys(void) {
         }
         // Per-user / per-chat exclusions are reset (prompt promises exceptions are cleared),
         // while never being exported and never deleting message/profile logs or migration flags.
+        [arr addObject:kBackgroundNotificationCache];
         [arr addObject:kGhostExceptions];
         [arr addObject:kSkipDeletedPeers];
         keys = [arr copy];

@@ -31,6 +31,25 @@ void MxDebugLogTLParserEvent(int32_t level,
                              const char *reason,
                              const char *source,
                              int64_t occurrences);
+void MxDebugLogReadOnReplyEvent(int32_t level,
+                                const char *event,
+                                const char *reason,
+                                BOOL sameOperation,
+                                BOOL sameConversation,
+                                BOOL sameContext,
+                                BOOL sameMaxId,
+                                BOOL higherMaxId,
+                                BOOL lowerMaxId,
+                                BOOL pendingAlreadyExists,
+                                BOOL replayAlreadyCompleted,
+                                double elapsedMs,
+                                const char *opId);
+
+// Shared App Group helpers for NSE <-> main app background notification cache.
+NSString *mxSharedAppGroupId(void);
+NSURL *mxSharedAppGroupContainerURL(void);
+NSUserDefaults *mxSharedAppGroupDefaults(void);
+void mxSyncSettingsToSharedGroup(void);
 
 #ifdef __cplusplus
 }

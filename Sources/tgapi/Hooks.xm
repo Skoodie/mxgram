@@ -698,12 +698,24 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     return;
   }
   mxRefreshHooksPrefs();
+  mxSyncSettingsToSharedGroup();
   [[NSNotificationCenter defaultCenter]
       addObserverForName:NSUserDefaultsDidChangeNotification
                   object:nil
                    queue:nil
               usingBlock:^(NSNotification *note) {
+                if (note.object && note.object != [NSUserDefaults standardUserDefaults]) {
+                  return;
+                }
                 mxRefreshHooksPrefs();
+                mxSyncSettingsToSharedGroup();
+              }];
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:UIApplicationDidBecomeActiveNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                [TLParser importBackgroundNotificationCache];
               }];
   %init(MainAppHooks);
   MxDebugLogSetModuleStatus("Hooks", YES, "MainAppHooks initialized");
@@ -711,4 +723,5 @@ static NSData *mxDecompressIfGzip(NSData *data) {
   MX_LOG_INFO(MxLogCatHooks, "MainAppHooks installed");
   // Load persisted deleted-message IDs from UserDefaults into memory on launch.
   [TLParser loadPersistedIds];
+  [TLParser importBackgroundNotificationCache];
 }

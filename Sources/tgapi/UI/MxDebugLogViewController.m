@@ -15,7 +15,7 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
         @(MxLogCatGhost), @(MxLogCatReadOnReply), @(MxLogCatMedia), @(MxLogCatDownload),
         @(MxLogCatLocation), @(MxLogCatSettings), @(MxLogCatUI), @(MxLogCatStorage),
         @(MxLogCatNotifications), @(MxLogCatPerformance), @(MxLogCatFilePicker),
-        @(MxLogCatTLParser),
+        @(MxLogCatTLParser), @(MxLogCatNSE),
     ];
 }
 
@@ -348,7 +348,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
     switch (section) {
     case MxDbgSecControl: return 4;
     case MxDbgSecStats:   return 3;
-    case MxDbgSecActions: return 4;
+    case MxDbgSecActions: return 5;
     case MxDbgSecLogs:    return MAX((NSInteger)self.displayedEntries.count, 1);
     default: return 0;
     }
@@ -410,7 +410,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
     }
 
     if (indexPath.section == MxDbgSecActions) {
-        if (indexPath.row == 2) {
+        if (indexPath.row == 3) {
             UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
             cell.textLabel.text = MxLTxt(@"Приостановить обновление", @"Pause Live Updates");
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -421,11 +421,13 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
             return cell;
         }
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.accessoryType = (indexPath.row == 3) ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+        cell.accessoryType = (indexPath.row == 4) ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
         if (indexPath.row == 0) {
             cell.textLabel.text = MxLTxt(@"Создать диагностический отчёт", @"Generate Diagnostic Report");
         } else if (indexPath.row == 1) {
-            cell.textLabel.text = MxLTxt(@"Экспорт журнала (TXT)", @"Export Log (TXT)");
+            cell.textLabel.text = MxLTxt(@"Экспорт текущей сессии (TXT)", @"Export Current Session (TXT)");
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = MxLTxt(@"Экспорт всех журналов (TXT)", @"Export All Logs (TXT)");
         } else {
             cell.textLabel.text = MxLTxt(@"Очистить журнал", @"Clear Log");
             cell.textLabel.textColor = [UIColor systemRedColor];
@@ -509,16 +511,23 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
             MxReportPreviewViewController *vc = [[MxReportPreviewViewController alloc] init];
             vc.title = MxLTxt(@"Диагностический отчёт", @"Diagnostic Report");
             vc.suggestedFileName = @"mxgram-diagnostic-report.txt";
-            vc.reportText = MxDebugLogBuildDiagnosticReport();
+            vc.reportText = MxDebugLogBuildDiagnosticReportForScope(NO);
             [self.navigationController pushViewController:vc animated:YES];
         } else if (indexPath.row == 1) {
             MxReportPreviewViewController *vc = [[MxReportPreviewViewController alloc] init];
-            vc.title = MxLTxt(@"Экспорт журнала", @"Export Log");
-            vc.suggestedFileName = @"mxgram-debug-log.txt";
-            NSString *txt = MxDebugLogExportSanitizedText();
+            vc.title = MxLTxt(@"Экспорт текущей сессии", @"Export Current Session");
+            vc.suggestedFileName = @"mxgram-debug-session.txt";
+            NSString *txt = MxDebugLogExportCurrentSessionText();
+            vc.reportText = txt.length ? txt : MxLTxt(@"(записей текущей сессии нет)", @"(no entries for current session)");
+            [self.navigationController pushViewController:vc animated:YES];
+        } else if (indexPath.row == 2) {
+            MxReportPreviewViewController *vc = [[MxReportPreviewViewController alloc] init];
+            vc.title = MxLTxt(@"Экспорт всех журналов", @"Export All Logs");
+            vc.suggestedFileName = @"mxgram-debug-all-logs.txt";
+            NSString *txt = MxDebugLogExportAllLogsText();
             vc.reportText = txt.length ? txt : MxLTxt(@"(журнал пуст)", @"(log is empty)");
             [self.navigationController pushViewController:vc animated:YES];
-        } else if (indexPath.row == 3) {
+        } else if (indexPath.row == 4) {
             UIAlertController *alert = [UIAlertController
                 alertControllerWithTitle:MxLTxt(@"Очистить журнал отладки?", @"Clear Debug Log?")
                                  message:MxLTxt(@"Все локальные диагностические записи будут удалены.", @"All local diagnostic log entries will be deleted.")

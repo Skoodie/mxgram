@@ -58,9 +58,64 @@ static NSString *mxSanitizedStatusSummary(NSString *event, BOOL hasGroup, BOOL u
 
 static BOOL mxShouldWriteAppGroupDiag(BOOL isEx) {
     if (isEx) {
-        return [[NSUserDefaults standardUserDefaults] boolForKey:@"MxDiagSessionEnabled"];
+        NSUserDefaults *shared = mxSharedAppGroupDefaults();
+        if (!shared) return NO;
+        BOOL enabled = [shared boolForKey:@"MxDiagSessionEnabled"];
+        if (!enabled) return NO;
+        id maskObj = [shared objectForKey:@"MxDiagSessionCategories"];
+        uint32_t mask = maskObj ? (uint32_t)[maskObj unsignedIntValue] : MxLogCatAll;
+        return (mask & MxLogCatNSE) != 0;
     }
     return MxDebugLogShouldLog(MxLogLevelInfo, MxLogCatNotifications);
+}
+
+NSString *mxSharedAppGroupId(void) {
+    return mxEntitledAppGroup();
+}
+
+NSURL *mxSharedAppGroupContainerURL(void) {
+    NSString *group = mxEntitledAppGroup();
+    if (!group.length) return nil;
+    return [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group];
+}
+
+NSUserDefaults *mxSharedAppGroupDefaults(void) {
+    NSString *group = mxEntitledAppGroup();
+    if (!group.length) return nil;
+    return [[NSUserDefaults alloc] initWithSuiteName:group];
+}
+
+static void mxSyncBoolIfChanged(NSUserDefaults *std, NSUserDefaults *shared, NSString *key) {
+    BOOL v = [std boolForKey:key];
+    if ([shared objectForKey:key] == nil || [shared boolForKey:key] != v) {
+        [shared setBool:v forKey:key];
+    }
+}
+
+void mxSyncSettingsToSharedGroup(void) {
+    if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) return;
+    NSUserDefaults *shared = mxSharedAppGroupDefaults();
+    if (!shared) return;
+    NSUserDefaults *std = [NSUserDefaults standardUserDefaults];
+    // Sync ONLY minimal non-personal flags needed by NotificationServiceExtension,
+    // and only write when changed to avoid redundant NSUserDefaultsDidChange cycles.
+    mxSyncBoolIfChanged(std, shared, @"MxBackgroundNotificationCache");
+    mxSyncBoolIfChanged(std, shared, @"MxAntiRevoke");
+    mxSyncBoolIfChanged(std, shared, @"MxAntiAutoDelete");
+    mxSyncBoolIfChanged(std, shared, @"MxAntiEdit");
+    mxSyncBoolIfChanged(std, shared, @"MxDiagSessionEnabled");
+    NSInteger lvl = [std integerForKey:@"MxDiagSessionLevel"];
+    if ([shared objectForKey:@"MxDiagSessionLevel"] == nil ||
+        [shared integerForKey:@"MxDiagSessionLevel"] != lvl) {
+        [shared setInteger:lvl forKey:@"MxDiagSessionLevel"];
+    }
+    id maskObj = [std objectForKey:@"MxDiagSessionCategories"];
+    if (maskObj) {
+        id curMask = [shared objectForKey:@"MxDiagSessionCategories"];
+        if (!curMask || ![curMask isEqual:maskObj]) {
+            [shared setObject:maskObj forKey:@"MxDiagSessionCategories"];
+        }
+    }
 }
 
 static void mxWriteDiagToURL(NSString *line, NSURL *fileURL, BOOL isEx) {
@@ -145,6 +200,7 @@ static void mxWriteDiagToURL(NSString *line, NSURL *fileURL, BOOL isEx) {
         %init(SideloadAppGroupHooks);
         NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:entGroup];
         if (!isEx) {
+            mxSyncSettingsToSharedGroup();
             MxDebugLogSetModuleStatus("AppGroup", gURL != nil, gURL ? "accessible" : "container_nil");
             MX_LOG(gURL ? MxLogLevelInfo : MxLogLevelWarning,
                    MxLogCatNotifications,
