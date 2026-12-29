@@ -395,7 +395,7 @@ NSDictionary *MxProtectionGetAccountRule(int64_t accountId) {
     mxEnsureLoadedLocked();
     MxCachedAccountRule *r = sCachedAccounts[@(accountId)];
     NSDictionary *res = r
-        ? @{@"antiDelete": @(r.antiDelete), @"antiEdit": @(r.antiEdit), @"chatMode": @(r.chatMode), @"peers": [r.peers copy] ?: @{}}
+        ? @{@"hasExplicitFlags": @(r.hasExplicitFlags), @"antiDelete": @(r.antiDelete), @"antiEdit": @(r.antiEdit), @"chatMode": @(r.chatMode), @"peers": [r.peers copy] ?: @{}}
         : @{@"antiDelete": @NO, @"antiEdit": @NO, @"chatMode": @(MxChatProtectionModeAll), @"peers": @{}};
     os_unfair_lock_unlock(&sPolicyLock);
     return res;

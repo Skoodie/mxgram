@@ -1,0 +1,34 @@
+"""Source-level checks for the account chooser and rules editor."""
+import unittest
+from pathlib import Path
+
+src = Path(__file__).resolve().parents[1] / "Sources/tgapi"
+ui = (src / "UI/MxMessageProtectionViewController.m").read_text(encoding="utf-8")
+account, chooser = ui.split("@implementation MxMessageProtectionViewController", 1)
+
+
+class ProtectionUI(unittest.TestCase):
+    def test_chooser_selects_by_identity_and_does_not_change_flags(self):
+        self.assertIn("[accounts insertObject:current atIndex:0]", chooser)
+        self.assertIn("self.accountIds[indexPath.row]", chooser)
+        self.assertIn("vc.accountId = aid", chooser)
+        self.assertNotIn("MxProtectionSetAccountFlags", chooser)
+        self.assertIn("viewWillAppear:", chooser)
+        self.assertIn("mxProtSummary(MxProtectionGetAccountRule(aid))", chooser)
+
+    def test_default_and_explicit_flags_are_distinct(self):
+        policy = (src / "MxProtectionPolicy.m").read_text(encoding="utf-8")
+        getter = policy.split("NSDictionary *MxProtectionGetAccountRule", 1)[1].split("void MxProtectionSetAccountFlags", 1)[0]
+        self.assertIn("hasExplicitFlags", getter)
+        self.assertIn('MxAccountProtectionModeAll && ![rule[@"hasExplicitFlags"] boolValue]', account)
+        self.assertIn("edit ? mxProtAccountFlag(rule, NO) : sw.isOn", account)
+        self.assertIn("edit ? sw.isOn : mxProtAccountFlag(rule, YES)", account)
+
+    def test_chat_rows_separate_from_feature_switches(self):
+        self.assertIn("if (section == 0) return 2;", account)
+        self.assertIn("if (section == 1) return 4;", account)
+        self.assertIn("indexPath.section == 2 && indexPath.row == 0", account)
+        self.assertIn("if (!MxProtectionGetPeerRule(weakSelf.accountId, peerId))", account)
+        self.assertNotIn("accountId, namespace, peerId", ui)
+        self.assertIn("Пока ничего не сохраняется", account)
+        self.assertIn("Nothing is saved yet", account)

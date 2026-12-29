@@ -12,13 +12,17 @@ static inline BOOL mxProtIsRu(void) {
 }
 #define MxPTxt(ru, en) (mxProtIsRu() ? (ru) : (en))
 
-static NSString *mxProtDisplayNameForAccount(int64_t accountId, NSUInteger fallbackIndex) {
+static NSString *mxProtDisplayNameForAccount(int64_t accountId) {
     NSDictionary *info = [TLParser cachedPeerInfoForId:@(accountId)];
     NSString *name = info[@"name"];
-    if ([name isKindOfClass:[NSString class]] && name.length > 0) {
-        return name;
+    NSString *handle = info[@"username"];
+    if (![name isKindOfClass:NSString.class]) name = nil;
+    if ([handle isKindOfClass:NSString.class] && handle.length) {
+        if (![handle hasPrefix:@"@"]) handle = [@"@" stringByAppendingString:handle];
+        return name.length ? [NSString stringWithFormat:@"%@ · %@", name, handle] : handle;
     }
-    return [NSString stringWithFormat:MxPTxt(@"Аккаунт %lu", @"Account %lu"), (unsigned long)(fallbackIndex + 1)];
+    if (!name.length) name = MxPTxt(@"Аккаунт", @"Account");
+    return [NSString stringWithFormat:@"%@ · ••%04lld", name, (long long)(accountId % 10000)];
 }
 
 static NSString *mxProtPeerTypeLabel(NSString *ptype) {
@@ -36,7 +40,66 @@ static NSString *mxProtChatModeLabel(MxChatProtectionMode mode) {
     }
 }
 
-static const void *kMxProtAccIdKey = &kMxProtAccIdKey;
+// Show the same defaults as the policy without incrementing its event counters.
+static BOOL mxProtAccountFlag(NSDictionary *rule, BOOL edit) {
+    if (MxProtectionGetMode() == MxAccountProtectionModeAll && ![rule[@"hasExplicitFlags"] boolValue]) return YES;
+    return [rule[edit ? @"antiEdit" : @"antiDelete"] boolValue];
+}
+
+static BOOL mxProtGlobalFlag(BOOL edit) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return edit ? [d boolForKey:kAntiEdit] : ([d boolForKey:kAntiRevoke] || [d boolForKey:kAntiAutoDelete]);
+}
+
+static NSString *mxProtSummary(NSDictionary *rule) {
+    MxChatProtectionMode mode = (MxChatProtectionMode)[rule[@"chatMode"] integerValue];
+    if (mode == MxChatProtectionModeOff) return MxPTxt(@"Все чаты выключены", @"All chats off");
+    BOOL del = mxProtAccountFlag(rule, NO), edit = mxProtAccountFlag(rule, YES);
+    if (!del && !edit) return MxPTxt(@"Защита выключена", @"Protection off");
+    del = del && mxProtGlobalFlag(NO);
+    edit = edit && mxProtGlobalFlag(YES);
+    if (!del && !edit) return MxPTxt(@"Выключено в общих настройках", @"Off in general settings");
+    NSDictionary *peers = rule[@"peers"];
+    NSString *scope = mxProtChatModeLabel(mode);
+    if (mode == MxChatProtectionModeSelected) {
+        NSUInteger count = 0;
+        BOOL anyDel = NO, anyEdit = NO;
+        for (NSDictionary *item in peers.allValues) {
+            if (![item isKindOfClass:NSDictionary.class]) continue;
+            BOOL d = del && [item[@"antiDelete"] boolValue];
+            BOOL e = edit && [item[@"antiEdit"] boolValue];
+            if (d || e) count++;
+            anyDel |= d;
+            anyEdit |= e;
+        }
+        if (!count) return MxPTxt(@"Нет чатов с включённой защитой", @"No protected chats");
+        del = anyDel;
+        edit = anyEdit;
+        scope = [NSString stringWithFormat:MxPTxt(@"Чатов с защитой — %lu", @"Protected chats — %lu"), (unsigned long)count];
+    } else if (peers.count) {
+        scope = MxPTxt(@"Есть правила для отдельных чатов", @"Custom chat rules apply");
+    } else {
+        scope = mxProtChatModeLabel(MxChatProtectionModeAll);
+    }
+    NSString *features = del && edit ? MxPTxt(@"Удаления и правки", @"Deletions and edits")
+        : (del ? MxPTxt(@"Только удаления", @"Deletions only") : MxPTxt(@"Только правки", @"Edits only"));
+    return [NSString stringWithFormat:@"%@ · %@", features, scope];
+}
+
+static UITableViewCell *mxProtCell(UITableView *table, NSString *key, NSString *title, NSString *detail) {
+    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:key];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:key];
+    cell.textLabel.text = title;
+    cell.detailTextLabel.text = detail;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    cell.textLabel.adjustsFontForContentSizeCategory = YES;
+    cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    return cell;
+}
 static const void *kMxProtKindKey = &kMxProtKindKey;
 static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 
@@ -171,6 +234,10 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 }
 
 - (void)reloadPolicy {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self reloadPolicy]; });
+        return;
+    }
     NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
     self.chatMode = (MxChatProtectionMode)[rule[@"chatMode"] integerValue];
     NSDictionary *peersDict = [rule[@"peers"] isKindOfClass:[NSDictionary class]] ? rule[@"peers"] : @{};
@@ -201,36 +268,76 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return (self.chatMode == MxChatProtectionModeSelected || self.chatMode == MxChatProtectionModeAllExcept) ? 2 : 1;
+    return self.chatMode == MxChatProtectionModeOff ? 2 : 3;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return MxPTxt(@"Режим защиты чатов", @"Chat Protection Mode");
-    return (self.chatMode == MxChatProtectionModeSelected)
-        ? MxPTxt(@"Выбранные чаты", @"Selected Chats")
-        : MxPTxt(@"Исключения чатов", @"Excluded Chats");
+    if (section == 0) return MxPTxt(@"Что сохранять", @"What to save");
+    if (section == 1) return MxPTxt(@"В каких чатах", @"Which chats");
+    return self.chatMode == MxChatProtectionModeSelected ? MxPTxt(@"Выбранные чаты", @"Selected chats")
+        : MxPTxt(@"Правила для отдельных чатов", @"Custom chat rules");
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
-        return MxPTxt(@"Выбранные чаты хранятся отдельно для каждого аккаунта по ключу (accountId, namespace, peerId).",
-                      @"Chat rules are isolated per account by (accountId, namespace, peerId).");
+        NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
+        if (!mxProtAccountFlag(rule, NO) && !mxProtAccountFlag(rule, YES))
+            return MxPTxt(@"Защита этого аккаунта выключена. Включите хотя бы одну функцию. Старая история сохранится.", @"Protection is off for this account. Turn on at least one feature. Existing history is kept.");
+        if (!mxProtGlobalFlag(NO) || !mxProtGlobalFlag(YES))
+            return MxPTxt(@"Если функция выключена в общих настройках Mx, включите её там. Настройки чата не могут включить её за вас.", @"Enable the feature in the main Mx settings first. A chat rule cannot turn it on.");
+        return MxPTxt(@"Выбор действует только для этого аккаунта. Чтобы остановить сохранение, выключите обе функции.", @"These settings apply only to this account. Turn both off to stop saving.");
     }
-    return nil;
+    if (section == 2)
+        return MxPTxt(@"Переключатели действуют только для функций, включённых выше. Смахните название чата влево, чтобы убрать правило.", @"Only features enabled above can be saved. Swipe left on a chat name to remove its rule.");
+    switch (self.chatMode) {
+        case MxChatProtectionModeSelected:
+            return self.peerEntries.count
+              ? MxPTxt(@"Защита работает только в чатах из списка ниже.", @"Only the chats listed below are protected.")
+              : MxPTxt(@"Пока ничего не сохраняется. Нажмите «Добавить чат» и выберите собеседника или группу.", @"Nothing is saved yet. Tap Add Chat and choose a person or group.");
+        case MxChatProtectionModeAllExcept:
+            return MxPTxt(@"В новых исключениях обе функции выключены. Для уже добавленных чатов действуют переключатели ниже.", @"New exceptions start with both features off. Existing chats keep the switches shown below.");
+        case MxChatProtectionModeOff:
+            return MxPTxt(@"Сохранение приостановлено во всех чатах этого аккаунта. Список чатов и история останутся.", @"Saving is paused in every chat on this account. Your chat list and history are kept.");
+        default:
+            return MxPTxt(@"Защита действует во всех чатах с учётом правил ниже. Чтобы защитить только один диалог, выберите «Только выбранные чаты».", @"All chats are covered unless overridden below. For just one conversation, choose Selected chats only.");
+    }
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 4;
+    if (section == 0) return 2;
+    if (section == 1) return 4;
     return 1 + (NSInteger)self.peerEntries.count * 2;
+}
+
+- (void)accountSwitchChanged:(UISwitch *)sw {
+    NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
+    BOOL edit = sw.tag == 1;
+    MxProtectionSetAccountFlags(self.accountId, edit ? mxProtAccountFlag(rule, NO) : sw.isOn,
+                                edit ? sw.isOn : mxProtAccountFlag(rule, YES));
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chatMode"];
-        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"chatMode"];
+        BOOL edit = indexPath.row == 1;
+        NSString *label = edit ? MxPTxt(@"История правок", @"Edit history") : MxPTxt(@"Удалённые сообщения", @"Deleted messages");
+        NSString *detail = edit ? MxPTxt(@"Сохраняет предыдущие версии текста в журнале.", @"Keeps earlier versions of the text in the log.")
+                                : MxPTxt(@"Сохраняет в журнале текст, который Mx успел получить до удаления.", @"Keeps text that Mx received before deletion.");
+        if (!mxProtGlobalFlag(edit)) detail = [detail stringByAppendingString:MxPTxt(@" Сейчас выключено в общих настройках.", @" Currently off in general settings.")];
+        UITableViewCell *cell = mxProtCell(tableView, @"accountFeature", label, detail);
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.tag = indexPath.row;
+        sw.on = mxProtAccountFlag(MxProtectionGetAccountRule(self.accountId), edit);
+        sw.accessibilityLabel = label;
+        sw.accessibilityHint = detail;
+        [sw addTarget:self action:@selector(accountSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if (indexPath.section == 1) {
         MxChatProtectionMode m = (MxChatProtectionMode)indexPath.row;
-        cell.textLabel.text = mxProtChatModeLabel(m);
-        cell.accessoryType = (self.chatMode == m) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        UITableViewCell *cell = mxProtCell(tableView, @"chatMode", mxProtChatModeLabel(m), nil);
+        cell.accessoryType = self.chatMode == m ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
         return cell;
     }
 
@@ -253,18 +360,21 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"peerToggle"];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"peerToggle"];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
     if (!isEditRow) {
         NSString *ns = entry[@"ns"] ?: @"user";
         NSString *ptype = [ns isEqualToString:@"channel"] ? @"channel" : ([ns isEqualToString:@"group"] ? @"group" : @"private");
         cell.textLabel.text = entry[@"name"];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(ptype), MxPTxt(@"Антиудаление", @"Anti-Delete")];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(ptype), MxPTxt(@"Удалённые сообщения", @"Deleted messages")];
     } else {
-        cell.textLabel.text = [NSString stringWithFormat:@"    %@", MxPTxt(@"Антиредактирование", @"Anti-Edit")];
+        cell.textLabel.text = MxPTxt(@"История правок", @"Edit history");
         cell.detailTextLabel.text = nil;
     }
     cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
 
     UISwitch *sw = [[UISwitch alloc] init];
+    sw.accessibilityLabel = [NSString stringWithFormat:@"%@ · %@", entry[@"name"], isEditRow ? MxPTxt(@"Правки", @"Edits") : MxPTxt(@"Удаления", @"Deletions")];
     sw.on = isEditRow ? [entry[@"antiEdit"] boolValue] : [entry[@"antiDelete"] boolValue];
     objc_setAssociatedObject(sw, kMxProtPeerIdKey, @(pid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(sw, kMxProtKindKey, isEditRow ? @"edit" : @"delete", OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -285,11 +395,11 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    return (indexPath.section == 1 && indexPath.row > 0 && ((indexPath.row - 1) % 2 == 0));
+    return (indexPath.section == 2 && indexPath.row > 0 && ((indexPath.row - 1) % 2 == 0));
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (editingStyle == UITableViewCellEditingStyleDelete && indexPath.section == 1 && indexPath.row > 0) {
+    if (editingStyle == UITableViewCellEditingStyleDelete && indexPath.section == 2 && indexPath.row > 0) {
         NSInteger pIdx = (indexPath.row - 1) / 2;
         if (pIdx >= 0 && pIdx < (NSInteger)self.peerEntries.count) {
             int64_t pid = [self.peerEntries[pIdx][@"peerId"] longLongValue];
@@ -300,17 +410,18 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 0) {
+    if (indexPath.section == 1) {
         MxProtectionSetAccountChatMode(self.accountId, (MxChatProtectionMode)indexPath.row);
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 0) {
+    if (indexPath.section == 2 && indexPath.row == 0) {
         MxChatPickerViewController *picker = [[MxChatPickerViewController alloc] init];
         picker.accountId = self.accountId;
         __weak typeof(self) weakSelf = self;
         picker.onPickPeer = ^(int64_t peerId, NSString *name, NSString *ptype) {
-            BOOL defaultOn = (weakSelf.chatMode == MxChatProtectionModeSelected);
-            MxProtectionSetPeerRule(weakSelf.accountId, peerId, defaultOn, defaultOn);
+            BOOL defaultOn = weakSelf.chatMode != MxChatProtectionModeAllExcept;
+            if (!MxProtectionGetPeerRule(weakSelf.accountId, peerId))
+                MxProtectionSetPeerRule(weakSelf.accountId, peerId, defaultOn, defaultOn);
         };
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
         [self presentViewController:nav animated:YES completion:nil];
@@ -357,94 +468,71 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
         return;
     }
     self.mode = MxProtectionGetMode();
-    self.accountIds = MxProtectionKnownAccountIds() ?: @[];
+    NSMutableArray<NSNumber *> *accounts = [MxProtectionKnownAccountIds() mutableCopy] ?: [NSMutableArray array];
+    NSNumber *current = @([TLParser confirmedActiveAccountId]);
+    if (current.longLongValue > 0) {
+        [accounts removeObject:current];
+        [accounts insertObject:current atIndex:0];
+    }
+    self.accountIds = [accounts copy];
     [self.tableView reloadData];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadDataFromPolicy];
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return (self.mode == MxAccountProtectionModeOff) ? 1 : (1 + (NSInteger)self.accountIds.count);
+    return self.mode == MxAccountProtectionModeOff ? 1 : 2;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return MxPTxt(@"Режим защиты", @"Protection Mode");
-    int64_t aid = self.accountIds[section - 1].longLongValue;
-    return mxProtDisplayNameForAccount(aid, (NSUInteger)(section - 1));
+    return section == 0 ? MxPTxt(@"Какие аккаунты защищать", @"Accounts to protect")
+                        : MxPTxt(@"Выберите аккаунт для настройки", @"Choose an account to configure");
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) {
-        if (self.mode == MxAccountProtectionModeSelected) {
-            return MxPTxt(@"В режиме выбранных аккаунтов новые аккаунты по умолчанию выключены.",
-                          @"In selected mode, newly added accounts default to off.");
-        }
-        if (self.mode == MxAccountProtectionModeOff) {
-            return MxPTxt(@"Антиудаление и антиредактирование отключены. Ранее сохранённая история не удаляется.",
-                          @"Anti-Delete and Anti-Edit are paused. Previously saved history is kept.");
-        }
-        return MxPTxt(@"Защита работает для всех аккаунтов согласно глобальным переключателям. Отключённая функция не сохраняет новые записи и не удаляет старую историю.",
-                      @"Protection applies to all accounts. Disabled features stop saving new entries without deleting existing history.");
+    if (section == 1) {
+        if (!self.accountIds.count)
+            return MxPTxt(@"Откройте любой чат в нужном аккаунте и вернитесь сюда.", @"Open a chat in the account you want to configure, then come back.");
+        return MxPTxt(@"Нажмите на имя, чтобы выбрать функции и чаты. Это не переключит аккаунт в Swiftgram. Если аккаунт не появился, откройте в нём чат и вернитесь сюда.",
+                      @"Tap a name to choose features and chats without switching accounts in Swiftgram. If an account is missing, open a chat in it and return here.");
     }
-    return nil;
+    if (self.mode == MxAccountProtectionModeOff)
+        return MxPTxt(@"Новые удаления и правки не сохраняются. История и настройки останутся.", @"New deletions and edits are not saved. Your history and settings are kept.");
+    if (self.mode == MxAccountProtectionModeSelected)
+        return MxPTxt(@"Чтобы защитить один аккаунт, откройте его ниже и включите нужные функции. На остальных выключите обе. Новые аккаунты по умолчанию выключены.",
+                      @"To protect one account, open it below and enable the features you need. Turn both off for other accounts. New accounts start off.");
+    return MxPTxt(@"Новые аккаунты получают общие настройки. Исключения для аккаунтов и чатов продолжают действовать.",
+                  @"New accounts use the general settings. Existing account and chat exceptions still apply.");
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) return 3;
-    return (self.mode == MxAccountProtectionModeSelected) ? 3 : 1;
+    return section == 0 ? 3 : MAX((NSInteger)self.accountIds.count, 1);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protMode"];
-        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"protMode"];
-        MxAccountProtectionMode m = (MxAccountProtectionMode)indexPath.row;
-        if (m == MxAccountProtectionModeAll) cell.textLabel.text = MxPTxt(@"Все аккаунты", @"All accounts");
-        else if (m == MxAccountProtectionModeSelected) cell.textLabel.text = MxPTxt(@"Только выбранные аккаунты", @"Selected accounts only");
-        else cell.textLabel.text = MxPTxt(@"Выключено", @"Off");
-        cell.accessoryType = (self.mode == m) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        NSArray *labels = @[MxPTxt(@"Все аккаунты", @"All accounts"), MxPTxt(@"Только выбранные аккаунты", @"Selected accounts only"), MxPTxt(@"Выключено", @"Off")];
+        UITableViewCell *cell = mxProtCell(tableView, @"protMode", labels[indexPath.row], nil);
+        cell.accessoryType = self.mode == indexPath.row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
         return cell;
     }
-
-    int64_t aid = self.accountIds[indexPath.section - 1].longLongValue;
-    NSDictionary *rule = MxProtectionGetAccountRule(aid);
-    BOOL isSelectedMode = (self.mode == MxAccountProtectionModeSelected);
-
-    if (isSelectedMode && indexPath.row < 2) {
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"accSwitch"];
-        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"accSwitch"];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        BOOL isEdit = (indexPath.row == 1);
-        cell.textLabel.text = isEdit ? MxPTxt(@"Антиредактирование", @"Anti-Edit") : MxPTxt(@"Антиудаление", @"Anti-Delete");
-        UISwitch *sw = [[UISwitch alloc] init];
-        sw.on = isEdit ? [rule[@"antiEdit"] boolValue] : [rule[@"antiDelete"] boolValue];
-        objc_setAssociatedObject(sw, kMxProtAccIdKey, @(aid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(sw, kMxProtKindKey, isEdit ? @"edit" : @"delete", OBJC_ASSOCIATION_COPY_NONATOMIC);
-        [sw addTarget:self action:@selector(accountSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = sw;
-        return cell;
+    if (!self.accountIds.count) {
+        UITableViewCell *empty = mxProtCell(tableView, @"empty", MxPTxt(@"Аккаунты пока не найдены", @"No accounts found yet"), nil);
+        empty.selectionStyle = UITableViewCellSelectionStyleNone;
+        return empty;
     }
-
-    UITableViewCell *chatCell = [tableView dequeueReusableCellWithIdentifier:@"accChats"];
-    if (!chatCell) chatCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"accChats"];
-    chatCell.textLabel.text = MxPTxt(@"Выбор чатов", @"Chat Selection");
-    MxChatProtectionMode cm = (MxChatProtectionMode)[rule[@"chatMode"] integerValue];
-    NSUInteger peerCount = [rule[@"peers"] isKindOfClass:[NSDictionary class]] ? [rule[@"peers"] count] : 0;
-    chatCell.detailTextLabel.text = peerCount > 0
-        ? [NSString stringWithFormat:@"%@ (%lu)", mxProtChatModeLabel(cm), (unsigned long)peerCount]
-        : mxProtChatModeLabel(cm);
-    chatCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-    chatCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    return chatCell;
-}
-
-- (void)accountSwitchChanged:(UISwitch *)sw {
-    int64_t aid = [objc_getAssociatedObject(sw, kMxProtAccIdKey) longLongValue];
-    NSString *kind = objc_getAssociatedObject(sw, kMxProtKindKey);
-    NSDictionary *cur = MxProtectionGetAccountRule(aid);
-    BOOL del = [cur[@"antiDelete"] boolValue];
-    BOOL edit = [cur[@"antiEdit"] boolValue];
-    if ([kind isEqualToString:@"edit"]) edit = sw.isOn;
-    else del = sw.isOn;
-    MxProtectionSetAccountFlags(aid, del, edit);
+    int64_t aid = self.accountIds[indexPath.row].longLongValue;
+    BOOL current = aid == [TLParser confirmedActiveAccountId];
+    NSString *name = mxProtDisplayNameForAccount(aid);
+    if (current) name = [name stringByAppendingString:MxPTxt(@" · Текущий", @" · Current")];
+    UITableViewCell *cell = mxProtCell(tableView, @"account", name, mxProtSummary(MxProtectionGetAccountRule(aid)));
+    cell.imageView.image = [UIImage systemImageNamed:current ? @"person.crop.circle.fill" : @"person.crop.circle"];
+    cell.imageView.tintColor = current ? self.view.tintColor : UIColor.secondaryLabelColor;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -453,10 +541,11 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
         MxProtectionSetMode((MxAccountProtectionMode)indexPath.row);
         return;
     }
-    int64_t aid = self.accountIds[indexPath.section - 1].longLongValue;
+    if (indexPath.row >= (NSInteger)self.accountIds.count) return;
+    int64_t aid = self.accountIds[indexPath.row].longLongValue;
     MxAccountChatProtectionViewController *vc = [[MxAccountChatProtectionViewController alloc] init];
     vc.accountId = aid;
-    vc.accountDisplayName = mxProtDisplayNameForAccount(aid, (NSUInteger)(indexPath.section - 1));
+    vc.accountDisplayName = mxProtDisplayNameForAccount(aid);
     [self.navigationController pushViewController:vc animated:YES];
 }
 
