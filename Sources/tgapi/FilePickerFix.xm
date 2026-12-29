@@ -174,9 +174,12 @@ static void initFileHooks() {
 					LegacyMediaPickerDocumentViewController = DocumentPickerViewController,
 					LegacyMediaPickerUIICloudFileController = LegacyICloudFileController
 				);
+				MxDebugLogSetModuleStatus("FilePickerFix", YES, "installed");
+				MX_LOG_INFO(MxLogCatFilePicker, "FilePickerFix installed");
 			});
 		} else {
-			customLog2(@"Failed to find required classes.");
+			MxDebugLogSetModuleStatus("FilePickerFix", NO, "required classes missing");
+			MX_LOG_WARN(MxLogCatFilePicker, "FilePickerFix unavailable", "class_missing");
 		}
 	});
 }

@@ -3,6 +3,7 @@
 #import "../Headers.h"
 #import "../Logger/Logger.h"
 #import "../MxSettingsHelpers.h"
+#import "MxDebugLogViewController.h"
 #import "Icons.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -97,6 +98,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)openProfileForException:(NSDictionary *)entry;
 - (void)showRenamePromptForException:(NSDictionary *)entry;
 - (void)showLocationSelectorEnablingAfterSelection:(BOOL)enableAfterSelection;
+- (void)showDebugLogScreen;
 + (NSArray<NSString *> *)ghostSubFeatureKeys;
 @end
 
@@ -639,6 +641,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
          selector:@selector(didChangeFakeLocation)
              name:@"MxLocationChanged"
            object:nil];
+  MX_LOG_DEBUG(MxLogCatUI, "Mx settings opened");
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -867,6 +870,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     @{@"title": MxTxt(@"Где сохранять удалённые", @"Keep Deleted In"), @"sub": MxTxt(@"Личные чаты, группы и каналы", @"Private chats, groups & channels"), @"action": @"deletedScope", @"icon": @"line.3.horizontal.decrease.circle.fill", @"color": [UIColor systemPinkColor]},
     @{@"title": MxTxt(@"Своё устройство", @"Custom Device Name"), @"sub": MxTxt(@"Подмена названия устройства в сессиях", @"Spoof device name in active sessions"), @"action": @"fakeDevice", @"icon": @"iphone", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Экспорт / Импорт настроек", @"Export / Import Settings"), @"sub": MxTxt(@"Перенести настройки через буфер обмена", @"Transfer settings via clipboard"), @"action": @"backupSettings", @"icon": @"square.and.arrow.up.on.square.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Журнал отладки", @"Debug Log"), @"sub": MxTxt(@"Обезличенные логи и диагностический отчёт", @"Anonymized logs & diagnostic report"), @"action": @"debugLog", @"icon": @"doc.text.magnifyingglass", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Сбросить все настройки", @"Reset All Settings"), @"sub": MxTxt(@"Вернуть все параметры Mx по умолчанию", @"Restore all Mx settings to defaults"), @"action": @"resetAll", @"icon": @"arrow.counterclockwise.circle.fill", @"color": [UIColor systemRedColor]},
     @{@"title": MxTxt(@"Проверка совместимости", @"Compatibility Check"), @"sub": MxTxt(@"Проверка работы хуков Mx в этой версии Telegram.", @"Check Mx hooks and live counters on this Telegram version."), @"action": @"compatCheck", @"icon": @"checkmark.shield.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": MxTxt(@"Чёрно-серые иконки", @"Monochrome Icons"), @"sub": MxTxt(@"Переключить стиль иконок: цветные или чёрно-серые.", @"Switch between colored and monochrome menu icons."), @"key": kMonochromeIcons, @"icon": @"circle.lefthalf.filled", @"color": [UIColor systemGrayColor]},
@@ -1308,7 +1312,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case MEDIA:
     return 1 + (self.isMediaExpanded ? 5 : 0);
   case TOOLS:
-    return 2 + (self.isToolsExpanded ? 9 : 0);
+    return 2 + (self.isToolsExpanded ? 10 : 0);
   case LANGUAGE:
     return 1;
   case CREDITS:
@@ -1816,7 +1820,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: инструменты", @"Details: Tools");
       cell.detailTextLabel.text = self.isToolsExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Файлы, локация, устройство, бэкап, иконки и сброс (9)", @"Files, location, device, backup, icons & reset (9)");
+          : MxTxt(@"Файлы, локация, устройство, бэкап, иконки, логи и сброс (10)", @"Files, location, device, backup, icons, logs & reset (10)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       return cell;
     }
@@ -1917,6 +1921,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.detailTextLabel.text = MxTxt(@"Сохранить или загрузить JSON через буфер обмена", @"Save or restore JSON via clipboard");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (tRow == 8) {
+      cell.imageView.image = mxBadgedIcon(@"doc.text.magnifyingglass", [UIColor systemIndigoColor]);
+      cell.textLabel.text = MxTxt(@"Журнал отладки", @"Debug Log");
+      cell.detailTextLabel.text = MxDebugLogIsEnabled()
+          ? MxTxt(@"Запись активна · открыть просмотр и отчёт", @"Recording active · view logs & report")
+          : MxTxt(@"Выключено · диагностика и экспорт TXT", @"Off · diagnostics & TXT export");
+      cell.textLabel.textColor = [UIColor labelColor];
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (tRow == 9) {
       cell.imageView.image = mxBadgedIcon(@"arrow.counterclockwise.circle.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Сбросить все настройки", @"Reset All Settings");
       cell.detailTextLabel.text = MxTxt(@"Вернуть все параметры Mx по умолчанию", @"Restore all Mx settings to defaults");
@@ -1977,6 +1989,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     else if ([act isEqualToString:@"deletedScope"]) [self showDeletedScopeSelector];
     else if ([act isEqualToString:@"fakeDevice"]) [self showFakeDevicePrompt];
     else if ([act isEqualToString:@"backupSettings"]) [self showSettingsBackupMenu];
+    else if ([act isEqualToString:@"debugLog"]) [self showDebugLogScreen];
     else if ([act isEqualToString:@"resetAll"]) [self showResetAllSettingsPrompt];
     else if ([act isEqualToString:@"downloadBoost"]) [self showDownloadBoostSelector];
     else if ([act isEqualToString:@"customStars"]) [self showCustomStarsPrompt];
@@ -2072,6 +2085,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     } else if (tRow == 5) {
       [self showSettingsBackupMenu];
     } else if (tRow == 8) {
+      [self showDebugLogScreen];
+    } else if (tRow == 9) {
       [self showResetAllSettingsPrompt];
     }
     return;
@@ -2458,7 +2473,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
   [full appendFormat:@"\nRecent RPC: %@\n", mxRecentFunctionIDs()];
 
-  // Include App Group / NSE, deletion path, and recent debug lines in copied report
+  // Include sanitized App Group status and anonymized debug log tail in copied report
   @try {
     Class bpCls = NSClassFromString(@"LSBundleProxy");
     if (bpCls && [bpCls respondsToSelector:@selector(bundleProxyForCurrentProcess)]) {
@@ -2466,45 +2481,26 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       NSDictionary *ent = [proxy respondsToSelector:@selector(entitlements)] ? [proxy performSelector:@selector(entitlements)] : nil;
       NSArray *groups = [ent isKindOfClass:[NSDictionary class]] ? ent[@"com.apple.security.application-groups"] : nil;
       NSArray *kc = [ent isKindOfClass:[NSDictionary class]] ? ent[@"keychain-access-groups"] : nil;
-      [full appendFormat:@"\n— AppGroup/NSE —\ngroups=[%@]\nkc=[%@]\n",
-       [groups isKindOfClass:[NSArray class]] ? [groups componentsJoinedByString:@","] : @"none",
-       [kc isKindOfClass:[NSArray class]] ? [kc componentsJoinedByString:@","] : @"none"];
-      if ([groups isKindOfClass:[NSArray class]] && groups.count > 0) {
+      NSUInteger groupCount = [groups isKindOfClass:[NSArray class]] ? groups.count : 0;
+      BOOL hasKeychain = ([kc isKindOfClass:[NSArray class]] && kc.count > 0);
+      BOOL chosenOk = NO;
+      if (groupCount > 0) {
         NSMutableArray *sorted = [groups mutableCopy];
         [sorted sortUsingSelector:@selector(compare:)];
-        for (NSString *g in sorted) {
-          NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:g];
-          if (!gURL) continue;
-          NSString *nse = [NSString stringWithContentsOfURL:[gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"]
-                                                   encoding:NSUTF8StringEncoding error:nil];
-          if (nse.length > 0) {
-            [full appendFormat:@"NSE (%@ -> %@):\n%@\n", g, gURL.lastPathComponent, nse];
-          }
-        }
         NSURL *firstURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:sorted.firstObject];
-        [full appendFormat:@"chosenGroup=%@ url=%@\n", sorted.firstObject, firstURL ? firstURL.lastPathComponent : @"nil"];
+        chosenOk = (firstURL != nil);
       }
+      [full appendFormat:@"\n— AppGroup/NSE —\ngroupCount=%lu hasKeychain=%d chosenGroupOk=%d\n",
+       (unsigned long)groupCount, hasKeychain ? 1 : 0, chosenOk ? 1 : 0];
     }
   } @catch (NSException *e) {}
 
-  NSString *agDiag = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_ag_diag.txt"]
-                                               encoding:NSUTF8StringEncoding error:nil];
-  if (agDiag.length > 0) {
-    if (agDiag.length > 1000) agDiag = [agDiag substringFromIndex:agDiag.length - 1000];
-    [full appendFormat:@"\n— AG —\n%@\n", agDiag];
-  }
-
-  NSString *delDiag = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_del_diag.txt"]
-                                                encoding:NSUTF8StringEncoding error:nil];
-  if (delDiag.length > 0) {
-    if (delDiag.length > 800) delDiag = [delDiag substringFromIndex:delDiag.length - 800];
-    [full appendFormat:@"\n— DEL —\n%@\n", delDiag];
-  }
-  NSString *dbgTail = [NSString stringWithContentsOfFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_debug.txt"]
-                                                encoding:NSUTF8StringEncoding error:nil];
-  if (dbgTail.length > 0) {
-    if (dbgTail.length > 1000) dbgTail = [dbgTail substringFromIndex:dbgTail.length - 1000];
-    [full appendFormat:@"\n— DBG —\n%@\n", dbgTail];
+  NSString *sanitizedLog = MxDebugLogExportSanitizedText();
+  if (sanitizedLog.length > 0) {
+    if (sanitizedLog.length > 2000) {
+      sanitizedLog = [sanitizedLog substringFromIndex:sanitizedLog.length - 2000];
+    }
+    [full appendFormat:@"\n— Debug Log (anonymized) —\n%@\n", sanitizedLog];
   }
 
   MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
@@ -2790,6 +2786,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                  [[NSNotificationCenter defaultCenter]
                                      postNotificationName:@"MxLocationChanged"
                                                    object:nil];
+                                 MX_LOG_INFO(MxLogCatSettings, "Settings reset to defaults");
                                  __strong typeof(weakSelf) strongSelf = weakSelf;
                                  if (!strongSelf) {
                                    MxHapticMedium();
@@ -2826,6 +2823,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                handler:^(UIAlertAction *action) {
                                  NSDictionary<NSString *, id> *exp =
                                      mxExportSettingsDictionary([NSUserDefaults standardUserDefaults]);
+                                 MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Settings exported", NULL, NULL, -1.0, (int64_t)exp.count, NULL);
                                  NSData *json = [NSJSONSerialization dataWithJSONObject:exp options:NSJSONWritingPrettyPrinted error:nil];
                                  if (json) {
                                    UIPasteboard.generalPasteboard.string = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
@@ -2850,6 +2848,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                  NSUInteger rejected = 0;
                                  BOOL fakeLocBlocked = NO;
                                  NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                 MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Settings imported",
+                                        fakeLocBlocked ? "fake_loc_blocked" : NULL,
+                                        NULL, -1.0, (int64_t)imported, NULL);
+                                 if (rejected > 0) {
+                                   MX_LOG(MxLogLevelWarning, MxLogCatSettings, "Import fields rejected", NULL, NULL, -1.0, (int64_t)rejected, NULL);
+                                 }
                                  [[NSNotificationCenter defaultCenter]
                                      postNotificationName:@"MxLocationChanged"
                                                    object:nil];
@@ -3015,7 +3019,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
     [self markPendingChanges];
-    mxDiag("switch key=%{public}@ value=%d", switchKey, sender.isOn);
+    MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Toggle changed", NULL, NULL, -1.0, sender.isOn ? 1 : 0, NULL);
 
     if (sender.isOn && [[Mx ghostSubFeatureKeys] containsObject:switchKey]) {
       if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) {
@@ -3158,56 +3162,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)showDebugLog {
-  NSString *logPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_debug.txt"];
-  NSString *delPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/mx_del_diag.txt"];
-  NSMutableString *combined = [NSMutableString string];
-
-  // Try reading NSE App Group diagnostic written by NotificationServiceExtensionv1
-  NSString *nsePath = nil;
-  @try {
-    Class cls = NSClassFromString(@"LSBundleProxy");
-    if (cls && [cls respondsToSelector:@selector(bundleProxyForCurrentProcess)]) {
-      id proxy = [cls performSelector:@selector(bundleProxyForCurrentProcess)];
-      NSDictionary *ent = [proxy respondsToSelector:@selector(entitlements)] ? [proxy performSelector:@selector(entitlements)] : nil;
-      NSArray *groups = [ent isKindOfClass:[NSDictionary class]] ? ent[@"com.apple.security.application-groups"] : nil;
-      if ([groups isKindOfClass:[NSArray class]] && groups.count > 0) {
-        NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:groups.firstObject];
-        nsePath = [gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"].path;
-      }
-    }
-  } @catch (NSException *e) {}
-
-  if (nsePath) {
-    NSString *nse = [NSString stringWithContentsOfFile:nsePath encoding:NSUTF8StringEncoding error:nil];
-    if (nse.length > 0) [combined appendFormat:@"=== NSE ===\n%@\n", nse];
-  }
-  NSString *del = [NSString stringWithContentsOfFile:delPath encoding:NSUTF8StringEncoding error:nil];
-  if (del.length > 0) [combined appendFormat:@"=== DEL ===\n%@\n", del];
-  NSString *dbg = [NSString stringWithContentsOfFile:logPath encoding:NSUTF8StringEncoding error:nil];
-  if (dbg.length > 0) [combined appendFormat:@"=== DBG ===\n%@", dbg];
-
-  NSString *logContent = combined.length > 0 ? combined : [NSString stringWithFormat:@"Log empty or not found.\nPath: %@", logPath];
-  if (logContent.length > 3000) {
-    logContent = [NSString stringWithFormat:@"...(last 3000 chars)\n%@",
-                  [logContent substringFromIndex:logContent.length - 3000]];
-  }
-
-  UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:@"Debug Log"
-                       message:logContent
-                preferredStyle:UIAlertControllerStyleAlert];
-
-  [alert addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-    [UIPasteboard generalPasteboard].string = logContent;
-  }]];
-  [alert addAction:[UIAlertAction actionWithTitle:@"Clear" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-    [@"" writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    [@"" writeToFile:delPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    if (nsePath) [@"" writeToFile:nsePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
-  }]];
-  [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-
-  [self presentViewController:alert animated:YES completion:nil];
+  [self showDebugLogScreen];
 }
 
 - (void)showDisclaimer {
@@ -3226,6 +3181,21 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self presentViewController:alert animated:YES completion:nil];
 }
 
+
+- (void)showDebugLogScreen {
+  MxDebugLogViewController *vc = [[MxDebugLogViewController alloc] init];
+  if (self.navigationController) {
+    [self.navigationController pushViewController:vc animated:YES];
+  } else {
+    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:MxTxt(@"Закрыть", @"Close")
+                style:UIBarButtonItemStyleDone
+               target:self
+               action:@selector(mxDismissPresentedModal)];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+  }
+}
 
 - (void)showLanguageSelector {
   LanguageSelector *ui = [LanguageSelector new];

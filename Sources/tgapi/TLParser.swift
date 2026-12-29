@@ -117,15 +117,70 @@ class TLParser: NSObject {
         return dir
     }()
 
-    private static func mxLoadJSON<T>(_ name: String, udKey: String, as type: T.Type, fallback: T) -> T {
-        if let url = mxDataDir?.appendingPathComponent(name),
-           let data = try? Data(contentsOf: url),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? T {
-            return obj
+    // MARK: - Centralized MX Debug Logger bridge (via tgapiC)
+    private static let logErr: Int32 = 0
+    private static let logWarn: Int32 = 1
+    private static let logInfo: Int32 = 2
+    private static let logDebug: Int32 = 3
+    private static let logVerbose: Int32 = 4
+
+    private static let catCore: UInt32 = 1 << 0
+    private static let catHooks: UInt32 = 1 << 1
+    private static let catAntiEdit: UInt32 = 1 << 2
+    private static let catAntiDelete: UInt32 = 1 << 3
+    private static let catMedia: UInt32 = 1 << 6
+    private static let catUI: UInt32 = 1 << 10
+    private static let catStorage: UInt32 = 1 << 11
+    private static let catPerf: UInt32 = 1 << 13
+
+    @inline(__always)
+    private static func mxLog(_ level: Int32,
+                              _ category: UInt32,
+                              _ event: StaticString,
+                              reason: String? = nil,
+                              code: String? = nil,
+                              durMs: Double = -1.0,
+                              count: Int64 = Int64.min) {
+        guard MxDebugLogShouldLog(level, category) else { return }
+        event.withUTF8Buffer { evtBuf in
+            let evtPtr = String(decoding: evtBuf, as: UTF8.self)
+            evtPtr.withCString { eC in
+                let callWith: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { rC, cC in
+                    MxDebugLogEvent(level, category, eC, rC, cC, durMs, count, nil)
+                }
+                if let r = reason, let c = code {
+                    r.withCString { rC in c.withCString { cC in callWith(rC, cC) } }
+                } else if let r = reason {
+                    r.withCString { rC in callWith(rC, nil) }
+                } else if let c = code {
+                    c.withCString { cC in callWith(nil, cC) }
+                } else {
+                    callWith(nil, nil)
+                }
+            }
         }
-        if let udObj = UserDefaults.standard.object(forKey: udKey) as? T {
+    }
+
+    private static func mxLoadJSON<T>(_ name: String, udKey: String, as type: T.Type, fallback: T) -> T {
+        let start = CFAbsoluteTimeGetCurrent()
+        if let url = mxDataDir?.appendingPathComponent(name) {
+            do {
+                let data = try Data(contentsOf: url)
+                if let obj = try JSONSerialization.jsonObject(with: data) as? T {
+                    let dur = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+                    mxLog(logDebug, catStorage, "JSON loaded", durMs: dur, count: Int64(data.count))
+                    return obj
+                }
+            } catch let err as NSError {
+                if err.domain != NSCocoaErrorDomain || err.code != NSFileReadNoSuchFileError {
+                    mxLog(logWarn, catStorage, "JSON load failed", code: "E\(err.code)")
+                }
+            }
+        }
+        if !udKey.isEmpty, let udObj = UserDefaults.standard.object(forKey: udKey) as? T {
             mxSaveJSON(udObj, name: name)
             UserDefaults.standard.removeObject(forKey: udKey)
+            mxLog(logInfo, catStorage, "JSON migrated from defaults")
             return udObj
         }
         return fallback
@@ -133,9 +188,20 @@ class TLParser: NSObject {
 
     private static func mxSaveJSON(_ obj: Any, name: String) {
         guard let url = mxDataDir?.appendingPathComponent(name),
-              JSONSerialization.isValidJSONObject(obj),
-              let data = try? JSONSerialization.data(withJSONObject: obj, options: []) else { return }
-        try? data.write(to: url, options: .atomic)
+              JSONSerialization.isValidJSONObject(obj) else { return }
+        let start = CFAbsoluteTimeGetCurrent()
+        do {
+            let data = try JSONSerialization.data(withJSONObject: obj, options: [])
+            try data.write(to: url, options: .atomic)
+            let dur = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+            if dur > 50.0 {
+                mxLog(logWarn, catPerf, "Slow JSON write", durMs: dur, count: Int64(data.count))
+            } else {
+                mxLog(logVerbose, catStorage, "JSON saved", durMs: dur, count: Int64(data.count))
+            }
+        } catch let err as NSError {
+            mxLog(logError, catStorage, "Write failed", code: "E\(err.code)")
+        }
     }
 
     private static var _msgTextSnapshots: [String: String] = {
@@ -227,8 +293,15 @@ class TLParser: NSObject {
             cachedText = originalText(forId: id, peer: resolvedPeer)
         }
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
-        if !isDeletedScopeAllowed(peer: resolvedPeer) { return }
-        if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) { return }
+        if !isDeletedScopeAllowed(peer: resolvedPeer) {
+            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "scope_disabled")
+            return
+        }
+        if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) {
+            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "peer_excluded")
+            return
+        }
+        mxLog(logDebug, catAntiDelete, cachedText != nil ? "Snapshot found" : "Snapshot unavailable")
         let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : (isRu ? "Личный чат" : "Private chat"))
         let uname = info?["username"] ?? ""
         let peerName: String
@@ -269,6 +342,11 @@ class TLParser: NSObject {
             if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
             inserted = true
+        }
+        if inserted {
+            mxLog(logInfo, catAntiDelete, "Deleted entry recorded", count: Int64(_deletedLogCache.count))
+        } else {
+            mxLog(logDebug, catAntiDelete, "Deletion deduped")
         }
         if inserted && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
             let bName = baseName
@@ -349,6 +427,7 @@ class TLParser: NSObject {
             if _deletedIds.isEmpty {
                 UserDefaults.standard.removeObject(forKey: udKey)
             }
+            mxLog(logInfo, catAntiDelete, "Deleted ids loaded", count: Int64(_deletedIds.count))
             diag("anti-revoke loaded \(_deletedIds.count) deleted ids")
         }
         loadEditHistory()
@@ -406,13 +485,18 @@ class TLParser: NSObject {
     }
 
     private static var _editHistory = [EditKey: [String]]()
+    private static var _editLastDate = [EditKey: Int32]()
     private static var _editOrder = [EditKey]()   // insertion order, for trimming
     private static var _editLoaded = false
     private static var _editPersistScheduled = false
 
     /// New key: the old one held the id-keyed layout this replaces, and reading
     /// it back under the new shape would misfile every entry.
+    /// Companion map storing last accepted edit_date per "peer:id" so stale
+    /// out-of-order updates are rejected even across app restarts while keeping
+    /// MxEditHistoryByPeer backward-compatible as [String: [String]].
     private static let editUdKey = "MxEditHistoryByPeer"
+    private static let editDateUdKey = "MxEditLastDateByPeer"
 
     /// The 1.4.3 pair, read once to carry existing history across and never
     /// written again.
@@ -467,7 +551,7 @@ class TLParser: NSObject {
             return nil
         }
         let balance = Api.StarsAmount.starsAmount(Api.StarsAmount.Cons_starsAmount(amount: amount, nanos: 0))
-        diag("stars balance -> \(amount)")
+        mxLog(logDebug, catUI, "Stars balance overridden")
         return Api.payments.StarsStatus.starsStatus(Api.payments.StarsStatus.Cons_starsStatus(
             flags: data.flags,
             balance: balance,
@@ -493,19 +577,12 @@ class TLParser: NSObject {
         return (Api.Update.updateStarsBalance(Api.Update.Cons_updateStarsBalance(balance: balance)), true)
     }
 
-    /// Mirrors the mxDiag() macro in Logger.h. os_log with an explicit
-    /// {public} annotation, because both NSLog and unannotated os_log redact
-    /// string arguments to "<private>" before they reach the device syslog.
-    private static let diagLog = OSLog(subsystem: "com.m1ronx.mx", category: "diag")
-
-    /// Swift-side master switch for diagnostic logging. Must be kept in step
-    /// with MX_DIAG in Logger.h, which a Swift file cannot see. Left on, the
-    /// signature tracing below takes a queue hop for every message parsed.
+    /// Legacy diag() is retired in favor of structured, privacy-safe mxLog().
     private static let diagEnabled = false
 
     private static func diag(_ message: String) {
-        guard diagEnabled else { return }
-        os_log("[MxDiag] %{public}@", log: diagLog, type: .default, message)
+        // Intentionally no-op: old free-form diag strings carried real IDs/dumps.
+        _ = message
     }
 
     /// Reports each distinct TL constructor reaching the rewriter, once each and
@@ -531,13 +608,17 @@ class TLParser: NSObject {
     /// container would otherwise repeat without end.
     private static var loggedApiMessages = Set<String>()
 
+    private static var apiLoggerInstalled = false
+
     private static func installApiLogger() {
-        guard diagEnabled else { return }
+        guard !apiLoggerInstalled else { return }
+        apiLoggerInstalled = true
         setTelegramApiLogger { message in
-            signatureQueue.sync {
+            guard MxDebugLogShouldLog(logWarn, catHooks) else { return }
+            signatureQueue.async {
                 guard loggedApiMessages.count < 60,
                       loggedApiMessages.insert(message).inserted else { return }
-                diag("api-layer: \(message)")
+                mxLog(logWarn, catHooks, "API layer mismatch")
             }
         }
     }
@@ -545,10 +626,10 @@ class TLParser: NSObject {
     private static var unparsedSignatures = Set<Int32>()
 
     private static func diagUnparsed(_ signature: Int32) {
-        guard diagEnabled else { return }
-        signatureQueue.sync {
+        guard MxDebugLogShouldLog(logWarn, catHooks) else { return }
+        signatureQueue.async {
             guard unparsedSignatures.count < 40, unparsedSignatures.insert(signature).inserted else { return }
-            diag(String(format: "tl-UNPARSED 0x%08X", UInt32(bitPattern: signature)))
+            mxLog(logWarn, catHooks, "Unparsed TL constructor", count: Int64(UInt32(bitPattern: signature)))
         }
     }
 
@@ -556,14 +637,17 @@ class TLParser: NSObject {
         editQueue.async(flags: .barrier) {
             guard !_editLoaded else { return }
             _editLoaded = true
+            let savedDates = (UserDefaults.standard.dictionary(forKey: editDateUdKey) as? [String: NSNumber]) ?? [:]
             if let saved = UserDefaults.standard.dictionary(forKey: editUdKey) as? [String: [String]] {
                 for (key, versions) in saved {
                     guard let editKey = EditKey(storageKey: key), !versions.isEmpty else { continue }
                     _editHistory[editKey] = versions
+                    if let d = savedDates[key] {
+                        _editLastDate[editKey] = d.int32Value
+                    }
                     _editOrder.append(editKey)
                 }
-                let multi = _editHistory.values.filter { $0.count > 1 }.count
-                diag("anti-edit loaded \(_editOrder.count) entries, \(multi) with an edit")
+                mxLog(logInfo, catAntiEdit, "Edit history loaded", count: Int64(_editOrder.count))
                 return
             }
 
@@ -584,22 +668,27 @@ class TLParser: NSObject {
                 _editHistory[editKey] = versions
                 _editOrder.append(editKey)
             }
+            mxLog(logInfo, catAntiEdit, "Edit history migrated", count: Int64(_editOrder.count))
             diag("anti-edit migrated \(_editOrder.count) entries from 1.4.3, dropped \(dropped) without a peer")
         }
     }
 
-    /// Writes the whole map out. Must be called with the barrier held.
+    /// Writes both version history and companion last-edit dates atomically
+    /// under the editQueue barrier while keeping MxEditHistoryByPeer format unchanged.
     private static func writeEditHistoryLocked() {
         var out = [String: [String]]()
-        var multi = 0
+        var outDates = [String: NSNumber]()
         for key in _editOrder {
             if let versions = _editHistory[key] {
                 out[key.storageKey] = versions
-                if versions.count > 1 { multi += 1 }
+                if let d = _editLastDate[key] {
+                    outDates[key.storageKey] = NSNumber(value: d)
+                }
             }
         }
         UserDefaults.standard.set(out, forKey: editUdKey)
-        diag("anti-edit persisted \(out.count) entries, \(multi) with an edit")
+        UserDefaults.standard.set(outDates, forKey: editDateUdKey)
+        mxLog(logDebug, catAntiEdit, "Edit history persisted", count: Int64(out.count))
     }
 
     /// Coalesced write-back, for recording originals. Must be called with the
@@ -631,6 +720,7 @@ class TLParser: NSObject {
     private static func recordOriginalText(_ text: String, forId id: Int32, peer: Int64) {
         guard id != 0, peer != 0, !text.isEmpty else { return }
         let key = EditKey(peer: peer, id: id)
+        var recorded = false
         editQueue.sync(flags: .barrier) {
             guard _editHistory[key] == nil else { return }
             _editHistory[key] = [text]
@@ -638,8 +728,13 @@ class TLParser: NSObject {
             while _editOrder.count > maxTrackedMessages {
                 let oldest = _editOrder.removeFirst()
                 _editHistory.removeValue(forKey: oldest)
+                _editLastDate.removeValue(forKey: oldest)
             }
             scheduleEditPersistLocked()
+            recorded = true
+        }
+        if recorded {
+            mxLog(logDebug, catAntiEdit, "Original recorded")
         }
     }
 
@@ -656,13 +751,58 @@ class TLParser: NSObject {
         }
     }
 
-    private static func appendEditedText(_ text: String, forId id: Int32, peer: Int64) {
-        guard id != 0, peer != 0 else { return }
+    private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String) {
+        let info = cachedPeerInfo(forId: NSNumber(value: peer))
+        let baseName = info?["name"] ?? "ID \(peer)"
+        let uname = info?["username"] ?? ""
+        let peerName = uname.isEmpty ? baseName : "\(baseName) (@\(uname))"
+        let peerType: String
+        if peer < -1_000_000_000_000 {
+            peerType = "channel"
+        } else if peer < 0 {
+            peerType = "group"
+        } else {
+            peerType = "private"
+        }
+        let entry: [String: Any] = [
+            "id": id,
+            "peer": peer,
+            "peerType": peerType,
+            "peerName": peerName,
+            "username": uname,
+            "oldText": oldText,
+            "newText": newText,
+            "ts": Date().timeIntervalSince1970
+        ]
+        deletedQueue.async(flags: .barrier) {
+            _editedLogCache.insert(entry, at: 0)
+            if _editedLogCache.count > 200 { _editedLogCache = Array(_editedLogCache.prefix(200)) }
+            mxSaveJSON(_editedLogCache, name: "edited_log.json")
+            mxLog(logDebug, catAntiEdit, "Edit log updated", count: Int64(_editedLogCache.count))
+        }
+    }
+
+    private static func appendEditedText(_ text: String, forId id: Int32, peer: Int64, editDate: Int32? = nil) -> (saved: Bool, count: Int, prevText: String?, skipReason: String?) {
+        guard id != 0, peer != 0 else { return (false, 0, nil, "invalid_key") }
         let key = EditKey(peer: peer, id: id)
         var prevText: String?
+        var newCount = 0
+        var skipReason: String?
         editQueue.sync(flags: .barrier) {
-            guard var versions = _editHistory[key] else { return }
-            guard versions.last != text else { return }
+            guard var versions = _editHistory[key] else {
+                skipReason = "no_original"
+                return
+            }
+            if let ed = editDate, let prevDate = _editLastDate[key], ed < prevDate {
+                skipReason = "stale_edit_date"
+                newCount = versions.count
+                return
+            }
+            guard versions.last != text else {
+                skipReason = "duplicate_version"
+                newCount = versions.count
+                return
+            }
             prevText = versions.last
             versions.append(text)
             if versions.count > maxVersionsPerMessage {
@@ -670,42 +810,17 @@ class TLParser: NSObject {
                 versions.removeSubrange(1..<(versions.count - maxVersionsPerMessage + 1))
             }
             _editHistory[key] = versions
-            // Written now, not in five seconds. An edit is the one thing here
-            // that cannot be recovered by seeing the message again — the server
-            // only ever serves the latest text, so a version lost to the app
-            // being killed is lost for good. Recording originals stays batched;
-            // this is rare enough to pay for immediately.
+            if let ed = editDate {
+                _editLastDate[key] = ed
+            }
+            newCount = versions.count
             writeEditHistoryLocked()
         }
-        if let oldText = prevText {
-            let info = cachedPeerInfo(forId: NSNumber(value: peer))
-            let baseName = info?["name"] ?? "ID \(peer)"
-            let uname = info?["username"] ?? ""
-            let peerName = uname.isEmpty ? baseName : "\(baseName) (@\(uname))"
-            let peerType: String
-            if peer < -1_000_000_000_000 {
-                peerType = "channel"
-            } else if peer < 0 {
-                peerType = "group"
-            } else {
-                peerType = "private"
-            }
-            let entry: [String: Any] = [
-                "id": id,
-                "peer": peer,
-                "peerType": peerType,
-                "peerName": peerName,
-                "username": uname,
-                "oldText": oldText,
-                "newText": text,
-                "ts": Date().timeIntervalSince1970
-            ]
-            deletedQueue.async(flags: .barrier) {
-                _editedLogCache.insert(entry, at: 0)
-                if _editedLogCache.count > 200 { _editedLogCache = Array(_editedLogCache.prefix(200)) }
-                mxSaveJSON(_editedLogCache, name: "edited_log.json")
-            }
+        guard let oldText = prevText else {
+            return (false, newCount, nil, skipReason)
         }
+        recordEditedLogEntry(id: id, peer: peer, oldText: oldText, newText: text)
+        return (true, newCount, oldText, nil)
     }
 
     /// The recorded original for this message in this conversation. Another
@@ -816,27 +931,78 @@ class TLParser: NSObject {
         guard (Int(data.flags) & Int(1 << 1)) == 0 else { return }
 
         let peer = peerKey(data.peerId)
-        guard let original = originalText(forId: data.id, peer: peer) else {
-            recordOriginalText(data.message, forId: data.id, peer: peer)
+        let key = EditKey(peer: peer, id: data.id)
+
+        // Compare against the latest recorded version (NOT the original) so
+        // A -> B -> A is recorded properly, while duplicate re-deliveries and
+        // strictly older edit_date updates are skipped atomically.
+        var recordedOriginal = false
+        var savedCount = 0
+        var prevText: String?
+        var skipReason: String?
+
+        editQueue.sync(flags: .barrier) {
+            guard var versions = _editHistory[key] else {
+                _editHistory[key] = [data.message]
+                _editOrder.append(key)
+                while _editOrder.count > maxTrackedMessages {
+                    let oldest = _editOrder.removeFirst()
+                    _editHistory.removeValue(forKey: oldest)
+                    _editLastDate.removeValue(forKey: oldest)
+                }
+                scheduleEditPersistLocked()
+                recordedOriginal = true
+                return
+            }
+
+            // An edit always carries edit_date. Everything else that re-delivers
+            // a whole Message (reactions, view count, history refetch) leaves it nil.
+            guard let editDate = data.editDate else {
+                skipReason = (versions.last == data.message) ? "unchanged_no_edit_date" : "no_edit_date"
+                return
+            }
+
+            if let prevDate = _editLastDate[key], editDate < prevDate {
+                skipReason = "stale_edit_date"
+                return
+            }
+
+            guard versions.last != data.message else {
+                skipReason = "duplicate_version"
+                return
+            }
+
+            prevText = versions.last
+            versions.append(data.message)
+            if versions.count > maxVersionsPerMessage {
+                // Drop the middle, never element 0 — that is the original.
+                versions.removeSubrange(1..<(versions.count - maxVersionsPerMessage + 1))
+            }
+            _editHistory[key] = versions
+            _editLastDate[key] = editDate
+            savedCount = versions.count
+            writeEditHistoryLocked()
+        }
+
+        if recordedOriginal {
+            mxLog(logDebug, catAntiEdit, "Original recorded")
             return
         }
-        guard original != data.message else { return }
 
-        // An edit always carries edit_date. Everything else that re-delivers a
-        // whole Message — a reaction landing, a view count ticking over, a
-        // history refetch — leaves it unset, and treating those as edits is
-        // what put a pencil on messages nobody had edited.
-        guard data.editDate != nil else {
-            diag("anti-edit SKIP id=\(data.id) — text differs but no edit_date")
+        if let reason = skipReason {
+            if reason == "no_edit_date" || reason == "stale_edit_date" {
+                mxLog(logWarn, catAntiEdit, "Edit skipped", reason: reason)
+            } else {
+                mxLog(logVerbose, catAntiEdit, "Edit skipped", reason: reason)
+            }
             return
         }
 
-        appendEditedText(data.message, forId: data.id, peer: peer)
-        diag("anti-edit VERSION id=\(data.id) peer=\(peer) — \(original.count) chars -> \(data.message.count) chars")
+        guard let oldText = prevText, savedCount > 1 else { return }
+        recordEditedLogEntry(id: data.id, peer: peer, oldText: oldText, newText: data.message)
+        mxLog(logInfo, catAntiEdit, "Version saved", count: Int64(savedCount))
 
-        // The badge is drawn during -layout, and an edit arriving while the chat
-        // is already on screen triggers no layout pass of its own. Without this
-        // nudge the pencil only turned up after leaving and reopening the app.
+        // Only nudge the UI when a new version was actually persisted.
         NotificationCenter.default.post(
             name: NSNotification.Name("MxMessageEditedRealtime"),
             object: nil,
@@ -1157,8 +1323,7 @@ class TLParser: NSObject {
             } else {
                 guard peerKeyFailureReports < 40 else { return }
                 peerKeyFailureReports += 1
-                let kind = node.map { String(describing: type(of: $0)) } ?? "?"
-                diag("node peer-key NOT FOUND on \(kind)")
+                mxLog(logDebug, catUI, "Node peer key missing")
             }
         }
     }
@@ -1598,7 +1763,7 @@ class TLParser: NSObject {
         // -layout, which runs often enough to bury the rest of the log.
         if !warnedUnresolvedOwnId {
             warnedUnresolvedOwnId = true
-            diag("own-id UNRESOLVED — waiting to learn it from a users vector")
+            mxLog(logDebug, catCore, "Own account state pending")
         }
         return nil
     }
@@ -1618,7 +1783,7 @@ class TLParser: NSObject {
             guard case let .user(data) = user else { continue }
             guard (Int(data.flags) & Int(1 << 10)) != 0 else { continue }
             UserDefaults.standard.set(data.id, forKey: "MxLastKnownUserId")
-            diag("own-id LEARNED \(data.id) from the self flag")
+            mxLog(logInfo, catCore, "Own account state resolved")
             return
         }
     }
@@ -2032,15 +2197,12 @@ class TLParser: NSObject {
     /// the one thing that decides whether the marker can be restored on a later
     /// load. Diagnostic only.
     private static func diagTTLMedia(_ kind: String, id: Int32, ttlSeconds: Int32?, flags: Int32) {
-        guard diagEnabled else { return }
-        var report = false
-        signatureQueue.sync {
-            if ttlMediaReports < 24 { ttlMediaReports += 1; report = true }
+        guard MxDebugLogShouldLog(logDebug, catAntiDelete) else { return }
+        signatureQueue.async {
+            guard ttlMediaReports < 24 else { return }
+            ttlMediaReports += 1
+            mxLog(logDebug, catAntiDelete, "TTL media detected", reason: kind)
         }
-        guard report else { return }
-        let known = selfDestructingMessageIds.contains(id)
-        diag("ttl-media: \(kind) id=\(id) ttl=\(ttlSeconds.map(String.init) ?? "nil") "
-             + "bit2=\((Int(flags) & (1 << 2)) != 0) alreadyKnown=\(known)")
     }
 
     private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32) -> Api.MessageMedia {
@@ -2282,8 +2444,7 @@ class TLParser: NSObject {
             : (data.message, data.entities)
 
         if shouldStripFlags {
-            diag("ttl: id=\(data.id) ttlPeriod=\(isDestructing) knownMedia=\(isMediaDestructing) "
-                 + "markerAdded=\(newMessageText != data.message)")
+            mxLog(logDebug, catAntiDelete, "TTL message handled", reason: isDestructing ? "ttl_period" : "media_ttl")
         }
 
         var newFlags = shouldStripFlags ? (data.flags & ~(1 << 25) & ~(1 << 5)) : data.flags
@@ -2366,13 +2527,11 @@ class TLParser: NSObject {
         // the edit as Telegram intended; the pencil badge is what surfaces the
         // versions that came before it.
         case let .updateEditMessage(data):
-            // Logged before the flag check: silence here otherwise cannot be
-            // told apart from "the update never arrived".
-            diag("updateEditMessage seen, antiEdit=\(isAntiEditEnabled)")
+            mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "enabled" : "disabled")
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateEditChannelMessage(data):
-            diag("updateEditChannelMessage seen, antiEdit=\(isAntiEditEnabled)")
+            mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "channel_enabled" : "channel_disabled")
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateDeleteMessages(data):
@@ -2431,14 +2590,7 @@ class TLParser: NSObject {
         guard kept != ids else { return nil }
 
         if antiRevoke && !keptIds.isEmpty {
-            let line = "DEL-PARSED peer=\(peer) ids=\(keptIds) zeroed=1\n"
-            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-                let u = docs.appendingPathComponent("mx_del_diag.txt")
-                let prev = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
-                var out = prev + line
-                if out.count > 2000 { out = String(out.suffix(2000)) }
-                try? out.write(to: u, atomically: true, encoding: .utf8)
-            }
+            mxLog(logInfo, catAntiDelete, "Deletion neutralized", count: Int64(keptIds.count))
             let saved = keptIds.map { NSNumber(value: $0) }
             DispatchQueue.main.async {
                 NotificationCenter.default.post(
@@ -2696,7 +2848,7 @@ class TLParser: NSObject {
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
                 let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
                 if p.changed || changedUpdates {
-                    diag("channelDifference patched — \(p.messages.count) message(s), \(otherUpdates.count) update(s)")
+                    mxLog(logDebug, catAntiDelete, "Channel difference patched", count: Int64(p.messages.count))
                     newResult = Api.updates.ChannelDifference.channelDifference(Api.updates.ChannelDifference.Cons_channelDifference(flags: data.flags, pts: data.pts, timeout: data.timeout, topics: data.topics, newMessages: p.messages, otherUpdates: otherUpdates, chats: p.chats, users: data.users))
                     modified = true
                 }
@@ -2705,7 +2857,7 @@ class TLParser: NSObject {
                 // update by update; it carries the tail of the history instead.
                 let p = patchMessageBatch(data.messages, chats: data.chats)
                 if p.changed {
-                    diag("channelDifferenceTooLong patched — \(p.messages.count) message(s)")
+                    mxLog(logDebug, catAntiDelete, "Channel difference long patched", count: Int64(p.messages.count))
                     newResult = Api.updates.ChannelDifference.channelDifferenceTooLong(Api.updates.ChannelDifference.Cons_channelDifferenceTooLong(flags: data.flags, timeout: data.timeout, topics: data.topics, dialog: data.dialog, messages: p.messages, chats: p.chats, users: data.users))
                     modified = true
                 }
@@ -3244,7 +3396,7 @@ class TLParser: NSObject {
         if let name = fileName, let upload = voiceUpload(forFileName: name) {
             // Video to Voice: we extracted this file ourselves, so we know both
             // how long it runs and what it looks like.
-            diag("v2v wire: \(name) -> voice, \(upload.duration)s")
+            mxLog(logInfo, catMedia, "VideoToVoice upload rewritten", count: Int64(upload.duration))
             newAttributes = [voiceAttribute(upload)]
         } else if UserDefaults.standard.bool(forKey: "MxSendAsVoice"),
                   let audio = existingAudio,
@@ -3253,7 +3405,7 @@ class TLParser: NSObject {
             // duration read from the file itself. Only the voice bit is added —
             // inventing a waveform for a file we never decoded would draw a
             // shape that has nothing to do with the sound.
-            diag("send-as-voice wire: \(audio.duration)s")
+            mxLog(logInfo, catMedia, "SendAsVoice upload rewritten", count: Int64(audio.duration))
             newAttributes = data.attributes.map { attribute in
                 guard case let .documentAttributeAudio(audioData) = attribute else { return attribute }
                 return Api.DocumentAttribute.documentAttributeAudio(

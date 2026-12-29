@@ -1218,6 +1218,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
     banner.tag = 998877;
     banner.peerId = peerId;
+    MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
     banner.username = username;
     banner.layer.cornerRadius = 16;
     banner.layer.masksToBounds = YES;
@@ -2277,6 +2278,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 
     badge.hidden = NO;
     [node.view bringSubviewToFront:badge];
+    MX_LOG_VERBOSE(MxLogCatUI, "Edit badge updated");
 }
 
 %hook ASDisplayNode
@@ -2458,6 +2460,11 @@ static Class mxChatControllerClass(void) {
                 [[NSUserDefaults standardUserDefaults] setInteger:[currId integerValue] forKey:@"MxLastKnownUserId"];
             }
         }
+        static dispatch_once_t chatOnce;
+        dispatch_once(&chatOnce, ^{
+            MxDebugLogSetModuleStatus("ChatScreen", YES, "attached");
+            MX_LOG_DEBUG(MxLogCatUI, "Chat controller attached");
+        });
     } @catch (NSException *e) {}
 }
 %end

@@ -1,5 +1,6 @@
 #import "Headers.h"
 #import "../MxSettingsHelpers.h"
+#import "../Logger/Logger.h"
 #import <objc/runtime.h>
 
 @interface LocationSelector ()
@@ -119,6 +120,7 @@
   CLLocationCoordinate2D coordinate = [self.mapView convertPoint:touchPoint
                                             toCoordinateFromView:self.mapView];
   if (!mxIsValidCoordinate(coordinate.latitude, coordinate.longitude)) {
+    MX_LOG_WARN(MxLogCatLocation, "Map tap rejected", "invalid_coord");
     return;
   }
 
@@ -126,8 +128,12 @@
   [self addPinAtCoordinate:coordinate withTitle:@"Selected Location"];
 
   // Save the selected location as doubles to UserDefaults
-  mxSaveFakeCoordinate([NSUserDefaults standardUserDefaults],
-                       coordinate.latitude, coordinate.longitude);
+  if (mxSaveFakeCoordinate([NSUserDefaults standardUserDefaults],
+                           coordinate.latitude, coordinate.longitude)) {
+    MX_LOG_INFO(MxLogCatLocation, "Fake location point saved");
+  } else {
+    MX_LOG_ERROR(MxLogCatLocation, "Fake location save failed", "invalid_coord");
+  }
 
   [[NSNotificationCenter defaultCenter]
       postNotificationName:@"MxLocationChanged"

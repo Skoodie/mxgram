@@ -34,7 +34,10 @@ static void mxRefreshFakeLocationCache(void) {
         // Perform defaults write outside sMxFakeLocLock to avoid re-entrant locking
         // if NSUserDefaultsDidChangeNotification fires synchronously on this thread.
         [defaults setBool:NO forKey:FAKE_LOCATION_ENABLED_KEY];
+        MX_LOG_WARN(MxLogCatLocation, "Fake location cleared", "missing_valid_coord");
     }
+    MX_LOG(MxLogLevelVerbose, MxLogCatLocation, "Fake location cache refreshed",
+           hasValidCoord ? "coord_valid" : "coord_missing", NULL, -1.0, effectiveEnabled ? 1 : 0, NULL);
 }
 
 static BOOL mxGetFakeCoordinate(double *outLat, double *outLon) {
@@ -296,5 +299,7 @@ static void initLocationHooks() {
     mxRefreshFakeLocationCache();
     %init(LocationHooks,
           DeviceLocationManager = objc_getClass("DeviceLocationManager.DeviceLocationManager"));
+    MxDebugLogSetModuleStatus("FakeLocation", YES, "LocationHooks initialized");
+    MX_LOG_INFO(MxLogCatHooks, "LocationHooks installed");
     [MxFakeLocationManager shared];
 }

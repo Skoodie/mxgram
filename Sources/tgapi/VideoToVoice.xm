@@ -87,8 +87,7 @@ static NSURL *mxNewOutputURL(NSString *baseName) {
                                   withIntermediateDirectories:YES
                                                    attributes:nil
                                                         error:&error]) {
-        mxDiag("v2v: cannot create output dir — %{public}s",
-                 error.localizedDescription.UTF8String ?: "unknown");
+        MX_LOG_ERROR(MxLogCatMedia, "Voice output dir failed", "mkdir_failed");
         return nil;
     }
     NSString *stem = baseName.length ? [baseName stringByDeletingPathExtension] : @"voice";
@@ -115,8 +114,7 @@ static NSData *mxComputeWaveform(AVURLAsset *asset) {
     NSError *error = nil;
     AVAssetReader *reader = [[AVAssetReader alloc] initWithAsset:asset error:&error];
     if (!reader) {
-        mxDiag("v2v: waveform reader failed — %{public}s",
-                 error.localizedDescription.UTF8String ?: "unknown");
+        MX_LOG_WARN(MxLogCatMedia, "Waveform reader failed", "reader_init");
         return nil;
     }
 
@@ -185,7 +183,7 @@ static NSData *mxComputeWaveform(AVURLAsset *asset) {
 
     NSInteger windowCount = (NSInteger)(windows.length / sizeof(uint32_t));
     if (windowCount == 0) {
-        mxDiag("v2v: no audio frames read — no waveform");
+        MX_LOG_DEBUG(MxLogCatMedia, "Waveform empty no audio frames");
         return nil;
     }
 
@@ -211,7 +209,7 @@ static NSData *mxComputeWaveform(AVURLAsset *asset) {
         if (peaks[i] > loudest) loudest = peaks[i];
     }
     if (loudest == 0) {
-        mxDiag("v2v: track is silent — no waveform");
+        MX_LOG_DEBUG(MxLogCatMedia, "Waveform skipped silent track");
         return nil;
     }
 
@@ -231,7 +229,7 @@ static AVAsset *mxResolveAVAsset(NSDictionary *dict) {
     id asset = dict[@"asset"];
     if ([asset respondsToSelector:@selector(backingAsset)]) {
         if (NSThread.isMainThread) {
-            mxDiag("v2v: skipped synchronous PHAsset fetch on main thread");
+            MX_LOG_WARN(MxLogCatMedia, "PHAsset fetch skipped", "main_thread");
             return nil;
         }
         PHAsset *backing = [asset backingAsset];
@@ -297,7 +295,7 @@ static CMTimeRange mxTrimRange(id editingContext, id item, AVAsset *asset) {
 
     CMTime cmStart = CMTimeMakeWithSeconds(start, NSEC_PER_SEC);
     CMTime cmEnd = CMTimeMakeWithSeconds(end, NSEC_PER_SEC);
-    mxDiag("v2v: trim %.2f..%.2f", start, end);
+    MX_LOG_VERBOSE(MxLogCatMedia, "Video trim range applied");
     return CMTimeRangeFromTimeToTime(cmStart, cmEnd);
 }
 
@@ -305,11 +303,11 @@ static CMTimeRange mxTrimRange(id editingContext, id item, AVAsset *asset) {
 /// on any failure, including a video that has no audio at all.
 static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseName) {
     if (NSThread.isMainThread) {
-        mxDiag("v2v: skipped synchronous AVAsset export on main thread");
+        MX_LOG_WARN(MxLogCatMedia, "Export skipped", "main_thread");
         return nil;
     }
     if ([asset tracksWithMediaType:AVMediaTypeAudio].count == 0) {
-        mxDiag("v2v: source has no audio track");
+        MX_LOG_INFO(MxLogCatMedia, "Export skipped", "no_audio_track");
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_NO_AUDIO"]);
         return nil;
     }
@@ -321,7 +319,7 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
         [[AVAssetExportSession alloc] initWithAsset:asset
                                          presetName:AVAssetExportPresetAppleM4A];
     if (!session) {
-        mxDiag("v2v: AppleM4A preset unavailable for this asset");
+        MX_LOG_ERROR(MxLogCatMedia, "Export preset unavailable", "preset_missing");
         return nil;
     }
     session.outputURL = output;
@@ -329,6 +327,7 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
     session.timeRange = range;
 
     MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_EXTRACTING"]);
+    CFAbsoluteTime extractStart = CFAbsoluteTimeGetCurrent();
 
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [session exportAsynchronouslyWithCompletionHandler:^{
@@ -337,21 +336,19 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
     if (dispatch_semaphore_wait(
             done, dispatch_time(DISPATCH_TIME_NOW,
                                 (int64_t)(kMxExtractionTimeout * NSEC_PER_SEC))) != 0) {
-        mxDiag("v2v: export timed out");
+        MX_LOG_ERROR(MxLogCatMedia, "Export timed out", "timeout");
         [session cancelExport];
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_FAILED"]);
         return nil;
     }
 
     if (session.status != AVAssetExportSessionStatusCompleted) {
-        mxDiag("v2v: export failed status=%ld err=%{public}s",
-                 (long)session.status,
-                 session.error.localizedDescription.UTF8String ?: "none");
+        MX_LOG_ERROR(MxLogCatMedia, "Export failed", "export_error");
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_FAILED"]);
         return nil;
     }
 
-    mxDiag("v2v: extracted to %{public}s", output.path.UTF8String);
+    double extractMs = (CFAbsoluteTimeGetCurrent() - extractStart) * 1000.0;
 
     // Measure the file that was actually written, not the source: the trim has
     // been applied by now, so this is the duration and the shape the recipient
@@ -363,9 +360,9 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
     [TLParser registerVoiceUploadWithFileName:output.lastPathComponent
                                      duration:duration
                                      waveform:waveform];
-    mxDiag("v2v: registered %{public}s duration=%ld waveform=%ld bars",
-             output.lastPathComponent.UTF8String, (long)duration,
-             (long)waveform.length);
+    if (MxDebugLogShouldLog(MxLogLevelInfo, MxLogCatMedia)) {
+        MxDebugLogEvent(MxLogLevelInfo, MxLogCatMedia, "VideoToVoice extracted", NULL, NULL, extractMs, (int64_t)duration, NULL);
+    }
 
     MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_SUCCESS"]);
     return output;
@@ -385,7 +382,7 @@ static NSDictionary *mxRewriteToVoice(id anyDict, id editingContext) {
 
     AVAsset *asset = mxResolveAVAsset(dict);
     if (!asset) {
-        mxDiag("v2v: could not resolve AVAsset for type=%{public}s", type.UTF8String);
+        MX_LOG_WARN(MxLogCatMedia, "AVAsset unresolved", "asset_missing");
         return nil;
     }
 
@@ -495,7 +492,7 @@ static void mxStyleVoiceButton(UIButton *button, BOOL enabled) {
     [defaults setBool:enabled forKey:kVideoToVoice];
     atomic_store(&sMxVideoToVoiceEnabled, enabled);
     mxStyleVoiceButton(sender, enabled);
-    mxDiag("v2v: preview toggle -> %d", enabled);
+    MX_LOG(MxLogLevelInfo, MxLogCatMedia, "VideoToVoice preview toggled", NULL, NULL, -1.0, enabled ? 1 : 0, NULL);
 
     MxShowToast([MxLocalization localizedStringForKey:
         enabled ? @"VIDEO_TO_VOICE_ON_TOAST" : @"VIDEO_TO_VOICE_OFF_TOAST"]);
@@ -608,9 +605,7 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
         lastFrame = button.frame;
         UIEdgeInsets viewSafe = interfaceView.safeAreaInsets;
         UIEdgeInsets winSafe = interfaceView.window.safeAreaInsets;
-        mxDiag("v2v: button at %.0f,%.0f — viewSafeTop=%.0f windowSafeTop=%.0f",
-                 button.frame.origin.x, button.frame.origin.y,
-                 viewSafe.top, winSafe.top);
+        MX_LOG_VERBOSE(MxLogCatUI, "V2V preview button positioned");
     }
 #endif
 }
@@ -669,7 +664,7 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
             @try {
                 rewritten = mxRewriteToVoice(dict, editingContext);
             } @catch (NSException *e) {
-                mxDiag("v2v: rewrite threw — %{public}s", e.reason.UTF8String ?: "?");
+                MX_LOG_ERROR(MxLogCatMedia, "VideoToVoice rewrite exception", "ns_exception");
             }
             return descriptionGenerator(rewritten ?: dict, caption, hash, uniqueId);
         };
@@ -706,12 +701,13 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
 
     Class cls = objc_getClass("TGMediaAssetsController");
     if (!cls) {
-        mxDiag("v2v: TGMediaAssetsController absent — feature inert in this app");
+        MxDebugLogSetModuleStatus("VideoToVoice", NO, "TGMediaAssetsController missing");
+        MX_LOG_WARN(MxLogCatHooks, "VideoToVoice inactive", "class_missing");
         return;
     }
 
     if (!objc_getClass("TGMediaPickerGalleryInterfaceView")) {
-        mxDiag("v2v: TGMediaPickerGalleryInterfaceView absent — no preview button");
+        MX_LOG_WARN(MxLogCatHooks, "V2V preview button unavailable", "class_missing");
     }
 
 #if MX_DIAG
@@ -722,13 +718,14 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
         NSString *name = NSStringFromSelector(method_getName(methods[i]));
         if (![name hasPrefix:@"resultSignalsForSelectionContext:"]) continue;
         matched = YES;
-        mxDiag("v2v: found %{public}s", name.UTF8String);
     }
     free(methods);
     if (!matched) {
-        mxDiag("v2v: no resultSignalsForSelectionContext: on TGMediaAssetsController");
+        MX_LOG_WARN(MxLogCatHooks, "V2V selector missing", "selector_missing");
     }
 #endif
 
     %init(VideoToVoiceHooks);
+    MxDebugLogSetModuleStatus("VideoToVoice", YES, "initialized");
+    MX_LOG_INFO(MxLogCatHooks, "VideoToVoice installed");
 }

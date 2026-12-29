@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "Logger/Logger.h"
 
 @interface MxLSBundleProxy : NSObject
 @property (nonatomic, readonly) NSDictionary *entitlements;
@@ -47,20 +48,23 @@ static NSString *mxEntitledAppGroup(void) {
     return group;
 }
 
-static NSString *mxEntDiagSummary(void) {
-    NSDictionary *ent = mxCurrentEntitlements();
-    NSArray *groups = ent[@"com.apple.security.application-groups"];
-    NSArray *kc = ent[@"keychain-access-groups"];
-    NSString *bid = NSBundle.mainBundle.bundleIdentifier ?: @"?";
-    NSString *gStr = [groups isKindOfClass:[NSArray class]] ? [groups componentsJoinedByString:@","] : @"none";
-    NSString *kStr = [kc isKindOfClass:[NSArray class]] ? [kc componentsJoinedByString:@","] : @"none";
+// Anonymized status summary only: never logs real App Group IDs, keychain IDs,
+// bundle identifiers, or container UUID paths.
+static NSString *mxSanitizedStatusSummary(NSString *event, BOOL hasGroup, BOOL usedFallback, BOOL urlOk) {
     BOOL isEx = [NSBundle.mainBundle.bundlePath hasSuffix:@".appex"];
-    return [NSString stringWithFormat:@"ex=%d bid=%@ chosen=%@ groups=[%@] kc=[%@]",
-            isEx, bid, mxEntitledAppGroup() ?: @"nil", gStr, kStr];
+    return [NSString stringWithFormat:@"event=%@ ex=%d hasGroup=%d fallback=%d urlOk=%d",
+            event ?: @"EVT", isEx ? 1 : 0, hasGroup ? 1 : 0, usedFallback ? 1 : 0, urlOk ? 1 : 0];
 }
 
-static void mxWriteDiagToURL(NSString *line, NSURL *fileURL) {
-    if (!fileURL || !line.length) return;
+static BOOL mxShouldWriteAppGroupDiag(BOOL isEx) {
+    if (isEx) {
+        return [[NSUserDefaults standardUserDefaults] boolForKey:@"MxDiagSessionEnabled"];
+    }
+    return MxDebugLogShouldLog(MxLogLevelInfo, MxLogCatNotifications);
+}
+
+static void mxWriteDiagToURL(NSString *line, NSURL *fileURL, BOOL isEx) {
+    if (!fileURL || !line.length || !mxShouldWriteAppGroupDiag(isEx)) return;
     static NSMutableSet *seen = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{ seen = [NSMutableSet set]; });
@@ -70,7 +74,7 @@ static void mxWriteDiagToURL(NSString *line, NSURL *fileURL) {
     }
     NSString *prev = [NSString stringWithContentsOfURL:fileURL encoding:NSUTF8StringEncoding error:nil] ?: @"";
     NSString *out = [prev stringByAppendingFormat:@"%@\n", line];
-    if (out.length > 2000) out = [out substringFromIndex:out.length - 2000];
+    if (out.length > 1000) out = [out substringFromIndex:out.length - 1000];
     [out writeToURL:fileURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
@@ -83,12 +87,11 @@ static void mxWriteDiagToURL(NSString *line, NSURL *fileURL) {
     BOOL isEx = [NSBundle.mainBundle.bundlePath hasSuffix:@".appex"];
     NSString *fallback = mxEntitledAppGroup();
     if (url) {
-        if (isEx && fallback.length > 0) {
+        if (isEx && fallback.length > 0 && mxShouldWriteAppGroupDiag(YES)) {
             NSURL *diagURL = %orig(fallback);
             if (diagURL) {
-                mxWriteDiagToURL([NSString stringWithFormat:@"OK %@ asked=%@ -> %@",
-                                  mxEntDiagSummary(), groupIdentifier, url.lastPathComponent],
-                                 [diagURL URLByAppendingPathComponent:@"mx_nse_diag.txt"]);
+                mxWriteDiagToURL(mxSanitizedStatusSummary(@"OK", YES, NO, YES),
+                                 [diagURL URLByAppendingPathComponent:@"mx_nse_diag.txt"], YES);
             }
         }
         return url;
@@ -96,20 +99,19 @@ static void mxWriteDiagToURL(NSString *line, NSURL *fileURL) {
 
     if (fallback.length > 0 && ![fallback isEqualToString:groupIdentifier]) {
         NSURL *fbURL = %orig(fallback);
-        NSString *msg = [NSString stringWithFormat:@"FB %@ asked=%@ -> %@(%@)",
-                         mxEntDiagSummary(), groupIdentifier, fallback, fbURL ? fbURL.lastPathComponent : @"nil"];
+        NSString *msg = mxSanitizedStatusSummary(@"FB", YES, YES, fbURL != nil);
         if (isEx && fbURL) {
-            mxWriteDiagToURL(msg, [fbURL URLByAppendingPathComponent:@"mx_nse_diag.txt"]);
+            mxWriteDiagToURL(msg, [fbURL URLByAppendingPathComponent:@"mx_nse_diag.txt"], YES);
         } else if (!isEx) {
             NSURL *appDoc = [[NSURL fileURLWithPath:NSHomeDirectory()] URLByAppendingPathComponent:@"Documents/mx_ag_diag.txt"];
-            mxWriteDiagToURL(msg, appDoc);
+            mxWriteDiagToURL(msg, appDoc, NO);
         }
         return fbURL;
     }
 
     if (!isEx) {
         NSURL *appDoc = [[NSURL fileURLWithPath:NSHomeDirectory()] URLByAppendingPathComponent:@"Documents/mx_ag_diag.txt"];
-        mxWriteDiagToURL([NSString stringWithFormat:@"NIL %@ asked=%@", mxEntDiagSummary(), groupIdentifier], appDoc);
+        mxWriteDiagToURL(mxSanitizedStatusSummary(@"NIL", fallback.length > 0, NO, NO), appDoc, NO);
     }
     return nil;
 }
@@ -142,13 +144,23 @@ static void mxWriteDiagToURL(NSString *line, NSURL *fileURL) {
     if (entGroup.length > 0) {
         %init(SideloadAppGroupHooks);
         NSURL *gURL = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:entGroup];
+        if (!isEx) {
+            MxDebugLogSetModuleStatus("AppGroup", gURL != nil, gURL ? "accessible" : "container_nil");
+            MX_LOG(gURL ? MxLogLevelInfo : MxLogLevelWarning,
+                   MxLogCatNotifications,
+                   "AppGroup checked",
+                   gURL ? "accessible" : "container_nil",
+                   NULL, -1.0, INT64_MIN, NULL);
+        }
         if (isEx && gURL) {
-            mxWriteDiagToURL([NSString stringWithFormat:@"CTOR %@", mxEntDiagSummary()],
-                             [gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"]);
+            mxWriteDiagToURL(mxSanitizedStatusSummary(@"CTOR", YES, NO, YES),
+                             [gURL URLByAppendingPathComponent:@"mx_nse_diag.txt"], YES);
         } else if (!isEx) {
             NSURL *appDoc = [[NSURL fileURLWithPath:NSHomeDirectory()] URLByAppendingPathComponent:@"Documents/mx_ag_diag.txt"];
-            mxWriteDiagToURL([NSString stringWithFormat:@"CTOR %@ gURL=%@",
-                              mxEntDiagSummary(), gURL ? gURL.lastPathComponent : @"nil"], appDoc);
+            mxWriteDiagToURL(mxSanitizedStatusSummary(@"CTOR", YES, NO, gURL != nil), appDoc, NO);
         }
+    } else if (!isEx) {
+        MxDebugLogSetModuleStatus("AppGroup", NO, "no_entitlement");
+        MX_LOG_WARN(MxLogCatNotifications, "AppGroup unavailable", "no_entitlement");
     }
 }

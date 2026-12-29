@@ -8,8 +8,9 @@
 static atomic_long sMxDownloadBoostLevel = 0;
 
 static void mxRefreshDownloadBoostPref(void) {
-    atomic_store(&sMxDownloadBoostLevel,
-                 (long)[[NSUserDefaults standardUserDefaults] integerForKey:kDownloadSpeedBoost]);
+    long level = (long)[[NSUserDefaults standardUserDefaults] integerForKey:kDownloadSpeedBoost];
+    atomic_store(&sMxDownloadBoostLevel, level);
+    MX_LOG(MxLogLevelDebug, MxLogCatDownload, "Download boost level updated", NULL, NULL, -1.0, (int64_t)level, NULL);
 }
 
 // ============================================================
@@ -81,14 +82,15 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
             strstr(name, "FetchImpl") &&
             strstr(name, "FetchingState")) {
             target = classes[i];
-            customLog2(@"[Mx] Found FetchingState class: %s", name);
+            MX_LOG_DEBUG(MxLogCatDownload, "FetchingState class found");
             break;
         }
     }
     free(classes);
 
     if (!target) {
-        customLog2(@"[Mx] FetchingState class not found — boost unavailable");
+        MxDebugLogSetModuleStatus("DownloadBoost", NO, "FetchingState missing");
+        MX_LOG_WARN(MxLogCatDownload, "Download boost unavailable", "class_missing");
         return;
     }
 
@@ -103,7 +105,7 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
         for (unsigned int j = 0; j < methodCount; j++) {
             if (method_getNumberOfArguments(methods[j]) == 10) { // self + cmd + 8 params
                 m = methods[j];
-                customLog2(@"[Mx] Found init by arg count: %s", sel_getName(method_getName(m)));
+                MX_LOG_DEBUG(MxLogCatDownload, "FetchingState init matched by arity");
                 break;
             }
         }
@@ -111,7 +113,8 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
     }
 
     if (!m) {
-        customLog2(@"[Mx] FetchingState init not found");
+        MxDebugLogSetModuleStatus("DownloadBoost", NO, "init selector missing");
+        MX_LOG_WARN(MxLogCatDownload, "Download boost unavailable", "selector_missing");
         return;
     }
 
@@ -128,7 +131,8 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
     });
     originalFetchingStateInit = (FetchingStateInitIMP)method_getImplementation(m);
     method_setImplementation(m, (IMP)boostedFetchingStateInit);
-    customLog2(@"[Mx] Download boost installed on %s", class_getName(target));
+    MxDebugLogSetModuleStatus("DownloadBoost", YES, "installed");
+    MX_LOG_INFO(MxLogCatDownload, "Download boost installed");
 }
 
 @end

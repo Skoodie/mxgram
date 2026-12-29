@@ -57,7 +57,7 @@ NSData *boolFalse() {
 void handleOnlineStatus(MTRequest *request, NSData *payload) {
 	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 	if (![defaults boolForKey:kGhostModeEnabled]) {
-		mxDiag("updateStatus IGNORED — Ghost Mode is off");
+		MX_LOG_VERBOSE(MxLogCatGhost, "Online status ignored");
 		return;
 	}
 
@@ -72,12 +72,11 @@ void handleOnlineStatus(MTRequest *request, NSData *payload) {
 	// announcing that it just came online.
 	BOOL goingOnline = (isOffline == 3162085175);
 
-	mxDiag("updateStatus raw=0x%08X goingOnline=%d hideEnabled=%d len=%lu",
-	         isOffline, goingOnline, wantsHidden, (unsigned long)payload.length);
-
 	if (goingOnline && wantsHidden) {
 		request.fakeData = boolTrue();
-		mxDiag("updateStatus BLOCKED");
+		MX_LOG_INFO(MxLogCatGhost, "Online status blocked");
+	} else {
+		MX_LOG_VERBOSE(MxLogCatGhost, "Online status passed");
 	}
 }
 
@@ -174,7 +173,7 @@ void read_Input_Peer(NSData *data, int *offset, int64_t *outUserId) {
 static BOOL isGhostException(int64_t userId) {
 	BOOL hit = userId != 0 && [MxGhostExceptions containsPeerId:userId];
 	if (hit) {
-		mxDiag("ghost-exception HIT peer=%lld — letting real activity through", userId);
+		MX_LOG_DEBUG(MxLogCatGhost, "Ghost exception matched");
 	}
 	return hit;
 }
@@ -194,7 +193,7 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 	int64_t peerUserId = 0;
 	read_Input_Peer(payload, &offset, &peerUserId); // Read Peer
 
-	mxDiag("setTyping peer=%lld", peerUserId);
+	MX_LOG_VERBOSE(MxLogCatGhost, "Typing action evaluated");
 
 	// Ghost Exception: this peer keeps seeing your real typing indicators.
 	if (isGhostException(peerUserId)) return;
@@ -311,6 +310,7 @@ void mxClearAllPendingReadReceipts(void) {
 		sPendingGeneration++;
 		[sPendingReadsByContext removeAllObjects];
 	}
+	MX_LOG_INFO(MxLogCatReadOnReply, "Pending reads cleared");
 }
 
 static void mxSavePendingRead(id accountContext,
@@ -331,6 +331,7 @@ static void mxSavePendingRead(id accountContext,
 		NSNumber *peerKey = @(peerUserId);
 		MxPendingRead *existing = perPeer[peerKey];
 		if (existing && maxId > 0 && existing.maxId >= maxId) {
+			MX_LOG_VERBOSE(MxLogCatReadOnReply, "Pending read kept existing");
 			return;
 		}
 		MxPendingRead *pending = [MxPendingRead new];
@@ -344,6 +345,7 @@ static void mxSavePendingRead(id accountContext,
 		pending.service = service;
 		perPeer[peerKey] = pending;
 	}
+	MX_LOG_DEBUG(MxLogCatReadOnReply, "Pending read saved");
 }
 
 static MxPendingRead *mxPeekPendingRead(id accountContext, int64_t peerUserId) {
@@ -365,6 +367,7 @@ static BOOL mxClaimPendingReadForReplay(id accountContext,
 	id keyCtx = accountContext ?: mxFallbackContext();
 	@synchronized(sPendingLock) {
 		if (captured.replayed || captured.generation != sPendingGeneration) {
+			MX_LOG_DEBUG(MxLogCatReadOnReply, "Pending replay skipped");
 			return NO;
 		}
 		captured.replayed = YES;
@@ -399,6 +402,7 @@ static void mxReplayPendingRead(MxPendingRead *pending, id accountContext) {
 	replayReq.completed = ^(__unused id r, __unused MTRequestResponseInfo *i, __unused MTRpcError *e) {};
 	mxAllowReadReceiptRequest(replayReq);
 	[service addRequest:replayReq];
+	MX_LOG_INFO(MxLogCatReadOnReply, "Pending read replayed");
 }
 
 void mxMarkPeerReplied(NSData *payload) {
@@ -458,12 +462,16 @@ void mxWrapReplyRequest(MTRequest *request, id accountContext, MTRequestMessageS
 		BOOL hadContext = (accountContext != nil);
 		__weak id weakContext = accountContext;
 		request.completed = ^(id boxedResponse, MTRequestResponseInfo *info, MTRpcError *error) {
-			if (!error && [[NSUserDefaults standardUserDefaults] boolForKey:kReadOnReply] && capturedPending) {
+			if (error) {
+				MX_LOG_WARN(MxLogCatReadOnReply, "Reply failed", "rpc_error");
+			} else if ([[NSUserDefaults standardUserDefaults] boolForKey:kReadOnReply] && capturedPending) {
 				id ctx = weakContext;
 				if (!hadContext || ctx != nil) {
 					if (mxClaimPendingReadForReplay(ctx, peerUserId, capturedPending)) {
 						mxReplayPendingRead(capturedPending, ctx);
 					}
+				} else {
+					MX_LOG_DEBUG(MxLogCatReadOnReply, "Reply context released");
 				}
 			}
 			if (origCompleted) {
@@ -512,12 +520,13 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountCon
 		BOOL readOnReplyApplies = readOnReply && (peerUserId != 0);
 		if (!hideRead && !readOnReplyApplies) {
 			objc_setAssociatedObject(request, kMxReadReceiptDecisionKey, @(kMxReadDecisionAllow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			MX_LOG_VERBOSE(MxLogCatGhost, "Read receipt allowed");
 			return;
 		}
 
-		mxDiag("readHistory peer=%lld maxId=%d", peerUserId, maxId);
 		if (isGhostException(peerUserId)) {
 			objc_setAssociatedObject(request, kMxReadReceiptDecisionKey, @(kMxReadDecisionAllow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			MX_LOG_DEBUG(MxLogCatGhost, "Read receipt exception allow");
 			return;
 		}
 
@@ -527,6 +536,7 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountCon
 
 		request.fakeData = mxAffectedMessagesEmpty();
 		objc_setAssociatedObject(request, kMxReadReceiptDecisionKey, @(kMxReadDecisionBlock), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		MX_LOG_DEBUG(MxLogCatGhost, readOnReplyApplies ? "Read receipt held pending" : "Read receipt blocked");
 	}
 }
 

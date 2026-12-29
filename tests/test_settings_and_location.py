@@ -237,6 +237,7 @@ class TestSettingsAndLocation(unittest.TestCase):
     def test_sensitive_keys_excluded_from_export_schema(self):
         forbidden = {
             "MxEditHistoryByPeer",
+            "MxEditLastDateByPeer",
             "MxEditHistory",
             "MxEditHistoryPeers",
             "MxDeletedMessagesLog",
@@ -360,6 +361,7 @@ class TestSettingsAndLocation(unittest.TestCase):
     def test_reset_preserves_histories_migration_language_and_non_mx_keys(self):
         must_keep = {
             "MxEditHistoryByPeer",
+            "MxEditLastDateByPeer",
             "MxEditHistory",
             "MxEditHistoryPeers",
             "MxDeletedMessagesLog",

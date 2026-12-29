@@ -1,5 +1,6 @@
 #import "GhostExceptions.h"
 #import "Constants.h"
+#import "Logger/Logger.h"
 
 NSString *const kMxGhostExceptionId = @"id";
 NSString *const kMxGhostExceptionName = @"name";
@@ -116,6 +117,7 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
 
     persist();
   }
+  MX_LOG(MxLogLevelInfo, MxLogCatGhost, "Ghost exception updated", NULL, NULL, -1.0, (int64_t)sEntries.count, NULL);
 }
 
 + (void)removePeerId:(int64_t)peerId {
@@ -127,6 +129,7 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
     [sEntries removeObjectAtIndex:index];
     persist();
   }
+  MX_LOG(MxLogLevelInfo, MxLogCatGhost, "Ghost exception removed", NULL, NULL, -1.0, (int64_t)sEntries.count, NULL);
 }
 
 + (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId {
@@ -164,6 +167,7 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
     sIdCache = [NSSet set];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGhostExceptions];
   }
+  MX_LOG_INFO(MxLogCatGhost, "Ghost exceptions reset");
   dispatch_async(dispatch_get_main_queue(), ^{
     [[NSNotificationCenter defaultCenter]
         postNotificationName:kMxGhostExceptionsChangedNotification

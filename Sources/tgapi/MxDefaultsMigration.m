@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "Logger/Logger.h"
 
 // Carries settings across the rename from Lead to Mx.
 //
@@ -67,7 +68,10 @@ __attribute__((constructor(101))) static void MxMigrateDefaultsFromLead(void) {
     [defaults synchronize];
 
     if (moved > 0) {
+      MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Lead migration completed", NULL, NULL, -1.0, (int64_t)moved, NULL);
       NSLog(@"[Mx] migrated %lu setting(s) from Lead", (unsigned long)moved);
+    } else {
+      MX_LOG_DEBUG(MxLogCatSettings, "Lead migration completed no changes");
     }
   }
 }

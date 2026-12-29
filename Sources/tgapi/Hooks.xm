@@ -199,7 +199,7 @@ static inline BOOL mxNeedsResponsePatching(void) {
       functionID == kMessagesUploadMedia) {
     NSData *asVoice = [TLParser rewriteVoiceUpload:payload];
     if (asVoice) {
-      customLog2(@"[Mx] v2v: rewrote outgoing media as voice");
+      MX_LOG_INFO(MxLogCatMedia, "Outgoing media rewritten as voice");
       payload = asVoice;
     }
   }
@@ -334,7 +334,7 @@ static id mxContextForService(id service) {
         request.completed(result, info, nil);
       }
     } @catch (NSException *exception) {
-      customLog2(@"Exception in MTRequestMessageService hook: %@", exception);
+      MX_LOG_ERROR(MxLogCatHooks, "Service hook exception", "ns_exception");
     }
     return;
   }
@@ -549,7 +549,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 int32_t zero = 0;
                 memcpy(bytes + i + 12 + k * 4, &zero, 4);
                 modified = YES;
-                customLog2(@"[Mx] DEL-RAW id=%d peer=0 zeroed=1", origId);
+                MX_LOG_DEBUG(MxLogCatAntiDelete, "Raw deletion neutralized");
               } else if (antiSelfDestruct &&
                          [tlParser isMessageSelfDestructing:@(origId)]) {
                 if (!mData) {
@@ -606,7 +606,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 int32_t zero = 0;
                 memcpy(bytes + i + 20 + k * 4, &zero, 4);
                 modified = YES;
-                customLog2(@"[Mx] DEL-RAW id=%d peer=%lld zeroed=1", origId, channelPeer);
+                MX_LOG_DEBUG(MxLogCatAntiDelete, "Raw channel deletion neutralized");
               } else if (antiSelfDestruct &&
                          [tlParser isMessageSelfDestructing:@(origId)]) {
                 if (!mData) {
@@ -662,9 +662,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       NSData *modifiedData = neutralizePayload(
           data, antiRevoke, antiSelfDestruct);
       if (modifiedData) {
-        customLog2(@"[Mx] parseMessage: NEUTRALIZED (antiRevoke=%d "
-                   @"antiSelfDestruct=%d)",
-                   antiRevoke, antiSelfDestruct);
+        MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage neutralized");
         data = modifiedData;
         modified = YES;
       }
@@ -678,7 +676,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       NSData *strippedData =
           [NSClassFromString(@"TLParser") stripAntiSelfDestruct:uncompressed];
       if (strippedData) {
-        customLog2(@"[Mx] parseMessage: STRIPPED SELF-DESTRUCT");
+        MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage TTL stripped");
         data = strippedData;
         modified = YES;
       }
@@ -708,6 +706,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 mxRefreshHooksPrefs();
               }];
   %init(MainAppHooks);
+  MxDebugLogSetModuleStatus("Hooks", YES, "MainAppHooks initialized");
+  MX_LOG_INFO(MxLogCatCore, "Mx initialized");
+  MX_LOG_INFO(MxLogCatHooks, "MainAppHooks installed");
   // Load persisted deleted-message IDs from UserDefaults into memory on launch.
   [TLParser loadPersistedIds];
 }
