@@ -322,47 +322,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)sourceTabChanged {
   MxHapticLight();
   [self syncActiveSourceItems];
-
-  [[NSNotificationCenter defaultCenter] addObserver:self
-                                           selector:@selector(didChangeAccount:)
-                                               name:@"MxAccountDidChange"
-                                             object:nil];
-}
-
-- (void)dealloc {
-  [[NSNotificationCenter defaultCenter] removeObserver:self];
-}
-
-- (void)didChangeAccount:(NSNotification *)note {
-  if (!NSThread.isMainThread) {
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [weakSelf didChangeAccount:note];
-    });
-    return;
-  }
-  self.allItems = @[];
-  self.deletedItems = @[];
-  self.editedItems = @[];
-  self.profileItems = @[];
-  self.filteredItems = @[];
-  if (self.searchBar) {
-    self.searchBar.text = @"";
-  }
-  self.navigationItem.rightBarButtonItem = nil;
-  [self.tableView reloadData];
-  MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
-
-  int64_t nextAcc = [TLParser confirmedActiveAccountId];
-  if (nextAcc <= 0 && note.userInfo[@"accountId"]) {
-    nextAcc = [note.userInfo[@"accountId"] longLongValue];
-  }
-  self.scopedAccountId = nextAcc;
-  if (self.accountReloadHandler) {
-    self.accountReloadHandler(self);
-  }
-  [self syncActiveSourceItems];
-  MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
 }
 
 - (void)mxClearTapped {
