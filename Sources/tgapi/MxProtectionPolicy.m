@@ -14,6 +14,7 @@ typedef struct {
 @interface MxCachedAccountRule : NSObject
 @property (nonatomic, assign) BOOL antiDelete;
 @property (nonatomic, assign) BOOL antiEdit;
+@property (nonatomic, assign) BOOL hasExplicitFlags;
 @property (nonatomic, assign) MxChatProtectionMode chatMode;
 @property (nonatomic, strong) NSDictionary<NSString *, NSDictionary *> *peers;
 @end
@@ -71,6 +72,7 @@ static void mxReloadCacheLocked(NSUserDefaults *defaults) {
         NSDictionary *entry = accDict[k];
         if (![entry isKindOfClass:[NSDictionary class]]) continue;
         MxCachedAccountRule *rule = [[MxCachedAccountRule alloc] init];
+        rule.hasExplicitFlags = entry[@"hasExplicitFlags"] ? [entry[@"hasExplicitFlags"] boolValue] : NO;
         rule.antiDelete = entry[@"antiDelete"] ? [entry[@"antiDelete"] boolValue] : NO;
         rule.antiEdit = entry[@"antiEdit"] ? [entry[@"antiEdit"] boolValue] : NO;
         NSInteger cm = entry[@"chatMode"] ? [entry[@"chatMode"] integerValue] : MxChatProtectionModeAll;
@@ -128,6 +130,7 @@ static NSDictionary *mxSerializeLocked(void) {
     for (NSNumber *aid in sCachedAccounts) {
         MxCachedAccountRule *r = sCachedAccounts[aid];
         accountsOut[[NSString stringWithFormat:@"%lld", aid.longLongValue]] = @{
+            @"hasExplicitFlags": @(r.hasExplicitFlags),
             @"antiDelete": @(r.antiDelete),
             @"antiEdit": @(r.antiEdit),
             @"chatMode": @(r.chatMode),
@@ -188,6 +191,7 @@ static BOOL mxEvalRuleForFeature(MxAccountProtectionMode mode,
         MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedUnknown, 1);
         return NO;
     }
+    // Always respect explicit per-account OFF flags when set, even in All mode.
     if (mode == MxAccountProtectionModeSelected) {
         if (!rule) {
             // New/unconfigured account defaults to OFF in Selected mode.
@@ -199,16 +203,28 @@ static BOOL mxEvalRuleForFeature(MxAccountProtectionMode mode,
             MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedDisabled, 1);
             return NO;
         }
+    } else if (rule && rule.hasExplicitFlags) {
+        BOOL accFlag = isDelete ? rule.antiDelete : rule.antiEdit;
+        if (!accFlag) {
+            MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedDisabled, 1);
+            return NO;
+        }
     }
 
     if (rule) {
         if (rule.chatMode == MxChatProtectionModeOff) {
             MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedDisabled, 1);
+            if (!isNSE && MxDebugLogShouldLog(MxLogLevelDebug, MxLogCatCore)) {
+                MX_LOG_DEBUG(MxLogCatCore, "Chat protection disabled");
+            }
             return NO;
         }
         if (rule.chatMode == MxChatProtectionModeSelected) {
             if (peerId == 0) {
                 MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedUnknown, 1);
+                if (!isNSE && MxDebugLogShouldLog(MxLogLevelDebug, MxLogCatCore)) {
+                    MX_LOG_DEBUG(MxLogCatCore, "Unknown peer rejected");
+                }
                 return NO;
             }
             NSString *pk = MxProtectionPeerNamespaceKey(peerId);
@@ -224,16 +240,21 @@ static BOOL mxEvalRuleForFeature(MxAccountProtectionMode mode,
                 MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedDisabled, 1);
                 return NO;
             }
-        } else if (rule.chatMode == MxChatProtectionModeAllExcept) {
-            if (peerId != 0) {
+        } else if (rule.chatMode == MxChatProtectionModeAllExcept || rule.chatMode == MxChatProtectionModeAll) {
+            // In BOTH All and AllExcept modes, respect explicit per-peer overrides
+            // (so the shield button "Disable for this chat" works immediately!).
+            if (peerId != 0 && rule.peers.count > 0) {
                 NSString *pk = MxProtectionPeerNamespaceKey(peerId);
                 NSDictionary *pr = rule.peers[pk];
                 if ([pr isKindOfClass:[NSDictionary class]]) {
                     BOOL peerFlag = isDelete
-                        ? (pr[@"antiDelete"] ? [pr[@"antiDelete"] boolValue] : NO)
-                        : (pr[@"antiEdit"] ? [pr[@"antiEdit"] boolValue] : NO);
+                        ? (pr[@"antiDelete"] ? [pr[@"antiDelete"] boolValue] : YES)
+                        : (pr[@"antiEdit"] ? [pr[@"antiEdit"] boolValue] : YES);
                     if (!peerFlag) {
                         MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedDisabled, 1);
+                        if (!isNSE && MxDebugLogShouldLog(MxLogLevelDebug, MxLogCatCore)) {
+                            MX_LOG_DEBUG(MxLogCatCore, isDelete ? "Delete skipped by chat policy" : "Edit skipped by chat policy");
+                        }
                         return NO;
                     }
                 }
@@ -286,6 +307,7 @@ static BOOL mxEvalFromDefaults(NSUserDefaults *defaults, int64_t accountId, int6
         NSDictionary *entry = raw[@"accounts"][[NSString stringWithFormat:@"%lld", accountId]];
         if ([entry isKindOfClass:[NSDictionary class]]) {
             rule = [[MxCachedAccountRule alloc] init];
+            rule.hasExplicitFlags = entry[@"hasExplicitFlags"] ? [entry[@"hasExplicitFlags"] boolValue] : NO;
             rule.antiDelete = entry[@"antiDelete"] ? [entry[@"antiDelete"] boolValue] : NO;
             rule.antiEdit = entry[@"antiEdit"] ? [entry[@"antiEdit"] boolValue] : NO;
             rule.chatMode = entry[@"chatMode"] ? (MxChatProtectionMode)[entry[@"chatMode"] integerValue] : MxChatProtectionModeAll;
@@ -340,7 +362,10 @@ void MxProtectionSetMode(MxAccountProtectionMode mode) {
     mxEnsureLoadedLocked();
     sCachedMode = mode;
     mxPersistLocked();
+    MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
     os_unfair_lock_unlock(&sPolicyLock);
+    MX_LOG_INFO(MxLogCatCore, "Protection rule updated");
+    MX_LOG_DEBUG(MxLogCatCore, "Protection cache reloaded");
     MxProtectionSyncToSharedGroup();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
 }
@@ -369,10 +394,14 @@ void MxProtectionSetAccountFlags(int64_t accountId, BOOL antiDelete, BOOL antiEd
         r.peers = @{};
         sCachedAccounts[@(accountId)] = r;
     }
+    r.hasExplicitFlags = YES;
     r.antiDelete = antiDelete;
     r.antiEdit = antiEdit;
     mxPersistLocked();
+    MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
     os_unfair_lock_unlock(&sPolicyLock);
+    MX_LOG_INFO(MxLogCatCore, "Protection rule updated");
+    MX_LOG_DEBUG(MxLogCatCore, "Protection cache reloaded");
     MxProtectionSyncToSharedGroup();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
 }
@@ -396,7 +425,10 @@ void MxProtectionSetAccountChatMode(int64_t accountId, MxChatProtectionMode chat
     }
     r.chatMode = chatMode;
     mxPersistLocked();
+    MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
     os_unfair_lock_unlock(&sPolicyLock);
+    MX_LOG_INFO(MxLogCatCore, "Protection rule updated");
+    MX_LOG_DEBUG(MxLogCatCore, "Protection cache reloaded");
     MxProtectionSyncToSharedGroup();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
 }
@@ -437,7 +469,10 @@ void MxProtectionSetPeerRule(int64_t accountId, int64_t peerId, BOOL antiDelete,
     };
     r.peers = [mp copy];
     mxPersistLocked();
+    MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
     os_unfair_lock_unlock(&sPolicyLock);
+    MX_LOG_INFO(MxLogCatCore, "Protection rule updated");
+    MX_LOG_DEBUG(MxLogCatCore, "Protection cache reloaded");
     MxProtectionSyncToSharedGroup();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
 }
@@ -453,8 +488,11 @@ void MxProtectionRemovePeerRule(int64_t accountId, int64_t peerId) {
         [mp removeObjectForKey:pk];
         r.peers = [mp copy];
         mxPersistLocked();
+        MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
     }
     os_unfair_lock_unlock(&sPolicyLock);
+    MX_LOG_INFO(MxLogCatCore, "Protection rule updated");
+    MX_LOG_DEBUG(MxLogCatCore, "Protection cache reloaded");
     MxProtectionSyncToSharedGroup();
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
 }

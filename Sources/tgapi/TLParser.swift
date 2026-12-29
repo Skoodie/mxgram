@@ -483,7 +483,18 @@ class TLParser: NSObject {
         }
         if !MxProtectionShouldProtectDelete(ownId, resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "protection_disabled")
+            mxLog(logDebug, catUI, "Banner suppressed by chat policy")
             return
+        }
+        // Track whether this deleted message previously had edit history (Bug #4 telemetry).
+        let hadEditHistory: Bool = (resolvedPeer != 0) && editQueue.sync {
+            _editHistory[EditKey(accountId: ownId, peer: resolvedPeer, id: id)] != nil
+        }
+        if hadEditHistory {
+            mxLog(logDebug, catAntiDelete, "Edited message deletion received")
+            if cachedText != nil {
+                mxLog(logDebug, catAntiDelete, "Edited message snapshot found", reason: textSource)
+            }
         }
         let nseEnabled = UserDefaults.standard.bool(forKey: "MxBackgroundNotificationCache")
         let isPending = (cachedText == nil)
@@ -555,15 +566,37 @@ class TLParser: NSObject {
             "timestampSource": "deletion"
         ]
         var inserted = false
+        var dupReason: String?
         deletedQueue.sync(flags: .barrier) {
-            let isDup = _deletedLogCache.prefix(20).contains { existing in
+            let isCloudScope = (resolvedPeer > -1_000_000_000_000)
+            for idx in 0..<min(_deletedLogCache.count, 40) {
+                let existing = _deletedLogCache[idx]
                 let exAcc = (existing["accountId"] as? NSNumber)?.int64Value ?? 0
                 let exId = (existing["id"] as? NSNumber)?.int32Value ?? 0
                 let exPeer = (existing["peer"] as? NSNumber)?.int64Value ?? 0
                 let exTs = (existing["ts"] as? NSNumber)?.doubleValue ?? 0
-                return exAcc == ownId && exId == id && exPeer == resolvedPeer && (now - exTs) < 30.0
+                let exStatus = (existing["status"] as? String) ?? ""
+                guard exAcc == ownId && exId == id && (now - exTs) < 30.0 else { continue }
+
+                if exPeer == resolvedPeer {
+                    dupReason = "exact_match"
+                    return
+                }
+                // Bug #3 fix: cloud-scope (private/basic group) IDs are unique per account.
+                // Never create a second pending entry when a resolved entry already exists.
+                if isCloudScope && exPeer > -1_000_000_000_000 {
+                    if resolvedPeer == 0 && exStatus == "resolved" {
+                        dupReason = "pending_over_resolved"
+                        return
+                    }
+                    if exPeer == 0 && !isPending && exStatus != "resolved" {
+                        _deletedLogCache[idx] = entry
+                        mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                        dupReason = "upgraded_pending"
+                        return
+                    }
+                }
             }
-            guard !isDup else { return }
             _deletedLogCache.insert(entry, at: 0)
             if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
@@ -579,8 +612,14 @@ class TLParser: NSObject {
                 )
             }
         } else {
+            if dupReason == "pending_over_resolved" {
+                mxLog(logDebug, catAntiDelete, "Pending duplicate prevented")
+                mxLog(logDebug, catAntiDelete, "Resolved entry preserved")
+            } else {
+                mxLog(logDebug, catAntiDelete, "Duplicate deletion prevented", reason: dupReason ?? "same_account_peer_msg")
+            }
             mxLog(logDebug, catAntiDelete, "Deletion deduped")
-            mxCorrLog(logDebug, catAntiDelete, "Duplicate prevented", reason: "same_account_peer_msg",
+            mxCorrLog(logDebug, catAntiDelete, "Duplicate prevented", reason: dupReason ?? "same_account_peer_msg",
                       accountResolved: ownId > 0, namespaceResolved: ownId > 0, accountMatches: ownId > 0,
                       peerResolved: resolvedPeer != 0, peerMatches: resolvedPeer != 0, messageMatches: true,
                       snapshotAvailable: !isPending, notificationPreviewAvailable: textSource == "notification",
@@ -1917,6 +1956,10 @@ class TLParser: NSObject {
     private static func recordOriginalText(_ text: String, forId id: Int32, peer: Int64, accountId: Int64 = 0) {
         guard id != 0, peer != 0, !text.isEmpty else { return }
         let acc = accountId > 0 ? accountId : currentAccountId()
+        guard MxProtectionShouldProtectEdit(acc, peer) else {
+            mxLog(logDebug, catAntiEdit, "Edit skipped by chat policy", reason: "record_original")
+            return
+        }
         let key = EditKey(accountId: acc, peer: peer, id: id)
         var recorded = false
         editQueue.sync(flags: .barrier) {
@@ -1951,6 +1994,10 @@ class TLParser: NSObject {
 
     private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String, accountId: Int64 = 0) {
         let acc = accountId > 0 ? accountId : currentAccountId()
+        guard MxProtectionShouldProtectEdit(acc, peer) else {
+            mxLog(logDebug, catAntiEdit, "Edit skipped by chat policy", reason: "record_edit_log")
+            return
+        }
         let info = cachedPeerInfo(forId: NSNumber(value: peer))
         let baseName = info?["name"] ?? "ID \(peer)"
         let uname = info?["username"] ?? ""
@@ -2098,15 +2145,24 @@ class TLParser: NSObject {
     /// missing them meant Anti-Edit never recorded anything in the very case it
     /// exists for. `out` sits at flags bit 1 in every one of these forms.
     private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64) {
-        if UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-           UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") {
-            cacheMessageSnapshot(id: id, peer: peer, text: text)
+        let acc = currentAccountId()
+        let allowCache = MxProtectionShouldCacheMessage(acc, peer)
+        if allowCache &&
+           (UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")) {
+            cacheMessageSnapshot(id: id, peer: peer, text: text, source: "network", accountId: acc)
+        } else if !allowCache {
+            mxLog(logDebug, catCore, "Snapshot skipped by chat policy")
         }
         guard isAntiEditEnabled else { return }
         guard id != 0, !text.isEmpty else { return }
         guard (Int(flags) & Int(1 << 1)) == 0 else { return }
+        guard MxProtectionShouldProtectEdit(acc, peer) else {
+            mxLog(logDebug, catAntiEdit, "Edit skipped by chat policy", reason: "short_form_original")
+            return
+        }
         diag("anti-edit RECORD id=\(id) peer=\(peer) \(text.count) chars")
-        recordOriginalText(text, forId: id, peer: peer)
+        recordOriginalText(text, forId: id, peer: peer, accountId: acc)
     }
 
     /// Files what a message currently says. First sighting becomes the original;
