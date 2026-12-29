@@ -114,7 +114,7 @@ class TestMx48AccountIsolation(unittest.TestCase):
         self.assertIn("editedMessagesLogForAccountId:", mx)
         self.assertIn("clearDeletedMessagesLogForAccountId:", mx)
         self.assertIn("clearEditedMessagesLogForAccountId:", mx)
-        self.assertIn("currentAcc != scopedAccountId", mx)
+        self.assertIn("currentAcc != expectedAccountId", mx)
         self.assertNotIn("[TLParser allDeletedMessagesLog]", mx)
         self.assertNotIn("[TLParser allEditedMessagesLog]", mx)
         self.assertNotIn("[TLParser clearDeletedMessagesLog];", mx)

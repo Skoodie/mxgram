@@ -45,8 +45,48 @@ class TLParser: NSObject {
         }
     }
 
+    private static let accountStateLock = NSLock()
+    private static var _confirmedAccountId: Int64 = 0
+
+    /// Strictly confirmed active UI account id (set only by AccountContext
+    /// registration or verified sharedContext). Returns 0 when unknown.
+    @objc static func confirmedActiveAccountId() -> Int64 {
+        accountStateLock.lock()
+        let id = _confirmedAccountId
+        accountStateLock.unlock()
+        return id
+    }
+
     private static func currentAccountId() -> Int64 {
-        return Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
+        let confirmed = confirmedActiveAccountId()
+        if confirmed > 0 { return confirmed }
+        return 0
+    }
+
+    private static func setConfirmedActiveAccountId(_ userId: Int64, reason: String) {
+        guard userId > 0 else { return }
+        accountStateLock.lock()
+        let prev = _confirmedAccountId
+        let changed = (prev != userId)
+        if changed {
+            _confirmedAccountId = userId
+        }
+        accountStateLock.unlock()
+
+        if changed {
+            UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
+            mxLog(logInfo, catCore, "Active account confirmed", reason: reason)
+            if prev > 0 {
+                MxDebugLogRecordAccountStat(accStatSwitches, 1)
+                mxLog(logInfo, catCore, "Account switch detected", reason: reason)
+                mxLog(logInfo, catCore, "Log cache invalidated", reason: "account_switched")
+            }
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
+                                                object: nil,
+                                                userInfo: ["accountId": NSNumber(value: userId)])
+            }
+        }
     }
 
     private static func resolveDeletedPeer(id: Int32, peer: Int64) -> Int64 {
@@ -607,6 +647,7 @@ class TLParser: NSObject {
             let excluded = _deletedLogCache.count - scoped.count
             if excluded > 0 {
                 MxDebugLogRecordAccountStat(accStatCrossAccountExcluded, Int64(excluded))
+                mxLog(logDebug, catAntiDelete, "Cross-account entry blocked", reason: "deleted_log_scope", count: Int64(excluded))
             }
             MxDebugLogSetAccountStatValue(accStatScopedDeleted, Int64(scoped.count))
             return scoped
@@ -690,6 +731,7 @@ class TLParser: NSObject {
             let excluded = _editedLogCache.count - scoped.count
             if excluded > 0 {
                 MxDebugLogRecordAccountStat(accStatCrossAccountExcluded, Int64(excluded))
+                mxLog(logDebug, catAntiEdit, "Cross-account entry blocked", reason: "edited_log_scope", count: Int64(excluded))
             }
             MxDebugLogSetAccountStatValue(accStatScopedEdited, Int64(scoped.count))
             return scoped
@@ -900,16 +942,9 @@ class TLParser: NSObject {
         MxDebugLogRecordNSEStat(nseStatAccountUserIdResolved, 1)
         mxLog(logDebug, catNSE, "User ID extraction succeeded")
 
-        let prevOwn = currentAccountId()
+        let prevOwn = confirmedActiveAccountId()
         if prevOwn != userId {
-            UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
-            MxDebugLogRecordAccountStat(accStatSwitches, 1)
-            mxLog(logInfo, catCore, "Account context changed", reason: prevOwn == 0 ? "context_initial" : "context_switched")
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
-                                                object: nil,
-                                                userInfo: ["accountId": NSNumber(value: userId)])
-            }
+            setConfirmedActiveAccountId(userId, reason: prevOwn == 0 ? "context_initial" : "context_switched")
             mxCorrLog(logInfo, catNSE, "Account identity resolved", reason: prevOwn == 0 ? "context_initial" : "context_switched",
                       accountResolved: true, namespaceResolved: true, accountMatches: true,
                       peerResolved: false, peerMatches: false, messageMatches: false,
@@ -2914,17 +2949,16 @@ class TLParser: NSObject {
     }
 
     @objc static func getCurrentUserId() -> NSNumber? {
-        if let context = sharedContext, let id = findOwnPeerId(context, depth: 0) {
-            let prev = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
+        if let context = sharedContext, let id = findOwnPeerId(context, depth: 0), id.int64Value > 0 {
+            let prev = confirmedActiveAccountId()
             if prev != id.int64Value {
-                UserDefaults.standard.set(id.int64Value, forKey: "MxLastKnownUserId")
-                mxLog(logInfo, catNSE, "Account identity resolved", reason: prev == 0 ? "context_initial" : "context_switched")
+                setConfirmedActiveAccountId(id.int64Value, reason: prev == 0 ? "context_initial" : "context_switched")
                 importBackgroundNotificationCache()
             }
             return id
         }
-        let savedId = UserDefaults.standard.integer(forKey: "MxLastKnownUserId")
-        if savedId != 0 { return NSNumber(value: Int64(savedId)) }
+        let confirmed = confirmedActiveAccountId()
+        if confirmed > 0 { return NSNumber(value: confirmed) }
         // Once, not on every profile node that asks — this is called from
         // -layout, which runs often enough to bury the rest of the log.
         if !warnedUnresolvedOwnId {
@@ -2936,22 +2970,28 @@ class TLParser: NSObject {
 
     private static var warnedUnresolvedOwnId = false
 
-    /// Learns your own user id from the wire.
-    ///
-    /// Reflecting over the shared context turned out to be a dead end — on this
-    /// host the context never reaches the tweak at all, so both it and the
-    /// cached value stayed empty and every profile looked like a stranger's.
-    /// Every users vector the server sends marks you with `self` at flags bit
-    /// 10, which needs no cooperation from the app.
+    /// Learns your own user id from the wire ONLY when no active AccountContext
+    /// has been confirmed yet and no saved ID is present. Background responses
+    /// from another account must NEVER overwrite the active UI account.
     private static func noteOwnUser(in users: [Api.User]) {
-        let prev = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
+        let confirmed = confirmedActiveAccountId()
+        let saved = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
         for user in users {
             guard case let .user(data) = user else { continue }
             guard (Int(data.flags) & Int(1 << 10)) != 0 else { continue }
-            if prev != data.id {
+            if confirmed > 0 {
+                if data.id != confirmed {
+                    mxLog(logDebug, catCore, "Stale account rejected", reason: "background_response_mismatch")
+                    mxLog(logDebug, catCore, "Cross-account entry blocked", reason: "note_own_user_rejected")
+                }
+                return
+            }
+            if saved == 0 {
                 UserDefaults.standard.set(data.id, forKey: "MxLastKnownUserId")
-                mxLog(logInfo, catNSE, "Account identity resolved", reason: prev == 0 ? "initial" : "account_changed")
+                mxLog(logInfo, catNSE, "Account identity resolved", reason: "wire_initial")
                 importBackgroundNotificationCache()
+            } else if data.id != saved {
+                mxLog(logDebug, catCore, "Stale account rejected", reason: "unconfirmed_overwrite_blocked")
             }
             return
         }
@@ -3242,13 +3282,18 @@ class TLParser: NSObject {
                             : (isRu ? "Новое фото профиля" : "New profile photo"))
                     }
                     if !diffs.isEmpty {
-                        changes.insert([
+                        let ownAcc = confirmedActiveAccountId()
+                        var entry: [String: Any] = [
                             "id": item.id,
                             "name": item.name.isEmpty ? key : item.name,
                             "username": item.username,
                             "detail": diffs.joined(separator: "\n"),
                             "ts": now
-                        ], at: 0)
+                        ]
+                        if ownAcc > 0 {
+                            entry["accountId"] = ownAcc
+                        }
+                        changes.insert(entry, at: 0)
                         changesDirty = true
                         snapshots[key] = current
                         snapshotsDirty = true
@@ -3286,14 +3331,40 @@ class TLParser: NSObject {
     }
 
     @objc static func allProfileChanges() -> [[String: Any]] {
+        let ownId = confirmedActiveAccountId()
+        return profileChanges(forAccountId: ownId)
+    }
+
+    @objc static func profileChanges(forAccountId accountId: Int64) -> [[String: Any]] {
+        guard accountId > 0 else { return [] }
         return profileLogQueue.sync {
-            return (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+            let changes = (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+            return changes.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc == accountId
+            }
         }
     }
 
     @objc static func clearProfileChanges() {
+        let ownId = confirmedActiveAccountId()
+        if ownId > 0 {
+            clearProfileChanges(forAccountId: ownId)
+            return
+        }
+        mxLog(logWarn, catCore, "Account-scoped profile clear skipped", reason: "account_unresolved")
+    }
+
+    @objc static func clearProfileChanges(forAccountId accountId: Int64) {
+        guard accountId > 0 else { return }
         profileLogQueue.async {
-            UserDefaults.standard.removeObject(forKey: kProfileChangesKey)
+            let changes = (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+            let kept = changes.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc != accountId
+            }
+            UserDefaults.standard.set(kept, forKey: kProfileChangesKey)
+            MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
         }
     }
 

@@ -2477,6 +2477,10 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
                                              selector:@selector(mxReloadEntries)
                                                  name:@"MxDeletedLogUpdated"
                                                object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(mxAccountDidChange:)
+                                                 name:@"MxAccountDidChange"
+                                               object:nil];
     [self mxReloadEntries];
 }
 
@@ -2484,9 +2488,24 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+- (void)mxAccountDidChange:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf mxAccountDidChange:note];
+        });
+        return;
+    }
+    self.entries = @[];
+    [self.tableView reloadData];
+    MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
+    [self mxReloadEntries];
+    MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
+}
+
 - (void)mxReloadEntries {
-    int64_t activeAcc = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
-    if (self.accountId > 0 && activeAcc != self.accountId) {
+    int64_t activeAcc = [TLParser confirmedActiveAccountId];
+    if (activeAcc <= 0 || (self.accountId > 0 && activeAcc != self.accountId)) {
         self.entries = @[];
         [self.tableView reloadData];
         return;
@@ -2639,7 +2658,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
         mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
         return;
     }
-    int64_t activeAcc = [d integerForKey:@"MxLastKnownUserId"];
+    int64_t activeAcc = [TLParser confirmedActiveAccountId];
     if (activeAcc <= 0) {
         [existing removeFromSuperview];
         MxDebugLogRecordChatUIStat(MxChatUIStatAccountResFailure, 1);
@@ -2659,6 +2678,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     }
     MxDebugLogRecordChatUIStat(MxChatUIStatDeletedEntriesFound, (int64_t)items.count);
     MX_LOG_DEBUG(MxLogCatChatUI, "Deleted entries found");
+    mxLogChatUIReasonOnce(vc, "Chat preview restore failed", "postbox_closed_swift_enum");
 
     UIVisualEffectView *pill = [existing isKindOfClass:[UIVisualEffectView class]]
         ? (UIVisualEffectView *)existing
@@ -2721,10 +2741,6 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
         if (context && [tlParser respondsToSelector:@selector(setSharedContext:)]) {
             [tlParser performSelector:@selector(setSharedContext:) withObject:context];
         }
-        NSNumber *currId = [TLParser getCurrentUserId];
-        if (currId) {
-            [[NSUserDefaults standardUserDefaults] setInteger:[currId integerValue] forKey:@"MxLastKnownUserId"];
-        }
         static dispatch_once_t chatOnce;
         dispatch_once(&chatOnce, ^{
             MxDebugLogSetModuleStatus("ChatScreen", YES, "attached");
@@ -2741,6 +2757,19 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
                         mxUpdateChatDeletedPill(weakSelf);
                     }];
         objc_setAssociatedObject(self, "mxDeletedPillObs", tok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        id accTok = [[NSNotificationCenter defaultCenter]
+            addObserverForName:@"MxAccountDidChange"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(__unused NSNotification *n) {
+                        UIViewController *s = weakSelf;
+                        if (s && s.isViewLoaded) {
+                            [[s.view viewWithTag:kMxChatDeletedPillTag] removeFromSuperview];
+                        }
+                        mxUpdateChatDeletedPill(s);
+                        MX_LOG_DEBUG(MxLogCatChatUI, "Account UI refreshed");
+                    }];
+        objc_setAssociatedObject(self, "mxAccountChangeObs", accTok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } @catch (NSException *e) {}
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -2763,6 +2792,11 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     if (tok) {
         [[NSNotificationCenter defaultCenter] removeObserver:tok];
         objc_setAssociatedObject(self, "mxDeletedPillObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id accTok = objc_getAssociatedObject(self, "mxAccountChangeObs");
+    if (accTok) {
+        [[NSNotificationCenter defaultCenter] removeObserver:accTok];
+        objc_setAssociatedObject(self, "mxAccountChangeObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     %orig;
 }

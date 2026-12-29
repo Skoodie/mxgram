@@ -109,8 +109,10 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) NSArray<NSDictionary *> *editedItems;
 @property(nonatomic, strong) NSArray<NSDictionary *> *profileItems;
 @property(nonatomic, strong) NSArray<NSDictionary *> *filteredItems;
+@property(nonatomic, assign) int64_t scopedAccountId;
 @property(nonatomic, copy) void (^clearHandler)(void);
-@property(nonatomic, copy) void (^clearTabHandler)(NSInteger tabIndex);
+@property(nonatomic, copy) void (^clearTabHandler)(NSInteger tabIndex, int64_t expectedAccountId);
+@property(nonatomic, copy) void (^accountReloadHandler)(MxSearchableLogViewController *vc);
 @property(nonatomic, assign) BOOL showTypeFilter;
 @property(nonatomic, assign) BOOL unifiedMode;
 @property(nonatomic, assign) NSInteger initialTab;
@@ -220,6 +222,47 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   ]];
 
   [self syncActiveSourceItems];
+
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(didChangeAccount:)
+                                               name:@"MxAccountDidChange"
+                                             object:nil];
+}
+
+- (void)dealloc {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)didChangeAccount:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf didChangeAccount:note];
+    });
+    return;
+  }
+  self.allItems = @[];
+  self.deletedItems = @[];
+  self.editedItems = @[];
+  self.profileItems = @[];
+  self.filteredItems = @[];
+  if (self.searchBar) {
+    self.searchBar.text = @"";
+  }
+  self.navigationItem.rightBarButtonItem = nil;
+  [self.tableView reloadData];
+  MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
+
+  int64_t nextAcc = [TLParser confirmedActiveAccountId];
+  if (nextAcc <= 0 && note.userInfo[@"accountId"]) {
+    nextAcc = [note.userInfo[@"accountId"] longLongValue];
+  }
+  self.scopedAccountId = nextAcc;
+  if (self.accountReloadHandler) {
+    self.accountReloadHandler(self);
+  }
+  [self syncActiveSourceItems];
+  MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
 }
 
 - (void)viewDidLayoutSubviews {
@@ -279,16 +322,61 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)sourceTabChanged {
   MxHapticLight();
   [self syncActiveSourceItems];
+
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(didChangeAccount:)
+                                               name:@"MxAccountDidChange"
+                                             object:nil];
+}
+
+- (void)dealloc {
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)didChangeAccount:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf didChangeAccount:note];
+    });
+    return;
+  }
+  self.allItems = @[];
+  self.deletedItems = @[];
+  self.editedItems = @[];
+  self.profileItems = @[];
+  self.filteredItems = @[];
+  if (self.searchBar) {
+    self.searchBar.text = @"";
+  }
+  self.navigationItem.rightBarButtonItem = nil;
+  [self.tableView reloadData];
+  MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
+
+  int64_t nextAcc = [TLParser confirmedActiveAccountId];
+  if (nextAcc <= 0 && note.userInfo[@"accountId"]) {
+    nextAcc = [note.userInfo[@"accountId"] longLongValue];
+  }
+  self.scopedAccountId = nextAcc;
+  if (self.accountReloadHandler) {
+    self.accountReloadHandler(self);
+  }
+  [self syncActiveSourceItems];
+  MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
 }
 
 - (void)mxClearTapped {
   if (self.unifiedMode && self.clearTabHandler) {
     NSInteger tab = self.sourceControl ? self.sourceControl.selectedSegmentIndex : 0;
-    self.clearTabHandler(tab);
-    if (tab == 1) self.editedItems = @[];
-    else if (tab == 2) self.profileItems = @[];
-    else self.deletedItems = @[];
-    [self syncActiveSourceItems];
+    int64_t expectedAcc = self.scopedAccountId;
+    self.clearTabHandler(tab, expectedAcc);
+    int64_t currentAcc = [TLParser confirmedActiveAccountId];
+    if (expectedAcc > 0 && currentAcc == expectedAcc) {
+      if (tab == 1) self.editedItems = @[];
+      else if (tab == 2) self.profileItems = @[];
+      else self.deletedItems = @[];
+      [self syncActiveSourceItems];
+    }
     return;
   }
   if (self.clearHandler) self.clearHandler();
@@ -641,7 +729,33 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
          selector:@selector(didChangeFakeLocation)
              name:@"MxLocationChanged"
            object:nil];
+
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(didChangeAccount:)
+             name:@"MxAccountDidChange"
+           object:nil];
   MX_LOG_DEBUG(MxLogCatUI, "Mx settings opened");
+}
+
+- (void)didChangeAccount:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf didChangeAccount:note];
+    });
+    return;
+  }
+  if (self.searchQuery.length > 0) {
+    [self rebuildSearchResults];
+    [self.tableView reloadData];
+  } else {
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
+                  withRowAnimation:UITableViewRowAnimationNone];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
+                  withRowAnimation:UITableViewRowAnimationNone];
+  }
+  MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -1593,7 +1707,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = mxBadgedIcon(@"tray.full.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Журнал сообщений", @"Message Log");
-      int64_t activeAcc = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+      int64_t activeAcc = [TLParser confirmedActiveAccountId];
       NSUInteger delCount = activeAcc > 0 ? [TLParser deletedMessagesLogForAccountId:activeAcc].count : 0;
       NSUInteger editCount = activeAcc > 0 ? [TLParser editedMessagesLogForAccountId:activeAcc].count : 0;
       NSUInteger count = delCount + editCount;
@@ -1697,7 +1811,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = mxBadgedIcon(@"person.crop.circle.badge.clock", [UIColor systemTealColor]);
       cell.textLabel.text = MxTxt(@"Журнал изменений профиля", @"Profile Changes Log");
-      NSUInteger count = [TLParser allProfileChanges].count;
+      int64_t activeAcc = [TLParser confirmedActiveAccountId];
+      NSUInteger count = activeAcc > 0 ? [TLParser profileChangesForAccountId:activeAcc].count : 0;
       cell.detailTextLabel.text = count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей: %lu", @"Entries: %lu"), (unsigned long)count]
           : MxTxt(@"История смены имени, @username и фото", @"History of name, @username & photo changes");
@@ -2342,7 +2457,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   BOOL okStory = hasMethod(@"_TtCC20StoryContainerScreen30StoryItemSetContainerComponent4View", nil);
 
   NSNumber *ownId = [TLParser getCurrentUserId];
-  NSUInteger profileChangesCount = [TLParser allProfileChanges].count;
+  int64_t confirmedAcc = [TLParser confirmedActiveAccountId];
+  NSUInteger profileChangesCount = confirmedAcc > 0 ? [TLParser profileChangesForAccountId:confirmedAcc].count : 0;
   NSUInteger ghostExCount = [MxGhostExceptions all].count;
   NSInteger netReq = mxNetworkRequestsCount();
   NSInteger outBlk = mxOutgoingFilteredCount();
@@ -2573,100 +2689,115 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     df.dateFormat = @"dd.MM.yy HH:mm:ss";
   });
 
-  int64_t scopedAccountId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
-  NSArray<NSDictionary *> *rawDeleted = scopedAccountId > 0 ? [TLParser deletedMessagesLogForAccountId:scopedAccountId] : @[];
-  NSMutableArray<NSDictionary *> *deletedMapped = [NSMutableArray arrayWithCapacity:rawDeleted.count];
-  for (NSDictionary *entry in rawDeleted) {
-    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-    NSString *ptype = entry[@"peerType"];
-    if (!ptype.length) {
-      long long p = [entry[@"peer"] longLongValue];
-      if (p < -1000000000000LL) ptype = @"channel";
-      else if (p < 0) ptype = @"group";
-      else ptype = @"private";
+  void (^populateForAccount)(MxSearchableLogViewController *, int64_t) = ^(MxSearchableLogViewController *targetVC, int64_t accId) {
+    if (accId <= 0) {
+      targetVC.deletedItems = @[];
+      targetVC.editedItems = @[];
+      targetVC.profileItems = @[];
+      return;
     }
-    NSString *badge = [ptype isEqualToString:@"channel"]
-        ? MxTxt(@"[Канал]", @"[Channel]")
-        : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
-    NSString *timeStr = [df stringFromDate:dt];
-    NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
-    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, pName, timeStr];
-    [deletedMapped addObject:@{
-      @"title": title,
-      @"peerName": pName,
-      @"timeStr": timeStr,
-      @"subtitle": entry[@"text"] ?: @"",
-      @"type": ptype,
-      @"peer": entry[@"peer"] ?: @0,
-      @"msgId": entry[@"id"] ?: @0,
-      @"username": entry[@"username"] ?: @""
-    }];
-  }
+    NSArray<NSDictionary *> *rawDeleted = [TLParser deletedMessagesLogForAccountId:accId];
+    NSMutableArray<NSDictionary *> *deletedMapped = [NSMutableArray arrayWithCapacity:rawDeleted.count];
+    for (NSDictionary *entry in rawDeleted) {
+      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+      NSString *ptype = entry[@"peerType"];
+      if (!ptype.length) {
+        long long p = [entry[@"peer"] longLongValue];
+        if (p < -1000000000000LL) ptype = @"channel";
+        else if (p < 0) ptype = @"group";
+        else ptype = @"private";
+      }
+      NSString *badge = [ptype isEqualToString:@"channel"]
+          ? MxTxt(@"[Канал]", @"[Channel]")
+          : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
+      NSString *timeStr = [df stringFromDate:dt];
+      NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
+      NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, pName, timeStr];
+      [deletedMapped addObject:@{
+        @"title": title,
+        @"peerName": pName,
+        @"timeStr": timeStr,
+        @"subtitle": entry[@"text"] ?: @"",
+        @"type": ptype,
+        @"peer": entry[@"peer"] ?: @0,
+        @"msgId": entry[@"id"] ?: @0,
+        @"username": entry[@"username"] ?: @""
+      }];
+    }
 
-  NSArray<NSDictionary *> *rawEdited = scopedAccountId > 0 ? [TLParser editedMessagesLogForAccountId:scopedAccountId] : @[];
-  NSMutableArray<NSDictionary *> *editedMapped = [NSMutableArray arrayWithCapacity:rawEdited.count];
-  for (NSDictionary *entry in rawEdited) {
-    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-    NSString *ptype = entry[@"peerType"] ?: @"private";
-    NSString *badge = [ptype isEqualToString:@"channel"]
-        ? MxTxt(@"[Канал]", @"[Channel]")
-        : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
-    NSString *timeStr = [df stringFromDate:dt];
-    NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
-    NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, pName, timeStr];
-    NSString *oldT = entry[@"oldText"] ?: @"";
-    NSString *newT = entry[@"newText"] ?: @"";
-    NSString *sub = [NSString stringWithFormat:@"%@ → %@", oldT, newT];
-    [editedMapped addObject:@{
-      @"title": title,
-      @"peerName": pName,
-      @"timeStr": timeStr,
-      @"oldText": oldT,
-      @"newText": newT,
-      @"subtitle": sub,
-      @"type": ptype,
-      @"peer": entry[@"peer"] ?: @0,
-      @"msgId": entry[@"id"] ?: @0,
-      @"username": entry[@"username"] ?: @""
-    }];
-  }
+    NSArray<NSDictionary *> *rawEdited = [TLParser editedMessagesLogForAccountId:accId];
+    NSMutableArray<NSDictionary *> *editedMapped = [NSMutableArray arrayWithCapacity:rawEdited.count];
+    for (NSDictionary *entry in rawEdited) {
+      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+      NSString *ptype = entry[@"peerType"] ?: @"private";
+      NSString *badge = [ptype isEqualToString:@"channel"]
+          ? MxTxt(@"[Канал]", @"[Channel]")
+          : ([ptype isEqualToString:@"group"] ? MxTxt(@"[Группа]", @"[Group]") : MxTxt(@"[Личный]", @"[Private]"));
+      NSString *timeStr = [df stringFromDate:dt];
+      NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
+      NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, pName, timeStr];
+      NSString *oldT = entry[@"oldText"] ?: @"";
+      NSString *newT = entry[@"newText"] ?: @"";
+      NSString *sub = [NSString stringWithFormat:@"%@ → %@", oldT, newT];
+      [editedMapped addObject:@{
+        @"title": title,
+        @"peerName": pName,
+        @"timeStr": timeStr,
+        @"oldText": oldT,
+        @"newText": newT,
+        @"subtitle": sub,
+        @"type": ptype,
+        @"peer": entry[@"peer"] ?: @0,
+        @"msgId": entry[@"id"] ?: @0,
+        @"username": entry[@"username"] ?: @""
+      }];
+    }
 
-  NSArray<NSDictionary *> *rawProfiles = [TLParser allProfileChanges];
-  NSMutableArray<NSDictionary *> *profileMapped = [NSMutableArray arrayWithCapacity:rawProfiles.count];
-  for (NSDictionary *entry in rawProfiles) {
-    NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
-    NSString *timeStr = [df stringFromDate:dt];
-    NSString *pName = entry[@"name"] ?: @"?";
-    NSString *title = [NSString stringWithFormat:@"%@ · %@", pName, timeStr];
-    [profileMapped addObject:@{
-      @"title": title,
-      @"peerName": pName,
-      @"timeStr": timeStr,
-      @"subtitle": entry[@"detail"] ?: @"",
-      @"peer": entry[@"id"] ?: @0,
-      @"username": entry[@"username"] ?: @""
-    }];
-  }
+    NSArray<NSDictionary *> *rawProfiles = [TLParser profileChangesForAccountId:accId];
+    NSMutableArray<NSDictionary *> *profileMapped = [NSMutableArray arrayWithCapacity:rawProfiles.count];
+    for (NSDictionary *entry in rawProfiles) {
+      NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
+      NSString *timeStr = [df stringFromDate:dt];
+      NSString *pName = entry[@"name"] ?: @"?";
+      NSString *title = [NSString stringWithFormat:@"%@ · %@", pName, timeStr];
+      [profileMapped addObject:@{
+        @"title": title,
+        @"peerName": pName,
+        @"timeStr": timeStr,
+        @"subtitle": entry[@"detail"] ?: @"",
+        @"peer": entry[@"id"] ?: @0,
+        @"username": entry[@"username"] ?: @""
+      }];
+    }
 
+    targetVC.deletedItems = deletedMapped;
+    targetVC.editedItems = editedMapped;
+    targetVC.profileItems = profileMapped;
+  };
+
+  int64_t scopedAccountId = [TLParser confirmedActiveAccountId];
   __weak typeof(self) weakSelf = self;
   MxSearchableLogViewController *vc = [[MxSearchableLogViewController alloc] init];
   vc.title = MxTxt(@"Журнал сообщений", @"Message Log");
   vc.unifiedMode = YES;
   vc.initialTab = initialTab;
-  vc.deletedItems = deletedMapped;
-  vc.editedItems = editedMapped;
-  vc.profileItems = profileMapped;
-  vc.clearTabHandler = ^(NSInteger tabIndex) {
-    int64_t currentAcc = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
-    if (tabIndex == 2) {
-      [TLParser clearProfileChanges];
-    } else if (scopedAccountId <= 0 || currentAcc != scopedAccountId) {
+  vc.scopedAccountId = scopedAccountId;
+  populateForAccount(vc, scopedAccountId);
+  vc.accountReloadHandler = ^(MxSearchableLogViewController *targetVC) {
+    populateForAccount(targetVC, targetVC.scopedAccountId);
+  };
+  vc.clearTabHandler = ^(NSInteger tabIndex, int64_t expectedAccountId) {
+    int64_t currentAcc = [TLParser confirmedActiveAccountId];
+    if (expectedAccountId <= 0 || currentAcc <= 0 || currentAcc != expectedAccountId) {
       MxShowToast(MxTxt(@"Аккаунт изменился — очистка отменена", @"Account changed — clear cancelled"));
       return;
+    }
+    if (tabIndex == 2) {
+      [TLParser clearProfileChangesForAccountId:expectedAccountId];
     } else if (tabIndex == 1) {
-      [TLParser clearEditedMessagesLogForAccountId:scopedAccountId];
+      [TLParser clearEditedMessagesLogForAccountId:expectedAccountId];
     } else {
-      [TLParser clearDeletedMessagesLogForAccountId:scopedAccountId];
+      [TLParser clearDeletedMessagesLogForAccountId:expectedAccountId];
     }
     if (weakSelf.searchQuery.length > 0) {
       [weakSelf rebuildSearchResults];

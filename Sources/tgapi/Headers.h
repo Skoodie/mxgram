@@ -10,12 +10,15 @@
 + (void)importBackgroundNotificationCache;
 + (NSNumber *)getMessageId:(id)item;
 + (NSNumber *)getCurrentUserId;
++ (int64_t)confirmedActiveAccountId;
 + (NSDictionary<NSString *, NSString *> *)getPeerDisplayInfoFromNode:(id)node;
 + (NSDictionary<NSString *, NSString *> *)cachedPeerInfoForId:(NSNumber *)peerId;
 + (NSDictionary<NSString *, NSString *> *)peerInfoSummaryForId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)profileChangesForPeerId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)allProfileChanges;
++ (NSArray<NSDictionary *> *)profileChangesForAccountId:(int64_t)accountId;
 + (void)clearProfileChanges;
++ (void)clearProfileChangesForAccountId:(int64_t)accountId;
 + (void)registerAccountContext:(id)context;
 + (void)inspectAndRegisterAccountContext:(id)host;
 + (void)clearAccountMappingForUserId:(int64_t)userId;
