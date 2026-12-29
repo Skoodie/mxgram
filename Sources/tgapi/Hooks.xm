@@ -711,6 +711,13 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 mxSyncSettingsToSharedGroup();
               }];
   [[NSNotificationCenter defaultCenter]
+      addObserverForName:UIApplicationWillEnterForegroundNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                [TLParser importBackgroundNotificationCache];
+              }];
+  [[NSNotificationCenter defaultCenter]
       addObserverForName:UIApplicationDidBecomeActiveNotification
                   object:nil
                    queue:nil

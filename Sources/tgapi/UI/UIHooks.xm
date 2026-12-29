@@ -2439,16 +2439,236 @@ static Class mxChatControllerClass(void) {
 // its mangled name has been returning nil for as long as this hook has existed.
 // %init below resolves Impl first and keeps the old name as a fallback for any
 // client still shipping it.
+static const NSInteger kMxChatDeletedPillTag = 998811;
+
+static NSString *mxDeletedSourceLabel(NSString *source) {
+    if ([source isEqualToString:@"network"]) return MxHookTxt(@"Сеть", @"Network");
+    if ([source isEqualToString:@"notification"]) return MxHookTxt(@"Уведомление", @"Notification");
+    if ([source isEqualToString:@"edit_history"]) return MxHookTxt(@"История правок", @"Edit history");
+    return MxHookTxt(@"Ожидание / недоступно", @"Pending / unavailable");
+}
+
+@interface MxChatDeletedSheetController : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, assign) int64_t peerId;
+@property (nonatomic, assign) int64_t accountId;
+@property (nonatomic, strong) NSArray<NSDictionary *> *entries;
+@property (nonatomic, strong) UITableView *tableView;
+@end
+
+@implementation MxChatDeletedSheetController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.title = MxHookTxt(@"Удалённые сообщения (локально)", @"Deleted messages (local)");
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                             target:self
+                             action:@selector(mxClose)];
+
+    self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    self.tableView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 72.0;
+    [self.view addSubview:self.tableView];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(mxReloadEntries)
+                                                 name:@"MxDeletedLogUpdated"
+                                               object:nil];
+    [self mxReloadEntries];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)mxReloadEntries {
+    int64_t activeAcc = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+    if (self.accountId > 0 && activeAcc != self.accountId) {
+        self.entries = @[];
+        [self.tableView reloadData];
+        return;
+    }
+    self.entries = [TLParser deletedMessagesLogForPeer:self.peerId] ?: @[];
+    [self.tableView reloadData];
+    if (self.entries.count > 0) {
+        MxDebugLogNSECorrelationEvent(MxLogLevelDebug, MxLogCatAntiDelete, "Local preview displayed", "sheet_opened",
+                                      activeAcc > 0, activeAcc > 0, YES, self.peerId != 0, YES, YES,
+                                      YES, NO, NO, NO, YES);
+    }
+}
+
+- (void)mxClose {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.entries.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *reuse = @"MxDeletedCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuse];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuse];
+        cell.textLabel.numberOfLines = 0;
+        cell.textLabel.font = [UIFont systemFontOfSize:15.0];
+        cell.detailTextLabel.numberOfLines = 2;
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:12.0];
+        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    }
+    NSDictionary *item = self.entries[(NSUInteger)indexPath.row];
+    NSString *text = [item[@"text"] isKindOfClass:[NSString class]] ? item[@"text"] : @"";
+    NSString *src = [item[@"textSource"] isKindOfClass:[NSString class]] ? item[@"textSource"] : @"unavailable";
+    double ts = [item[@"ts"] doubleValue];
+    NSString *timeStr = @"";
+    if (ts > 0) {
+        static NSDateFormatter *df = nil;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            df = [[NSDateFormatter alloc] init];
+            df.dateFormat = @"HH:mm:ss dd.MM";
+        });
+        timeStr = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts]];
+    }
+    cell.textLabel.text = text;
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", timeStr, mxDeletedSourceLabel(src)];
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", text, mxDeletedSourceLabel(src)];
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *item = self.entries[(NSUInteger)indexPath.row];
+    NSString *text = [item[@"text"] isKindOfClass:[NSString class]] ? item[@"text"] : @"";
+    if (text.length > 0) {
+        [UIPasteboard generalPasteboard].string = text;
+        MxHapticLight();
+    }
+}
+@end
+
+@interface MxChatDeletedPillHelper : NSObject
+@property (nonatomic, weak) UIViewController *hostVC;
+@property (nonatomic, assign) int64_t peerId;
+- (void)didTapPill:(id)sender;
+@end
+
+@implementation MxChatDeletedPillHelper
+- (void)didTapPill:(id)sender {
+    UIViewController *vc = self.hostVC;
+    if (!vc || self.peerId == 0) return;
+    MxChatDeletedSheetController *sheet = [[MxChatDeletedSheetController alloc] init];
+    sheet.peerId = self.peerId;
+    sheet.accountId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sheet];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [vc presentViewController:nav animated:YES completion:nil];
+}
+@end
+
+static int64_t mxExtractChatPeerId(UIViewController *vc) {
+    if (!vc) return 0;
+    @try {
+        if ([vc respondsToSelector:@selector(chatLocation)]) {
+            id loc = [vc valueForKey:@"chatLocation"];
+            if (loc) {
+                NSNumber *p = [TLParser getPeerIdFromNode:loc];
+                if (p && p.longLongValue != 0) return p.longLongValue;
+            }
+        }
+        NSNumber *direct = [TLParser getPeerIdFromNode:vc];
+        if (direct && direct.longLongValue != 0) return direct.longLongValue;
+    } @catch (NSException *e) {}
+    return 0;
+}
+
+static void mxUpdateChatDeletedPill(UIViewController *vc) {
+    if (!vc || !vc.isViewLoaded) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ mxUpdateChatDeletedPill(vc); });
+        return;
+    }
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    BOOL enabled = [d boolForKey:kAntiRevoke] || [d boolForKey:kAntiAutoDelete];
+    UIView *existing = [vc.view viewWithTag:kMxChatDeletedPillTag];
+    if (!enabled) {
+        [existing removeFromSuperview];
+        return;
+    }
+    int64_t peerId = mxExtractChatPeerId(vc);
+    if (peerId == 0) {
+        [existing removeFromSuperview];
+        return;
+    }
+    NSArray<NSDictionary *> *items = [TLParser deletedMessagesLogForPeer:peerId];
+    if (items.count == 0) {
+        [existing removeFromSuperview];
+        return;
+    }
+
+    UIVisualEffectView *pill = [existing isKindOfClass:[UIVisualEffectView class]]
+        ? (UIVisualEffectView *)existing
+        : nil;
+    MxChatDeletedPillHelper *helper = pill ? objc_getAssociatedObject(pill, @selector(didTapPill:)) : nil;
+    if (!pill) {
+        pill = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+        pill.tag = kMxChatDeletedPillTag;
+        pill.layer.cornerRadius = 16.0;
+        pill.layer.masksToBounds = YES;
+        pill.layer.borderWidth = 0.5;
+        pill.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
+        pill.layer.zPosition = 900;
+        pill.isAccessibilityElement = YES;
+        pill.accessibilityTraits = UIAccessibilityTraitButton;
+
+        UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"trash.fill"]];
+        iv.tintColor = [UIColor systemRedColor];
+        iv.frame = CGRectMake(10, 8, 16, 16);
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+        [pill.contentView addSubview:iv];
+
+        UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(30, 0, 32, 32)];
+        lbl.tag = 2;
+        lbl.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        lbl.textColor = [UIColor labelColor];
+        lbl.textAlignment = NSTextAlignmentCenter;
+        [pill.contentView addSubview:lbl];
+
+        helper = [[MxChatDeletedPillHelper alloc] init];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:helper action:@selector(didTapPill:)];
+        [pill addGestureRecognizer:tap];
+        objc_setAssociatedObject(pill, @selector(didTapPill:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [vc.view addSubview:pill];
+    }
+
+    helper.hostVC = vc;
+    helper.peerId = peerId;
+    UILabel *lbl = (UILabel *)[pill.contentView viewWithTag:2];
+    lbl.text = [NSString stringWithFormat:@"%lu", (unsigned long)items.count];
+    pill.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённые сообщения: %lu", @"Deleted messages: %lu"), (unsigned long)items.count];
+
+    CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
+    CGFloat w = 64.0;
+    pill.frame = CGRectMake(vc.view.bounds.size.width - w - 12.0, safeTop + 56.0, w, 32.0);
+    [vc.view bringSubviewToFront:pill];
+}
+
 %hook _TtC10TelegramUI18ChatControllerImpl
 - (void)viewDidLoad {
     %orig;
     @try {
         id context = [((id)self) valueForKey:@"context"];
         Class tlParser = NSClassFromString(@"TLParser");
+        if (context) {
+            [TLParser registerAccountContext:context];
+        }
         if ([tlParser respondsToSelector:@selector(setSharedContext:)]) {
             [tlParser performSelector:@selector(setSharedContext:) withObject:context];
             
-            NSNumber *currId = [tlParser performSelector:@selector(getCurrentUserId)];
+            NSNumber *currId = [TLParser getCurrentUserId];
             if (currId) {
                 [[NSUserDefaults standardUserDefaults] setInteger:[currId integerValue] forKey:@"MxLastKnownUserId"];
             }
@@ -2458,7 +2678,32 @@ static Class mxChatControllerClass(void) {
             MxDebugLogSetModuleStatus("ChatScreen", YES, "attached");
             MX_LOG_DEBUG(MxLogCatUI, "Chat controller attached");
         });
+        __weak UIViewController *weakSelf = (UIViewController *)self;
+        id tok = [[NSNotificationCenter defaultCenter]
+            addObserverForName:@"MxDeletedLogUpdated"
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(__unused NSNotification *n) {
+                        mxUpdateChatDeletedPill(weakSelf);
+                    }];
+        objc_setAssociatedObject(self, "mxDeletedPillObs", tok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } @catch (NSException *e) {}
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    mxUpdateChatDeletedPill((UIViewController *)self);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    mxUpdateChatDeletedPill((UIViewController *)self);
+}
+- (void)dealloc {
+    id tok = objc_getAssociatedObject(self, "mxDeletedPillObs");
+    if (tok) {
+        [[NSNotificationCenter defaultCenter] removeObserver:tok];
+        objc_setAssociatedObject(self, "mxDeletedPillObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    %orig;
 }
 %end
 
@@ -2468,6 +2713,9 @@ static Class mxChatControllerClass(void) {
     @try {
         id context = [((id)self) valueForKey:@"context"];
         Class tlParser = NSClassFromString(@"TLParser");
+        if (context) {
+            [TLParser registerAccountContext:context];
+        }
         if (context && [tlParser respondsToSelector:@selector(setSharedContext:)]) {
             [tlParser performSelector:@selector(setSharedContext:) withObject:context];
         }

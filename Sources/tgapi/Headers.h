@@ -16,8 +16,13 @@
 + (NSArray<NSDictionary *> *)profileChangesForPeerId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)allProfileChanges;
 + (void)clearProfileChanges;
++ (void)registerAccountContext:(id)context;
++ (void)clearAccountMappingForUserId:(int64_t)userId;
++ (NSNumber *)getPeerIdFromNode:(id)node;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;
++ (NSArray<NSDictionary *> *)deletedMessagesLogForPeer:(int64_t)peer;
 + (void)clearDeletedMessagesLog;
++ (void)clearDeletedMessagesLogForAccountId:(int64_t)accountId;
 + (NSArray<NSDictionary *> *)allEditedMessagesLog;
 + (void)clearEditedMessagesLog;
 + (BOOL)isPeerSkippedForDeleted:(int64_t)peer;

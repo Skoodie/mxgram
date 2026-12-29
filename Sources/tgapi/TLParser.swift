@@ -45,12 +45,22 @@ class TLParser: NSObject {
         }
     }
 
+    private static func currentAccountId() -> Int64 {
+        return Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
+    }
+
     private static func resolveDeletedPeer(id: Int32, peer: Int64) -> Int64 {
         if peer != 0 { return peer }
+        let ownId = currentAccountId()
         return deletedQueue.sync {
-            if let entry = _msgTextById["\(id)"],
-               let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
-                return p
+            if let entry = _msgTextById["\(id)"] {
+                let entryAcc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                if entryAcc > 0 && ownId > 0 && entryAcc != ownId {
+                    return 0
+                }
+                if let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                    return p
+                }
             }
             return 0
         }
@@ -214,9 +224,23 @@ class TLParser: NSObject {
         }
     }
 
+    private static let nseStatNotificationsReceived: Int32 = 0
+    private static let nseStatCacheWritesCompleted: Int32 = 1
+    private static let nseStatCacheEntriesImported: Int32 = 2
+    private static let nseStatImportDeferred: Int32 = 3
+    private static let nseStatImportRetries: Int32 = 4
+    private static let nseStatNamespaceMismatches: Int32 = 5
+    private static let nseStatAccountMismatches: Int32 = 6
+    private static let nseStatOwnAccountUnavailable: Int32 = 7
+    private static let nseStatDuplicatesSkipped: Int32 = 8
+    private static let nseStatExpiredDropped: Int32 = 9
+    private static let nseStatRejectedEntries: Int32 = 10
+    private static let nseStatLateReconciliations: Int32 = 11
+
     private static var _msgTextSnapshots: [String: String] = {
         return mxLoadJSON("msg_snapshots_v2.json", udKey: "", as: [String: String].self, fallback: [:])
     }()
+    private static var _msgTextSources = [String: String]()
     private static var _msgTextById: [String: [String: Any]] = {
         return mxLoadJSON("msg_snapshots.json", udKey: kMsgSnapshotsKey, as: [String: [String: Any]].self, fallback: [:])
     }()
@@ -256,20 +280,27 @@ class TLParser: NSObject {
         }
     }
 
-    private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String) {
+    private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String, source: String = "network", accountId: Int64 = 0) {
         guard id != 0, !text.isEmpty else { return }
+        let resolvedAcc = accountId > 0 ? accountId : currentAccountId()
         deletedQueue.async(flags: .barrier) {
-            _msgTextSnapshots["\(peer):\(id)"] = text
+            _msgTextSnapshots["\(resolvedAcc):\(peer):\(id)"] = text
+            _msgTextSources["\(resolvedAcc):\(peer):\(id)"] = source
+            if resolvedAcc == 0 {
+                _msgTextSnapshots["\(peer):\(id)"] = text
+                _msgTextSources["\(peer):\(id)"] = source
+            }
             if _msgTextSnapshots.count > 3000 {
                 for k in _msgTextSnapshots.keys.prefix(600) {
                     _msgTextSnapshots.removeValue(forKey: k)
+                    _msgTextSources.removeValue(forKey: k)
                 }
             }
             // Only store cloud-scope ids (private chats and legacy groups) in the
             // peer-agnostic fallback table so per-channel ids (starting at 1) never
             // overwrite private chat snapshots.
             if peer >= -1_000_000_000_000 {
-                _msgTextById["\(id)"] = ["peer": peer, "text": text]
+                _msgTextById["\(id)"] = ["peer": peer, "text": text, "source": source, "accountId": resolvedAcc]
                 if _msgTextById.count > 2000 {
                     for k in _msgTextById.keys.prefix(400) {
                         _msgTextById.removeValue(forKey: k)
@@ -283,24 +314,48 @@ class TLParser: NSObject {
     private static func recordDeletedLogEntry(id: Int32, peer: Int64) {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
+        let ownId = currentAccountId()
         var resolvedPeer = peer
+        var textSource = "network"
         var cachedText: String? = deletedQueue.sync {
+            if ownId > 0, let directAcc = _msgTextSnapshots["\(ownId):\(peer):\(id)"] {
+                if let src = _msgTextSources["\(ownId):\(peer):\(id)"] { textSource = src }
+                return directAcc
+            }
             if let direct = _msgTextSnapshots["\(peer):\(id)"] {
+                if let src = _msgTextSources["\(peer):\(id)"] { textSource = src }
                 return direct
             }
             if let entry = _msgTextById["\(id)"] {
+                let entryAcc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                if entryAcc > 0 && ownId > 0 && entryAcc != ownId {
+                    return nil
+                }
                 let entryPeer = (entry["peer"] as? NSNumber)?.int64Value ?? 0
                 if peer == 0 {
                     if entryPeer != 0 { resolvedPeer = entryPeer }
-                    if let t = entry["text"] as? String, !t.isEmpty { return t }
+                    if let t = entry["text"] as? String, !t.isEmpty {
+                        if let src = entry["source"] as? String, !src.isEmpty { textSource = src }
+                        return t
+                    }
                 } else if entryPeer == 0 || entryPeer == peer {
-                    if let t = entry["text"] as? String, !t.isEmpty { return t }
+                    if let t = entry["text"] as? String, !t.isEmpty {
+                        if let src = entry["source"] as? String, !src.isEmpty { textSource = src }
+                        return t
+                    }
                 }
             }
-            return _msgTextSnapshots["0:\(id)"]
+            if let fallback = _msgTextSnapshots["0:\(id)"] {
+                if let src = _msgTextSources["0:\(id)"] { textSource = src }
+                return fallback
+            }
+            return nil
         }
         if cachedText == nil && resolvedPeer != 0 {
-            cachedText = originalText(forId: id, peer: resolvedPeer)
+            if let orig = originalText(forId: id, peer: resolvedPeer) {
+                cachedText = orig
+                textSource = "edit_history"
+            }
         }
         let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
         if !isDeletedScopeAllowed(peer: resolvedPeer) {
@@ -311,10 +366,31 @@ class TLParser: NSObject {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "peer_excluded")
             return
         }
-        if cachedText != nil {
-            mxLog(logDebug, catAntiDelete, "Snapshot found")
+        let nseEnabled = UserDefaults.standard.bool(forKey: "MxBackgroundNotificationCache")
+        let isPending = (cachedText == nil)
+        if !isPending {
+            mxLog(logDebug, catAntiDelete, "Snapshot found", reason: textSource)
+            mxCorrLog(logDebug, catAntiDelete, "Chat message already present", reason: textSource,
+                      accountResolved: ownId > 0, namespaceResolved: ownId > 0, accountMatches: ownId > 0,
+                      peerResolved: resolvedPeer != 0, peerMatches: resolvedPeer != 0, messageMatches: true,
+                      snapshotAvailable: true, notificationPreviewAvailable: textSource == "notification",
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: textSource == "network",
+                      localPreviewDisplayed: false)
         } else {
-            mxLog(logDebug, catAntiDelete, "Snapshot unavailable")
+            textSource = "unavailable"
+            mxLog(logDebug, catAntiDelete, "Snapshot unavailable", reason: nseEnabled ? "pending_nse_retry" : "not_cached")
+            mxCorrLog(logDebug, catAntiDelete, "Chat message missing", reason: nseEnabled ? "pending_nse_retry" : "not_cached",
+                      accountResolved: ownId > 0, namespaceResolved: ownId > 0, accountMatches: ownId > 0,
+                      peerResolved: resolvedPeer != 0, peerMatches: false, messageMatches: true,
+                      snapshotAvailable: false, notificationPreviewAvailable: false,
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+            if nseEnabled {
+                // Retry NSE import asynchronously on nseImportQueue without blocking
+                // the caller or holding deletedQueue.
+                MxDebugLogRecordNSEStat(nseStatImportRetries, 1)
+                importBackgroundNotificationCache()
+            }
         }
         let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : (isRu ? "Личный чат" : "Private chat"))
         let uname = info?["username"] ?? ""
@@ -332,24 +408,35 @@ class TLParser: NSObject {
         } else {
             peerType = "private"
         }
-        let textValue = cachedText ?? (isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)")
+        let textValue: String
+        if let t = cachedText {
+            textValue = t
+        } else if nseEnabled {
+            textValue = isRu ? "(ожидание текста из кеша уведомлений…)" : "(waiting for notification cache…)"
+        } else {
+            textValue = isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)"
+        }
         let now = Date().timeIntervalSince1970
         let entry: [String: Any] = [
+            "accountId": ownId,
             "id": id,
             "peer": resolvedPeer,
             "peerType": peerType,
             "peerName": peerName,
             "username": uname,
             "text": textValue,
+            "textSource": textSource,
+            "pendingText": isPending,
             "ts": now
         ]
         var inserted = false
         deletedQueue.sync(flags: .barrier) {
             let isDup = _deletedLogCache.prefix(20).contains { existing in
+                let exAcc = (existing["accountId"] as? NSNumber)?.int64Value ?? 0
                 let exId = (existing["id"] as? NSNumber)?.int32Value ?? 0
                 let exPeer = (existing["peer"] as? NSNumber)?.int64Value ?? 0
                 let exTs = (existing["ts"] as? NSNumber)?.doubleValue ?? 0
-                return exId == id && exPeer == resolvedPeer && (now - exTs) < 30.0
+                return exAcc == ownId && exId == id && exPeer == resolvedPeer && (now - exTs) < 30.0
             }
             guard !isDup else { return }
             _deletedLogCache.insert(entry, at: 0)
@@ -359,8 +446,21 @@ class TLParser: NSObject {
         }
         if inserted {
             mxLog(logInfo, catAntiDelete, "Deleted entry recorded", count: Int64(_deletedLogCache.count))
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(
+                    name: NSNotification.Name("MxDeletedLogUpdated"),
+                    object: nil,
+                    userInfo: ["peer": NSNumber(value: resolvedPeer), "accountId": NSNumber(value: ownId)]
+                )
+            }
         } else {
             mxLog(logDebug, catAntiDelete, "Deletion deduped")
+            mxCorrLog(logDebug, catAntiDelete, "Duplicate prevented", reason: "same_account_peer_msg",
+                      accountResolved: ownId > 0, namespaceResolved: ownId > 0, accountMatches: ownId > 0,
+                      peerResolved: resolvedPeer != 0, peerMatches: resolvedPeer != 0, messageMatches: true,
+                      snapshotAvailable: !isPending, notificationPreviewAvailable: textSource == "notification",
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
         }
         if inserted && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
             let bName = baseName
@@ -382,8 +482,95 @@ class TLParser: NSObject {
         }
     }
 
+    /// Strict composite-identity reconciliation: requires confirmed accountId,
+    /// non-zero peer, and positive messageId. Never matches bare msgId when
+    /// peer or account is unknown/ambiguous, never overwrites a reliable network
+    /// original with a notification preview, preserves original deletion `ts`,
+    /// and respects manual log clear.
+    private static func reconcileDeletedLogEntry(accountId: Int64, id: Int32, peer: Int64, text: String, source: String) -> Bool {
+        guard accountId > 0, id > 0, peer != 0, !text.isEmpty else {
+            mxCorrLog(logDebug, catNSE, "Pending entry ambiguous", reason: "incomplete_composite_key",
+                      accountResolved: accountId > 0, namespaceResolved: accountId > 0, accountMatches: false,
+                      peerResolved: peer != 0, peerMatches: false, messageMatches: id > 0,
+                      snapshotAvailable: false, notificationPreviewAvailable: source == "notification",
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+            return false
+        }
+        var reconciled = false
+        var ambiguous = false
+        deletedQueue.sync(flags: .barrier) {
+            for idx in _deletedLogCache.indices {
+                var item = _deletedLogCache[idx]
+                let exId = (item["id"] as? NSNumber)?.int32Value ?? 0
+                guard exId == id else { continue }
+                let exAcc = (item["accountId"] as? NSNumber)?.int64Value ?? 0
+                let exPeer = (item["peer"] as? NSNumber)?.int64Value ?? 0
+                // Never guess when account or peer is missing or belongs to another account.
+                if exAcc <= 0 || exPeer == 0 {
+                    ambiguous = true
+                    continue
+                }
+                guard exAcc == accountId && exPeer == peer else { continue }
+                let existingSource = (item["textSource"] as? String) ?? ""
+                let isPending = (item["pendingText"] as? NSNumber)?.boolValue ?? (existingSource == "unavailable" || existingSource.isEmpty)
+                // Never overwrite a reliable network original with a notification preview.
+                if existingSource == "network" && source != "network" {
+                    continue
+                }
+                guard isPending || existingSource == "unavailable" else { continue }
+                item["text"] = text
+                item["textSource"] = source
+                item["pendingText"] = false
+                _deletedLogCache[idx] = item
+                mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                reconciled = true
+                break
+            }
+        }
+        if reconciled {
+            MxDebugLogRecordNSEStat(nseStatLateReconciliations, 1)
+            mxCorrLog(logInfo, catNSE, "Pending entry reconciled", reason: source,
+                      accountResolved: true, namespaceResolved: true, accountMatches: true,
+                      peerResolved: true, peerMatches: true, messageMatches: true,
+                      snapshotAvailable: true, notificationPreviewAvailable: source == "notification",
+                      reconciliationSucceeded: true, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(
+                    name: NSNotification.Name("MxDeletedLogUpdated"),
+                    object: nil,
+                    userInfo: ["peer": NSNumber(value: peer), "accountId": NSNumber(value: accountId)]
+                )
+            }
+        } else if ambiguous {
+            mxCorrLog(logDebug, catNSE, "Pending entry ambiguous", reason: "missing_account_or_peer",
+                      accountResolved: true, namespaceResolved: true, accountMatches: false,
+                      peerResolved: true, peerMatches: false, messageMatches: true,
+                      snapshotAvailable: false, notificationPreviewAvailable: source == "notification",
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+        }
+        return reconciled
+    }
+
     @objc static func allDeletedMessagesLog() -> [[String: Any]] {
         return deletedQueue.sync { return _deletedLogCache }
+    }
+
+    /// Strictly isolated per-chat deleted log: requires confirmed active accountId.
+    /// Legacy records without accountId remain safely persisted in `deleted_log.json`
+    /// but are NEVER shown inside a specific account's dialog.
+    @objc static func deletedMessagesLog(forPeer peer: Int64) -> [[String: Any]] {
+        let ownId = currentAccountId()
+        guard peer != 0, ownId > 0 else { return [] }
+        return deletedQueue.sync {
+            return _deletedLogCache.filter { entry in
+                let p = (entry["peer"] as? NSNumber)?.int64Value ?? 0
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc == ownId && p == peer
+            }
+        }
     }
 
     @objc static func clearDeletedMessagesLog() {
@@ -391,6 +578,23 @@ class TLParser: NSObject {
             _deletedLogCache = []
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
             UserDefaults.standard.removeObject(forKey: kDeletedLogKey)
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil)
+        }
+    }
+
+    @objc static func clearDeletedMessagesLog(forAccountId accountId: Int64) {
+        guard accountId > 0 else { return }
+        deletedQueue.async(flags: .barrier) {
+            _deletedLogCache = _deletedLogCache.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc != accountId
+            }
+            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil)
         }
     }
 
@@ -450,6 +654,157 @@ class TLParser: NSObject {
 
     // MARK: - Background Notification Cache Import (from NotificationServiceExtension)
 
+    // Minimal local-only mapping: confirmed AccountRecordId -> Telegram User ID.
+    // Never stores tokens, auth keys, names, or phone numbers.
+    private static let kAccountMappingKey = "MxAccountMappingTable"
+    private static let accountMapQueue = DispatchQueue(label: "com.mx.accountMap")
+    private static var _accountRecordToUserId: [Int64: Int64] = {
+        guard let raw = UserDefaults.standard.dictionary(forKey: "MxAccountMappingTable") as? [String: NSNumber] else {
+            return [:]
+        }
+        var out = [Int64: Int64]()
+        for (k, v) in raw {
+            if let recId = Int64(k), recId > 0, v.int64Value > 0 {
+                out[recId] = v.int64Value
+            }
+        }
+        return out
+    }()
+
+    private static func persistAccountMappingLocked() {
+        var out = [String: NSNumber]()
+        for (recId, uid) in _accountRecordToUserId where recId > 0 && uid > 0 {
+            out["\(recId)"] = NSNumber(value: uid)
+        }
+        UserDefaults.standard.set(out, forKey: kAccountMappingKey)
+    }
+
+    private static func mappedUserId(forAccountRecordId recordId: Int64) -> Int64? {
+        guard recordId > 0 else { return nil }
+        return accountMapQueue.sync { _accountRecordToUserId[recordId] }
+    }
+
+    private static func findAccountRecordId(_ value: Any, depth: Int) -> Int64? {
+        guard depth < 5 else { return nil }
+        let u = unwrapOptional(value)
+        let mirror = Mirror(reflecting: u)
+        for child in mirror.children {
+            if child.label == "account" {
+                let accMirror = Mirror(reflecting: unwrapOptional(child.value))
+                for ac in accMirror.children where ac.label == "id" {
+                    let idObj = unwrapOptional(ac.value)
+                    if let n = rawNumber(idObj), n > 0 { return n }
+                    for inner in Mirror(reflecting: idObj).children {
+                        if (inner.label == "int64" || inner.label == "rawValue"),
+                           let n = rawNumber(inner.value), n > 0 {
+                            return n
+                        }
+                    }
+                }
+            }
+        }
+        for child in mirror.children {
+            let followable = (child.label == "context") || (child.label == "some") || (child.label == nil)
+            guard followable || mirror.displayStyle == .optional else { continue }
+            if let found = findAccountRecordId(child.value, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+
+    @objc static func registerAccountContext(_ context: Any?) {
+        guard let ctx = context else { return }
+        guard let userIdNum = findOwnPeerId(ctx, depth: 0), userIdNum.int64Value > 0 else { return }
+        let userId = userIdNum.int64Value
+        let prevOwn = currentAccountId()
+        if prevOwn != userId {
+            UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
+            mxCorrLog(logInfo, catNSE, "Account identity resolved", reason: prevOwn == 0 ? "context_initial" : "context_switched",
+                      accountResolved: true, namespaceResolved: true, accountMatches: true,
+                      peerResolved: false, peerMatches: false, messageMatches: false,
+                      snapshotAvailable: false, notificationPreviewAvailable: false,
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+        }
+        guard let recordId = findAccountRecordId(ctx, depth: 0), recordId > 0 else { return }
+        var created = false
+        var updated = false
+        accountMapQueue.sync {
+            if let existing = _accountRecordToUserId[recordId] {
+                if existing != userId {
+                    _accountRecordToUserId[recordId] = userId
+                    persistAccountMappingLocked()
+                    updated = true
+                }
+            } else {
+                _accountRecordToUserId[recordId] = userId
+                persistAccountMappingLocked()
+                created = true
+            }
+        }
+        if created {
+            mxCorrLog(logInfo, catNSE, "Account mapping created", reason: "account_context",
+                      accountResolved: true, namespaceResolved: true, accountMatches: true,
+                      peerResolved: false, peerMatches: false, messageMatches: false,
+                      snapshotAvailable: false, notificationPreviewAvailable: false,
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+            importBackgroundNotificationCache()
+        } else if updated {
+            mxCorrLog(logInfo, catNSE, "Account mapping updated", reason: "account_switched",
+                      accountResolved: true, namespaceResolved: true, accountMatches: true,
+                      peerResolved: false, peerMatches: false, messageMatches: false,
+                      snapshotAvailable: false, notificationPreviewAvailable: false,
+                      reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                      localPreviewDisplayed: false)
+            importBackgroundNotificationCache()
+        } else if prevOwn != userId {
+            importBackgroundNotificationCache()
+        }
+    }
+
+    @objc static func clearAccountMapping(forUserId userId: Int64) {
+        guard userId > 0 else { return }
+        accountMapQueue.sync {
+            let keys = _accountRecordToUserId.filter { $0.value == userId }.map { $0.key }
+            if !keys.isEmpty {
+                for k in keys { _accountRecordToUserId.removeValue(forKey: k) }
+                persistAccountMappingLocked()
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func mxCorrLog(_ level: Int32,
+                                  _ category: UInt32,
+                                  _ event: StaticString,
+                                  reason: String,
+                                  accountResolved: Bool,
+                                  namespaceResolved: Bool,
+                                  accountMatches: Bool,
+                                  peerResolved: Bool,
+                                  peerMatches: Bool,
+                                  messageMatches: Bool,
+                                  snapshotAvailable: Bool,
+                                  notificationPreviewAvailable: Bool,
+                                  reconciliationSucceeded: Bool,
+                                  chatHistoryEntryAvailable: Bool,
+                                  localPreviewDisplayed: Bool) {
+        guard MxDebugLogShouldLog(level, category) else { return }
+        event.withUTF8Buffer { buf in
+            let s = String(decoding: buf, as: UTF8.self)
+            s.withCString { eC in
+                reason.withCString { rC in
+                    MxDebugLogNSECorrelationEvent(level, category, eC, rC,
+                                                  accountResolved, namespaceResolved, accountMatches,
+                                                  peerResolved, peerMatches, messageMatches,
+                                                  snapshotAvailable, notificationPreviewAvailable,
+                                                  reconciliationSucceeded, chatHistoryEntryAvailable,
+                                                  localPreviewDisplayed)
+                }
+            }
+        }
+    }
+
     private static let nseImportQueue = DispatchQueue(label: "com.mx.nse.import", qos: .utility)
 
     private static func importNSEDiagEntries(from dir: URL) {
@@ -472,42 +827,67 @@ class TLParser: NSObject {
             let rsn = (item["reason"] as? String)
             let dur = (item["durMs"] as? NSNumber)?.doubleValue ?? -1.0
             let cnt = (item["count"] as? NSNumber)?.int64Value ?? Int64.min
+            let tsMs = (item["ts"] as? NSNumber)?.int64Value ?? 0
+            let op = (item["op"] as? String)
+
+            if evt == "Notification received" {
+                MxDebugLogRecordNSEStat(nseStatNotificationsReceived, 1)
+            } else if evt == "Cache write completed" || evt == "nse_cached" {
+                MxDebugLogRecordNSEStat(nseStatCacheWritesCompleted, 1)
+            } else if evt == "nse_skipped_duplicate" {
+                MxDebugLogRecordNSEStat(nseStatDuplicatesSkipped, 1)
+            } else if evt == "nse_skipped_unscoped_account" || evt == "nse_skipped_no_ids" {
+                MxDebugLogRecordNSEStat(nseStatRejectedEntries, 1)
+            }
+
             guard MxDebugLogShouldLog(lvl, catNSE) else { continue }
             evt.withCString { eC in
-                let sendWithReason: (UnsafePointer<CChar>?) -> Void = { rC in
-                    MxDebugLogEvent(lvl, catNSE, eC, rC, nil, dur, cnt, nil)
+                let callEvent: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { rC, oC in
+                    MxDebugLogNSEEvent(lvl, eC, rC, dur, cnt, tsMs, oC)
                 }
-                if let r = rsn, !r.isEmpty {
-                    r.withCString { rC in sendWithReason(rC) }
+                if let r = rsn, !r.isEmpty, let o = op, !o.isEmpty {
+                    r.withCString { rC in o.withCString { oC in callEvent(rC, oC) } }
+                } else if let r = rsn, !r.isEmpty {
+                    r.withCString { rC in callEvent(rC, nil) }
+                } else if let o = op, !o.isEmpty {
+                    o.withCString { oC in callEvent(nil, oC) }
                 } else {
-                    sendWithReason(nil)
+                    callEvent(nil, nil)
                 }
             }
         }
     }
 
-    private static func cacheMessageSnapshotIfMissing(id: Int32, peer: Int64, text: String) {
-        guard id != 0, peer != 0, !text.isEmpty else { return }
-        deletedQueue.async(flags: .barrier) {
-            let key = "\(peer):\(id)"
+    private static func cacheMessageSnapshotIfMissing(id: Int32, peer: Int64, text: String, source: String = "notification", accountId: Int64 = 0) -> Bool {
+        guard id != 0, peer != 0, !text.isEmpty else { return false }
+        let resolvedAcc = accountId > 0 ? accountId : currentAccountId()
+        var stored = false
+        deletedQueue.sync(flags: .barrier) {
+            let key = "\(resolvedAcc):\(peer):\(id)"
             if _msgTextSnapshots[key] == nil {
                 _msgTextSnapshots[key] = text
+                _msgTextSources[key] = source
+                stored = true
                 if _msgTextSnapshots.count > 3000 {
                     for k in _msgTextSnapshots.keys.prefix(600) {
                         _msgTextSnapshots.removeValue(forKey: k)
+                        _msgTextSources.removeValue(forKey: k)
                     }
                 }
             }
             if peer >= -1_000_000_000_000 && _msgTextById["\(id)"] == nil {
-                _msgTextById["\(id)"] = ["peer": peer, "text": text]
+                _msgTextById["\(id)"] = ["peer": peer, "text": text, "source": source, "accountId": resolvedAcc]
                 if _msgTextById.count > 2000 {
                     for k in _msgTextById.keys.prefix(400) {
                         _msgTextById.removeValue(forKey: k)
                     }
                 }
             }
-            scheduleSnapshotPersistLocked()
+            if stored {
+                scheduleSnapshotPersistLocked()
+            }
         }
+        return stored
     }
 
     @objc static func importBackgroundNotificationCache() {
@@ -522,6 +902,8 @@ class TLParser: NSObject {
             let cacheURL = dir.appendingPathComponent("pending_cache.json")
             guard FileManager.default.fileExists(atPath: cacheURL.path) else { return }
 
+            mxLog(logDebug, catNSE, "Cache read started")
+
             let defaults = UserDefaults.standard
             let cacheEnabled = defaults.bool(forKey: "MxBackgroundNotificationCache")
             let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
@@ -529,104 +911,201 @@ class TLParser: NSObject {
             let ownId = Int64(defaults.integer(forKey: "MxLastKnownUserId"))
             let cutoff = Date().timeIntervalSince1970 - (48.0 * 3600.0)
 
-            var toImport: [(peer: Int64, msgId: Int32, text: String)] = []
-            var deferredCount: Int64 = 0
+            var toImport: [(item: [String: Any], peer: Int64, msgId: Int32, text: String)] = []
+            var deferredOwnUnknown: Int64 = 0
+            var deferredNamespaceMismatch: Int64 = 0
+            var deferredOtherAccount: Int64 = 0
             var unscopedCount: Int64 = 0
             var expiredCount: Int64 = 0
             var skippedScopeCount: Int64 = 0
+            var rejectedCount: Int64 = 0
 
+            // Phase 1: Read pending queue without deleting entries before main-store save.
+            var readItems: [[String: Any]]?
             let coord = NSFileCoordinator(filePresenter: nil)
             var coordErr: NSError?
-            coord.coordinate(writingItemAt: cacheURL, options: .forReplacing, error: &coordErr) { url in
+            coord.coordinate(readingItemAt: cacheURL, options: [], error: &coordErr) { url in
                 guard let data = try? Data(contentsOf: url),
                       let items = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
-                    try? FileManager.default.removeItem(at: url)
                     return
                 }
-                if !cacheEnabled {
-                    // User disabled background caching: drop pending queue without importing.
-                    try? FileManager.default.removeItem(at: url)
-                    return
-                }
-                var remaining: [[String: Any]] = []
-                for el in items {
-                    let ts = (el["ts"] as? NSNumber)?.doubleValue ?? 0
-                    if ts > 0 && ts < cutoff {
-                        expiredCount += 1
-                        continue
-                    }
-                    let accId = (el["accountId"] as? NSNumber)?.int64Value ?? 0
-                    let peer = (el["peer"] as? NSNumber)?.int64Value ?? 0
-                    let msgId = (el["msgId"] as? NSNumber)?.int32Value ?? 0
-                    guard peer != 0, msgId > 0, let text = el["text"] as? String, !text.isEmpty else {
-                        continue
-                    }
-                    // Strict account isolation: NEVER attach an unknown-account entry
-                    // (accId == 0) to an arbitrary active account.
-                    if accId <= 0 {
-                        unscopedCount += 1
-                        continue
-                    }
-                    if ownId == 0 || accId != ownId {
-                        remaining.append(el)
-                        deferredCount += 1
-                        continue
-                    }
-                    toImport.append((peer: peer, msgId: msgId, text: text))
-                }
-
-                if remaining.isEmpty {
-                    try? FileManager.default.removeItem(at: url)
-                } else if let out = try? JSONSerialization.data(withJSONObject: remaining, options: []) {
-                    try? out.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                    var rv = URLResourceValues()
-                    rv.isExcludedFromBackup = true
-                    var mutURL = url
-                    try? mutURL.setResourceValues(rv)
-                }
+                readItems = items
             }
 
             if !cacheEnabled {
+                var delErr: NSError?
+                coord.coordinate(writingItemAt: cacheURL, options: .forDeleting, error: &delErr) { url in
+                    try? FileManager.default.removeItem(at: url)
+                }
                 mxLog(logDebug, catNSE, "NSE cache cleared", reason: "toggle_off")
                 return
             }
 
+            guard let items = readItems else { return }
+
+            var keysToRemove = Set<String>()
+            var remainingKeys = Set<String>()
+            for el in items {
+                let entryKey = (el["key"] as? String) ?? ""
+                let ts = (el["ts"] as? NSNumber)?.doubleValue ?? 0
+                if ts > 0 && ts < cutoff {
+                    expiredCount += 1
+                    if !entryKey.isEmpty { keysToRemove.insert(entryKey) }
+                    continue
+                }
+                let accId = (el["accountId"] as? NSNumber)?.int64Value ?? 0
+                let accNamespace = (el["accountNamespace"] as? String) ?? "unknown"
+                let peer = (el["peer"] as? NSNumber)?.int64Value ?? 0
+                let msgId = (el["msgId"] as? NSNumber)?.int32Value ?? 0
+                guard peer != 0, msgId > 0, let text = el["text"] as? String, !text.isEmpty else {
+                    rejectedCount += 1
+                    if !entryKey.isEmpty { keysToRemove.insert(entryKey) }
+                    continue
+                }
+                // Strict account isolation: NEVER attach an unknown-account entry
+                // (accId == 0) to an arbitrary active account.
+                if accId <= 0 {
+                    unscopedCount += 1
+                    if !entryKey.isEmpty { keysToRemove.insert(entryKey) }
+                    continue
+                }
+                if ownId == 0 {
+                    deferredOwnUnknown += 1
+                    if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
+                    continue
+                }
+                if accNamespace == "tg_user_id" {
+                    if accId != ownId {
+                        deferredOtherAccount += 1
+                        if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
+                        continue
+                    }
+                } else {
+                    // `account_id` / `unknown` (including legacy mx43 entries): resolve
+                    // ONLY through the confirmed AccountRecordId -> Telegram User ID map.
+                    // Never compare raw numbers across different ID namespaces.
+                    guard let mappedUid = mappedUserId(forAccountRecordId: accId) else {
+                        deferredNamespaceMismatch += 1
+                        if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
+                        continue
+                    }
+                    mxCorrLog(logDebug, catNSE, "Account mapping resolved", reason: accNamespace,
+                              accountResolved: true, namespaceResolved: true, accountMatches: mappedUid == ownId,
+                              peerResolved: peer != 0, peerMatches: peer != 0, messageMatches: msgId > 0,
+                              snapshotAvailable: false, notificationPreviewAvailable: true,
+                              reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                              localPreviewDisplayed: false)
+                    if mappedUid != ownId {
+                        deferredOtherAccount += 1
+                        if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
+                        continue
+                    }
+                }
+                toImport.append((item: el, peer: peer, msgId: msgId, text: text))
+            }
+
+            // Phase 2: Save confirmed snapshots & reconcile pending deleted log entries.
             var importedCount: Int64 = 0
-            for item in toImport {
+            for entry in toImport {
+                let itemKey = (entry.item["key"] as? String) ?? ""
                 var used = false
                 if antiRevoke {
-                    if isDeletedScopeAllowed(peer: item.peer) && !isPeerSkippedForDeleted(item.peer) {
-                        cacheMessageSnapshotIfMissing(id: item.msgId, peer: item.peer, text: item.text)
-                        used = true
+                    if isDeletedScopeAllowed(peer: entry.peer) && !isPeerSkippedForDeleted(entry.peer) {
+                        let stored = cacheMessageSnapshotIfMissing(id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification", accountId: ownId)
+                        let reconciled = reconcileDeletedLogEntry(accountId: ownId, id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification")
+                        if stored || reconciled {
+                            used = true
+                        }
                     } else {
                         skippedScopeCount += 1
                     }
                 }
                 if antiEdit {
                     // Never overwrites an already-recorded network original.
-                    recordOriginalText(item.text, forId: item.msgId, peer: item.peer)
+                    recordOriginalText(entry.text, forId: entry.msgId, peer: entry.peer)
                     used = true
                 }
                 if used {
                     importedCount += 1
                 }
+                if !itemKey.isEmpty {
+                    keysToRemove.insert(itemKey)
+                }
+            }
+
+            // Phase 3: Remove ONLY entries that were expired, rejected, or confirmed saved.
+            // Preserve deferred entries and any brand-new entries written concurrently by NSE.
+            if !keysToRemove.isEmpty {
+                var writeErr: NSError?
+                coord.coordinate(writingItemAt: cacheURL, options: .forReplacing, error: &writeErr) { url in
+                    guard let data = try? Data(contentsOf: url),
+                          let latest = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+                        return
+                    }
+                    let kept = latest.filter { el in
+                        let k = (el["key"] as? String) ?? ""
+                        return !keysToRemove.contains(k)
+                    }
+                    if kept.isEmpty {
+                        try? FileManager.default.removeItem(at: url)
+                    } else if let out = try? JSONSerialization.data(withJSONObject: kept, options: []) {
+                        try? out.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                        var rv = URLResourceValues()
+                        rv.isExcludedFromBackup = true
+                        var mutURL = url
+                        try? mutURL.setResourceValues(rv)
+                    }
+                }
             }
 
             if importedCount > 0 {
-                mxLog(logInfo, catNSE, "NSE cache imported", count: importedCount)
+                MxDebugLogRecordNSEStat(nseStatCacheEntriesImported, importedCount)
+                mxLog(logInfo, catNSE, "Cache entry imported", count: importedCount)
             }
-            if deferredCount > 0 {
-                mxLog(logDebug, catNSE, "NSE cache deferred other account", count: deferredCount)
+            if deferredOwnUnknown > 0 {
+                MxDebugLogRecordNSEStat(nseStatOwnAccountUnavailable, deferredOwnUnknown)
+                MxDebugLogRecordNSEStat(nseStatImportDeferred, deferredOwnUnknown)
+                mxLog(logDebug, catNSE, "Account identity unavailable", reason: "own_account_unknown", count: deferredOwnUnknown)
+                mxLog(logDebug, catNSE, "Import deferred", reason: "account_not_ready", count: deferredOwnUnknown)
+            }
+            if deferredNamespaceMismatch > 0 {
+                MxDebugLogRecordNSEStat(nseStatNamespaceMismatches, deferredNamespaceMismatch)
+                MxDebugLogRecordNSEStat(nseStatImportDeferred, deferredNamespaceMismatch)
+                mxCorrLog(logWarn, catNSE, "Account mapping unavailable", reason: "unsupported_account_namespace",
+                          accountResolved: ownId > 0, namespaceResolved: false, accountMatches: false,
+                          peerResolved: false, peerMatches: false, messageMatches: false,
+                          snapshotAvailable: false, notificationPreviewAvailable: true,
+                          reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                          localPreviewDisplayed: false)
+                mxLog(logWarn, catNSE, "Account namespace mismatch", reason: "unsupported_account_namespace", count: deferredNamespaceMismatch)
+            }
+            if deferredOtherAccount > 0 {
+                MxDebugLogRecordNSEStat(nseStatAccountMismatches, deferredOtherAccount)
+                MxDebugLogRecordNSEStat(nseStatImportDeferred, deferredOtherAccount)
+                mxCorrLog(logDebug, catNSE, "Account isolation rejected", reason: "different_account",
+                          accountResolved: ownId > 0, namespaceResolved: true, accountMatches: false,
+                          peerResolved: false, peerMatches: false, messageMatches: false,
+                          snapshotAvailable: false, notificationPreviewAvailable: true,
+                          reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
+                          localPreviewDisplayed: false)
+                mxLog(logDebug, catNSE, "Account mismatch", reason: "different_account", count: deferredOtherAccount)
             }
             if unscopedCount > 0 {
-                mxLog(logDebug, catNSE, "NSE cache dropped unscoped account", count: unscopedCount)
+                MxDebugLogRecordNSEStat(nseStatRejectedEntries, unscopedCount)
+                mxLog(logDebug, catNSE, "Cache entry rejected", reason: "missing_account_id", count: unscopedCount)
+            }
+            if rejectedCount > 0 {
+                MxDebugLogRecordNSEStat(nseStatRejectedEntries, rejectedCount)
+                mxLog(logDebug, catNSE, "Cache entry rejected", reason: "missing_ids", count: rejectedCount)
             }
             if expiredCount > 0 {
-                mxLog(logDebug, catNSE, "NSE cache expired dropped", count: expiredCount)
+                MxDebugLogRecordNSEStat(nseStatExpiredDropped, expiredCount)
+                mxLog(logDebug, catNSE, "Cache entry expired", reason: "cache_expired", count: expiredCount)
             }
             if skippedScopeCount > 0 {
-                mxLog(logDebug, catNSE, "NSE cache skipped scope", count: skippedScopeCount)
+                mxLog(logDebug, catNSE, "Cache entry rejected", reason: "scope_disabled", count: skippedScopeCount)
             }
+            _ = remainingKeys
         }
     }
 
@@ -2116,9 +2595,12 @@ class TLParser: NSObject {
 
     @objc static func getCurrentUserId() -> NSNumber? {
         if let context = sharedContext, let id = findOwnPeerId(context, depth: 0) {
-            // Cached the moment it resolves, so the answer survives a launch
-            // where the context has not been handed over yet.
-            UserDefaults.standard.set(id.int64Value, forKey: "MxLastKnownUserId")
+            let prev = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
+            if prev != id.int64Value {
+                UserDefaults.standard.set(id.int64Value, forKey: "MxLastKnownUserId")
+                mxLog(logInfo, catNSE, "Account identity resolved", reason: prev == 0 ? "context_initial" : "context_switched")
+                importBackgroundNotificationCache()
+            }
             return id
         }
         let savedId = UserDefaults.standard.integer(forKey: "MxLastKnownUserId")
@@ -2142,12 +2624,15 @@ class TLParser: NSObject {
     /// Every users vector the server sends marks you with `self` at flags bit
     /// 10, which needs no cooperation from the app.
     private static func noteOwnUser(in users: [Api.User]) {
-        guard UserDefaults.standard.integer(forKey: "MxLastKnownUserId") == 0 else { return }
+        let prev = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
         for user in users {
             guard case let .user(data) = user else { continue }
             guard (Int(data.flags) & Int(1 << 10)) != 0 else { continue }
-            UserDefaults.standard.set(data.id, forKey: "MxLastKnownUserId")
-            mxLog(logInfo, catCore, "Own account state resolved")
+            if prev != data.id {
+                UserDefaults.standard.set(data.id, forKey: "MxLastKnownUserId")
+                mxLog(logInfo, catNSE, "Account identity resolved", reason: prev == 0 ? "initial" : "account_changed")
+                importBackgroundNotificationCache()
+            }
             return
         }
     }

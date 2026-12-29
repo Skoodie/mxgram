@@ -77,6 +77,46 @@ void MxDebugLogTLParserEvent(int32_t level,
                              const char *source,
                              int64_t occurrences);
 
+// NSE background cache telemetry & timestamp-preserving structured events.
+typedef NS_ENUM(int32_t, MxNSEStatKind) {
+    MxNSEStatNotificationsReceived = 0,
+    MxNSEStatCacheWritesCompleted  = 1,
+    MxNSEStatCacheEntriesImported  = 2,
+    MxNSEStatImportDeferred        = 3,
+    MxNSEStatImportRetries         = 4,
+    MxNSEStatNamespaceMismatches   = 5,
+    MxNSEStatAccountMismatches     = 6,
+    MxNSEStatOwnAccountUnavailable = 7,
+    MxNSEStatDuplicatesSkipped     = 8,
+    MxNSEStatExpiredDropped        = 9,
+    MxNSEStatRejectedEntries       = 10,
+    MxNSEStatLateReconciliations   = 11,
+};
+
+void MxDebugLogRecordNSEStat(int32_t statKind, int64_t delta);
+void MxDebugLogNSEEvent(int32_t level,
+                        const char *event,
+                        const char *reason,
+                        double durationMs,
+                        int64_t count,
+                        int64_t nseEventTsMs,
+                        const char *opId);
+void MxDebugLogNSECorrelationEvent(int32_t level,
+                                   uint32_t category,
+                                   const char *event,
+                                   const char *reason,
+                                   BOOL accountResolved,
+                                   BOOL namespaceResolved,
+                                   BOOL accountMatches,
+                                   BOOL peerResolved,
+                                   BOOL peerMatches,
+                                   BOOL messageMatches,
+                                   BOOL snapshotAvailable,
+                                   BOOL notificationPreviewAvailable,
+                                   BOOL reconciliationSucceeded,
+                                   BOOL chatHistoryEntryAvailable,
+                                   BOOL localPreviewDisplayed);
+
 // Privacy-safe boolean correlation flags for Read on Reply diagnostics.
 // Never logs peerId, accountId, or messageId.
 void MxDebugLogReadOnReplyEvent(int32_t level,

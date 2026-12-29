@@ -78,6 +78,8 @@ static atomic_int_least64_t sMxPriorTLParseErrors = 0;
 static atomic_int_least64_t sMxPriorTLUnknownCtors = 0;
 static atomic_int_least64_t sMxPriorTLMalformed = 0;
 static atomic_int_least64_t sMxPriorTLUnexpected = 0;
+static atomic_int_least64_t sMxNSEStats[12];
+static atomic_int_least64_t sMxPriorNSEStats[12];
 static atomic_bool sMxViewerActive = false;
 static atomic_bool sMxNotifyScheduled = false;
 static atomic_uint_fast64_t sMxClearGeneration = 0;
@@ -438,6 +440,20 @@ static void mxPersistSessionState(BOOL force) {
         @"tlMalformed": @(atomic_load(&sMxPriorTLMalformed) + atomic_load(&sMxTLMalformed)),
         @"tlUnexpected": @(atomic_load(&sMxPriorTLUnexpected) + atomic_load(&sMxTLUnexpected)),
         @"tlClassified": tlClassified ?: @{},
+        @"nseStats": @[
+            @(atomic_load(&sMxPriorNSEStats[0]) + atomic_load(&sMxNSEStats[0])),
+            @(atomic_load(&sMxPriorNSEStats[1]) + atomic_load(&sMxNSEStats[1])),
+            @(atomic_load(&sMxPriorNSEStats[2]) + atomic_load(&sMxNSEStats[2])),
+            @(atomic_load(&sMxPriorNSEStats[3]) + atomic_load(&sMxNSEStats[3])),
+            @(atomic_load(&sMxPriorNSEStats[4]) + atomic_load(&sMxNSEStats[4])),
+            @(atomic_load(&sMxPriorNSEStats[5]) + atomic_load(&sMxNSEStats[5])),
+            @(atomic_load(&sMxPriorNSEStats[6]) + atomic_load(&sMxNSEStats[6])),
+            @(atomic_load(&sMxPriorNSEStats[7]) + atomic_load(&sMxNSEStats[7])),
+            @(atomic_load(&sMxPriorNSEStats[8]) + atomic_load(&sMxNSEStats[8])),
+            @(atomic_load(&sMxPriorNSEStats[9]) + atomic_load(&sMxNSEStats[9])),
+            @(atomic_load(&sMxPriorNSEStats[10]) + atomic_load(&sMxNSEStats[10])),
+            @(atomic_load(&sMxPriorNSEStats[11]) + atomic_load(&sMxNSEStats[11])),
+        ],
     };
     [[NSUserDefaults standardUserDefaults] setObject:state forKey:kMxDiagSessionStateKey];
 }
@@ -674,6 +690,12 @@ static void mxLoadSessionStateFromDefaults(void) {
         atomic_store(&sMxPriorTLUnknownCtors, [saved[@"tlUnknownCtors"] longLongValue]);
         atomic_store(&sMxPriorTLMalformed, [saved[@"tlMalformed"] longLongValue]);
         atomic_store(&sMxPriorTLUnexpected, [saved[@"tlUnexpected"] longLongValue]);
+        if ([saved[@"nseStats"] isKindOfClass:[NSArray class]]) {
+            NSArray *arr = saved[@"nseStats"];
+            for (int i = 0; i < 12 && i < (int)arr.count; i++) {
+                atomic_store(&sMxPriorNSEStats[i], [arr[i] longLongValue]);
+            }
+        }
         mxPersistSessionState(YES);
     } else if (enabled) {
         // Active session upgraded to a different build commit or lacks session ID:
@@ -1055,6 +1077,142 @@ void MxDebugLogReadOnReplyEvent(int32_t level,
     });
 }
 
+void MxDebugLogRecordNSEStat(int32_t statKind, int64_t delta) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 12 || delta == 0) return;
+    atomic_fetch_add(&sMxNSEStats[statKind], delta);
+}
+
+void MxDebugLogNSEEvent(int32_t level,
+                        const char *event,
+                        const char *reason,
+                        double durationMs,
+                        int64_t count,
+                        int64_t nseEventTsMs,
+                        const char *opId) {
+    if (!MxDebugLogShouldLog(level, MxLogCatNSE)) return;
+    if (!mxEnterLoggerGuard()) return;
+
+    int64_t pending = atomic_fetch_add(&sMxPendingCount, 1) + 1;
+    if (pending > kMxMaxQueuedEvents) {
+        atomic_fetch_sub(&sMxPendingCount, 1);
+        atomic_fetch_add(&sMxDroppedOverflow, 1);
+        mxLeaveLoggerGuard();
+        return;
+    }
+
+    char cleanEvent[68];
+    char cleanReason[52];
+    char cleanOp[16];
+    mxSanitizeField(event, cleanEvent, sizeof(cleanEvent), YES);
+    mxSanitizeField(reason, cleanReason, sizeof(cleanReason), YES);
+    mxSanitizeOpId(opId, cleanOp, sizeof(cleanOp));
+    if (cleanEvent[0] == '\0') {
+        strlcpy(cleanEvent, "nse_event", sizeof(cleanEvent));
+    }
+
+    NSString *evtStr = [NSString stringWithUTF8String:cleanEvent];
+    NSString *rsnStr = cleanReason[0] ? [NSString stringWithUTF8String:cleanReason] : nil;
+    NSString *opStr = cleanOp[0] ? [NSString stringWithUTF8String:cleanOp] : nil;
+    int64_t tsMs = mxNowMs();
+    uint64_t gen = atomic_load(&sMxClearGeneration);
+
+    mxEnsureMetaState();
+    mxLeaveLoggerGuard();
+
+    NSString *spamKey = [NSString stringWithFormat:@"nse|%d|%@|%@", level, evtStr, rsnStr ?: @""];
+    NSString *sidTag = mxCurrentSessionTag();
+    mxCommitLogLineOnQueue(level, MxLogCatNSE, spamKey, tsMs, gen, ^NSString *(NSUInteger suppressedToNote) {
+        NSString *tsStr = mxFormatTimestampMs(tsMs);
+        NSString *lvlName = MxDebugLogLevelName(level);
+        NSMutableString *line = [NSMutableString stringWithFormat:@"[%@] %@[%@] [NSE] %@",
+                                 tsStr, sidTag, lvlName, evtStr];
+        if (count != INT64_MIN) {
+            [line appendFormat:@" count=%lld", count];
+        }
+        if (rsnStr.length) {
+            [line appendFormat:@" reason=%@", rsnStr];
+        }
+        if (durationMs >= 0.0 && isfinite(durationMs)) {
+            [line appendFormat:@" dur=%.1fms", durationMs];
+        }
+        if (nseEventTsMs > 0 && nseEventTsMs != tsMs) {
+            [line appendFormat:@" nseTs=%@", mxFormatTimestampMs(nseEventTsMs)];
+        }
+        if (opStr.length) {
+            [line appendFormat:@" op=%@", opStr];
+        }
+        if (suppressedToNote > 0) {
+            [line appendFormat:@" suppressed=%lu", (unsigned long)suppressedToNote];
+        }
+        [line appendString:@"\n"];
+        return line;
+    });
+}
+
+void MxDebugLogNSECorrelationEvent(int32_t level,
+                                   uint32_t category,
+                                   const char *event,
+                                   const char *reason,
+                                   BOOL accountResolved,
+                                   BOOL namespaceResolved,
+                                   BOOL accountMatches,
+                                   BOOL peerResolved,
+                                   BOOL peerMatches,
+                                   BOOL messageMatches,
+                                   BOOL snapshotAvailable,
+                                   BOOL notificationPreviewAvailable,
+                                   BOOL reconciliationSucceeded,
+                                   BOOL chatHistoryEntryAvailable,
+                                   BOOL localPreviewDisplayed) {
+    if (!MxDebugLogShouldLog(level, category)) return;
+    if (!mxEnterLoggerGuard()) return;
+
+    int64_t pending = atomic_fetch_add(&sMxPendingCount, 1) + 1;
+    if (pending > kMxMaxQueuedEvents) {
+        atomic_fetch_sub(&sMxPendingCount, 1);
+        atomic_fetch_add(&sMxDroppedOverflow, 1);
+        mxLeaveLoggerGuard();
+        return;
+    }
+
+    char cleanEvent[68];
+    char cleanReason[52];
+    mxSanitizeField(event, cleanEvent, sizeof(cleanEvent), YES);
+    mxSanitizeField(reason, cleanReason, sizeof(cleanReason), YES);
+    NSString *evtStr = cleanEvent[0] ? [NSString stringWithUTF8String:cleanEvent] : @"event";
+    NSString *rsnStr = cleanReason[0] ? [NSString stringWithUTF8String:cleanReason] : nil;
+    int64_t tsMs = mxNowMs();
+    uint64_t gen = atomic_load(&sMxClearGeneration);
+
+    mxEnsureMetaState();
+    mxLeaveLoggerGuard();
+
+    NSString *catName = MxDebugLogCategoryName(category);
+    NSString *spamKey = [NSString stringWithFormat:@"corr|%u|%d|%@|%@", category, level, evtStr, rsnStr ?: @""];
+    NSString *sidTag = mxCurrentSessionTag();
+    mxCommitLogLineOnQueue(level, category, spamKey, tsMs, gen, ^NSString *(NSUInteger suppressedToNote) {
+        NSString *tsStr = mxFormatTimestampMs(tsMs);
+        NSString *lvlName = MxDebugLogLevelName(level);
+        NSMutableString *line = [NSMutableString stringWithFormat:@"[%@] %@[%@] [%@] %@",
+                                 tsStr, sidTag, lvlName, catName, evtStr];
+        if (rsnStr.length) {
+            [line appendFormat:@" reason=%@", rsnStr];
+        }
+        [line appendFormat:@" accountResolved=%d namespaceResolved=%d accountMatches=%d peerResolved=%d peerMatches=%d messageMatches=%d snapshotAvailable=%d notificationPreviewAvailable=%d reconciliationSucceeded=%d chatHistoryEntryAvailable=%d localPreviewDisplayed=%d",
+         accountResolved ? 1 : 0, namespaceResolved ? 1 : 0, accountMatches ? 1 : 0,
+         peerResolved ? 1 : 0, peerMatches ? 1 : 0, messageMatches ? 1 : 0,
+         snapshotAvailable ? 1 : 0, notificationPreviewAvailable ? 1 : 0,
+         reconciliationSucceeded ? 1 : 0, chatHistoryEntryAvailable ? 1 : 0,
+         localPreviewDisplayed ? 1 : 0];
+        if (suppressedToNote > 0) {
+            [line appendFormat:@" suppressed=%lu", (unsigned long)suppressedToNote];
+        }
+        [line appendString:@"\n"];
+        return line;
+    });
+}
+
 void MxDebugLogRecordTLStat(int32_t outcome,
                             uint32_t ctor,
                             const char *typeName,
@@ -1371,6 +1529,10 @@ void MxDebugLogClear(void) {
     atomic_store(&sMxPriorTLUnknownCtors, 0);
     atomic_store(&sMxPriorTLMalformed, 0);
     atomic_store(&sMxPriorTLUnexpected, 0);
+    for (int i = 0; i < 12; i++) {
+        atomic_store(&sMxNSEStats[i], 0);
+        atomic_store(&sMxPriorNSEStats[i], 0);
+    }
     atomic_store(&sMxLastErrorMs, 0);
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kMxDiagSessionStateKey];
 
@@ -1504,6 +1666,20 @@ NSDictionary<NSString *, id> *MxDebugLogGetStats(void) {
         @"priorWarningsByCategory": priWarnCopy ?: @{},
         @"priorSuppressedByCategory": priSupCopy ?: @{},
         @"tlStats": tlStats,
+        @"nseStats": @{
+            @"notificationsReceived": @(atomic_load(&sMxPriorNSEStats[0]) + atomic_load(&sMxNSEStats[0])),
+            @"cacheWritesCompleted": @(atomic_load(&sMxPriorNSEStats[1]) + atomic_load(&sMxNSEStats[1])),
+            @"cacheEntriesImported": @(atomic_load(&sMxPriorNSEStats[2]) + atomic_load(&sMxNSEStats[2])),
+            @"importDeferred": @(atomic_load(&sMxPriorNSEStats[3]) + atomic_load(&sMxNSEStats[3])),
+            @"importRetries": @(atomic_load(&sMxPriorNSEStats[4]) + atomic_load(&sMxNSEStats[4])),
+            @"namespaceMismatches": @(atomic_load(&sMxPriorNSEStats[5]) + atomic_load(&sMxNSEStats[5])),
+            @"accountMismatches": @(atomic_load(&sMxPriorNSEStats[6]) + atomic_load(&sMxNSEStats[6])),
+            @"ownAccountUnavailable": @(atomic_load(&sMxPriorNSEStats[7]) + atomic_load(&sMxNSEStats[7])),
+            @"duplicatesSkipped": @(atomic_load(&sMxPriorNSEStats[8]) + atomic_load(&sMxNSEStats[8])),
+            @"expiredDropped": @(atomic_load(&sMxPriorNSEStats[9]) + atomic_load(&sMxNSEStats[9])),
+            @"rejectedEntries": @(atomic_load(&sMxPriorNSEStats[10]) + atomic_load(&sMxNSEStats[10])),
+            @"lateReconciliations": @(atomic_load(&sMxPriorNSEStats[11]) + atomic_load(&sMxNSEStats[11])),
+        },
         @"modules": modCopy ?: @{},
     };
 }
@@ -1679,13 +1855,21 @@ NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions) {
         kAntiRevokeGroups, kAntiRevokeChannels, kAntiEdit, kAntiAutoDelete,
         kAntiSelfDestruct, kHideDisappearingLabel, kDisableForwardRestriction,
         kForwardDropAuthor, kDisableScreenshotNotification, kDeleteBanner,
+        kBackgroundNotificationCache,
         kDisableAllAds, kShowSensitiveContent, kShowBlockedChats, kHideStories,
         kShowPeerInfo, kProfileChangesLog, kVideoToVoice, kSendAsVoice,
         kConfirmCalls, kCustomStarsEnabled, FILE_PICKER_FIX_KEY,
         FAKE_LOCATION_ENABLED_KEY, kFakeDeviceEnabled, kMonochromeIcons, kHideMxBadge
     ];
     for (NSString *k in boolKeys) {
-        [r appendFormat:@"%@=%d\n", k, [d boolForKey:k] ? 1 : 0];
+        BOOL isScopeDefaultTrue = [k isEqualToString:kAntiRevokePrivate] ||
+                                  [k isEqualToString:kAntiRevokeGroups] ||
+                                  [k isEqualToString:kAntiRevokeChannels];
+        if (isScopeDefaultTrue && [d objectForKey:k] == nil) {
+            [r appendFormat:@"%@=1 (effective default)\n", k];
+        } else {
+            [r appendFormat:@"%@=%d\n", k, [d boolForKey:k] ? 1 : 0];
+        }
     }
     [r appendFormat:@"%@=%ld\n", kDownloadSpeedBoost, (long)[d integerForKey:kDownloadSpeedBoost]];
     BOOL hasCoords = ([d objectForKey:FAKE_LATITUDE_KEY] != nil && [d objectForKey:FAKE_LONGITUDE_KEY] != nil);
@@ -1806,6 +1990,21 @@ NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions) {
     } else {
         [r appendString:@"ClassifiedConstructors: none\n"];
     }
+
+    [r appendString:@"\n--- NSE Statistics ---\n"];
+    NSDictionary *nse = stats[@"nseStats"];
+    [r appendFormat:@"NotificationsReceived: %lld\n", [nse[@"notificationsReceived"] longLongValue]];
+    [r appendFormat:@"CacheWritesCompleted: %lld\n", [nse[@"cacheWritesCompleted"] longLongValue]];
+    [r appendFormat:@"CacheEntriesImported: %lld\n", [nse[@"cacheEntriesImported"] longLongValue]];
+    [r appendFormat:@"ImportDeferred: %lld\n", [nse[@"importDeferred"] longLongValue]];
+    [r appendFormat:@"ImportRetries: %lld\n", [nse[@"importRetries"] longLongValue]];
+    [r appendFormat:@"AccountNamespaceMismatches: %lld\n", [nse[@"namespaceMismatches"] longLongValue]];
+    [r appendFormat:@"AccountMismatches: %lld\n", [nse[@"accountMismatches"] longLongValue]];
+    [r appendFormat:@"OwnAccountUnavailable: %lld\n", [nse[@"ownAccountUnavailable"] longLongValue]];
+    [r appendFormat:@"DuplicatesSkipped: %lld\n", [nse[@"duplicatesSkipped"] longLongValue]];
+    [r appendFormat:@"ExpiredDropped: %lld\n", [nse[@"expiredDropped"] longLongValue]];
+    [r appendFormat:@"RejectedEntries: %lld\n", [nse[@"rejectedEntries"] longLongValue]];
+    [r appendFormat:@"LateReconciliations: %lld\n", [nse[@"lateReconciliations"] longLongValue]];
 
     [r appendString:@"\n--- Recent Events (anonymized) ---\n"];
     if (logText.length > 0) {
