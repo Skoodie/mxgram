@@ -143,9 +143,6 @@
 #define kAntiRevokeGroups @"MxAntiRevokeGroups"
 #define kAntiRevokeChannels @"MxAntiRevokeChannels"
 #define kBackgroundNotificationCache @"MxBackgroundNotificationCache"
-#define kShowDeletedInChat @"MxShowDeletedInChat"
-#define kShowDeletedBadge @"MxShowDeletedBadge"
-#define kShowDeletedSource @"MxShowDeletedSource"
 #define kShowDeletedPill @"MxShowDeletedPill"
 
 // The two addresses this tweak reaches out to. Kept here so both the settings

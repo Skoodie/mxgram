@@ -70,8 +70,8 @@ class TestMx45(unittest.TestCase):
         self.assertIn("1047706137", hk)  # auth.logOut
         self.assertIn("clearAccountMappingForUserId:", hk)
         self.assertIn("[TLParser inspectAndRegisterAccountContext:self]", ui)
-        self.assertIn("mxUpdateChatInlineDeletedStrip", ui)
-        self.assertIn("MxNSEStatLocalMessagesRendered", ui)
+        self.assertNotIn("mxUpdateChatInlineDeletedStrip", ui)
+        self.assertNotIn("MxNSEStatLocalMessagesRendered", ui)
         self.assertIn("entryStatus = \"resolved\"", tl)
         self.assertIn("item[\"status\"] = \"expired\"", tl)
         self.assertNotIn("chatHistoryEntryAvailable: textSource == \"network\"", tl)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mx46 regression tests for CHAT_UI diagnostics, Swift ChatControllerImpl
-peer key extraction, multi-message chronological inline deleted drawer,
+peer key extraction, compact chat trash button,
 early-exit reasons, settings toggles, and NSE preservation.
 
 NOTE: Python simulation + static source invariant checks. Does NOT replace
@@ -49,20 +49,26 @@ class TestMx46(unittest.TestCase):
         self.assertIn("[TLParser getChatPeerKeyFromController:vc]", ui)
         self.assertIn("mxCachedChatPeerKey", ui)
         self.assertIn("mxLogChatUIReasonOnce", ui)
-        self.assertIn("kShowDeletedInChat", ch)
-        self.assertIn("kShowDeletedBadge", ch)
-        self.assertIn("kShowDeletedSource", ch)
         self.assertIn("kShowDeletedPill", ch)
 
-    def test_multi_message_chronological_order_and_cap_sim(self):
-        # Deleted log is stored newest-first; inline drawer must reverse to oldest->newest.
-        items = [{"id": i, "text": f"msg-{i}", "ts": 1000.0 + i} for i in range(15, 0, -1)]
-        slice_count = min(len(items), 10)
-        ordered = [items[i] for i in range(slice_count - 1, -1, -1)]
-        self.assertEqual(len(ordered), 10)
-        self.assertEqual(ordered[0]["id"], 6)
-        self.assertEqual(ordered[-1]["id"], 15)
-        self.assertLess(ordered[0]["ts"], ordered[-1]["ts"])
+    def test_pill_opens_scoped_log_without_drawer(self):
+        ui = UIHOOKS_XM.read_text(encoding="utf-8")
+        self.assertNotIn("mxUpdateChatInlineDeletedStrip", ui)
+        self.assertIn("deletedMessagesLogForPeer:peerId", ui)
+        self.assertIn("sheet.peerId = self.peerId;", ui)
+        self.assertIn("deletedMessagesLogForPeer:self.peerId", ui)
+        self.assertIn("action:@selector(didTapPill:)", ui)
+        self.assertIn("(unsigned long)items.count", ui)
+
+    def test_pill_preference_and_timeout(self):
+        ui = UIHOOKS_XM.read_text(encoding="utf-8")
+        menu = UIHOOKS_XM.with_name("Mx.m").read_text(encoding="utf-8")
+        self.assertIn("kShowDeletedPill: @YES", ui)
+        self.assertIn("!mxBoolDefaultTrue(kShowDeletedPill)", ui)
+        self.assertIn("self.isMessagesExpanded ? 13", menu)
+        self.assertIn("case 12: return kShowDeletedPill;", menu)
+        self.assertIn('@"key": kShowDeletedPill', menu)
+        self.assertIn("3.0 * NSEC_PER_SEC", ui)
 
     def test_early_exit_reasons_present(self):
         ui = UIHOOKS_XM.read_text(encoding="utf-8")
@@ -73,7 +79,6 @@ class TestMx46(unittest.TestCase):
             "account_unresolved",
             "peer_unresolved",
             "empty_history",
-            "missing_text",
         ):
             self.assertIn(rsn, ui)
 

@@ -850,7 +850,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"sub": MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts."), @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
     @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
-    @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать баннер с именем и текстом при удалении сообщения.", @"Shows a banner with the name and text when someone deletes a message."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
+    @{@"title": MxTxt(@"Корзина в чате", @"Trash button in chat"), @"sub": MxTxt(@"Показывать число удалённых сообщений. Нажмите на корзину, чтобы открыть журнал этого чата.", @"Show the deleted message count. Tap the trash button to open this chat’s log."), @"key": kShowDeletedPill, @"icon": @"trash.fill", @"color": [UIColor systemRedColor]},
     @{@"title": TGLoc(@"DISABLE_ALL_ADS_TITLE"), @"sub": TGLoc(@"DISABLE_ALL_ADS_SUBTITLE"), @"key": kDisableAllAds, @"icon": @"nosign", @"color": [UIColor systemRedColor]},
     @{@"title": MxTxt(@"Показывать контент 18+", @"Show 18+ Content"), @"sub": MxTxt(@"Включает показ материалов деликатного характера на iOS.", @"Enables sensitive content on iOS."), @"key": kShowSensitiveContent, @"icon": @"eye.trianglebadge.exclamationmark", @"color": [UIColor systemPinkColor]},
     @{@"title": MxTxt(@"Скрытые App Store чаты", @"Show Blocked Chats"), @"sub": MxTxt(@"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"Opens channels and posts hidden by App Store rules."), @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
@@ -1307,7 +1308,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 12 : 0);
+    return 1 + (self.isMessagesExpanded ? 13 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 7 : 0);
   case MEDIA:
@@ -1582,7 +1583,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
       cell.detailTextLabel.text = self.isMessagesExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Анти-удаление, фон. кеш, фильтры, баннер, редакт. и журнал (12)", @"Anti-revoke, bg cache, filters, banner, edit & log (12)");
+          : MxTxt(@"Анти-удаление, фон. кеш, фильтры, баннер, корзина и журнал (13)", @"Anti-revoke, bg cache, filters, banner, trash button & log (13)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       return cell;
@@ -1652,11 +1653,15 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     } else if (mIdx == 8) {
       cell.imageView.image = mxBadgedIcon(@"bell.badge.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Баннер при удалении", @"Delete Banner");
-      cell.detailTextLabel.text = MxTxt(@"Показывать баннер с именем и текстом при удалении сообщения.", @"Shows a banner with the name and text when someone deletes a message.");
+      cell.detailTextLabel.text = MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds.");
     } else if (mIdx == 9) {
       cell.imageView.image = mxBadgedIcon(@"bell.and.waves.left.and.right.fill", [UIColor systemIndigoColor]);
       cell.textLabel.text = MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache");
       cell.detailTextLabel.text = MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden).");
+    } else if (mIdx == 12) {
+      cell.imageView.image = mxBadgedIcon(@"trash.fill", [UIColor systemRedColor]);
+      cell.textLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
+      cell.detailTextLabel.text = MxTxt(@"Показывать число удалённых сообщений. Нажмите на корзину, чтобы открыть журнал этого чата.", @"Show the deleted message count. Tap the trash button to open this chat’s log.");
     }
 
     UISwitch *toggle = (UISwitch *)cell.accessoryView;
@@ -3092,6 +3097,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     case 7: return kDisableScreenshotNotification;
     case 8: return kDeleteBanner;
     case 9: return kBackgroundNotificationCache;
+    case 12: return kShowDeletedPill;
     default: return nil;
     }
   case CONTENT:
