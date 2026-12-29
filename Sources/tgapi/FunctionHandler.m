@@ -273,6 +273,7 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 @property (nonatomic, assign) int32_t maxId;
 @property (nonatomic, assign) uint64_t generation;
 @property (nonatomic, assign) BOOL replayed;
+@property (nonatomic, copy) NSString *opId;
 @property (nonatomic, strong) id metadata;
 @property (nonatomic, strong) id shortMetadata;
 @property (nonatomic, copy) id (^responseParser)(NSData *);
@@ -322,6 +323,8 @@ static void mxSavePendingRead(id accountContext,
 	if (peerUserId == 0 || !payload || !service) return;
 	mxEnsurePendingStorage();
 	id keyCtx = accountContext ?: mxFallbackContext();
+	NSString *savedOpId = nil;
+	BOOL replacedExisting = NO;
 	@synchronized(sPendingLock) {
 		NSMutableDictionary<NSNumber *, MxPendingRead *> *perPeer = [sPendingReadsByContext objectForKey:keyCtx];
 		if (!perPeer) {
@@ -331,21 +334,26 @@ static void mxSavePendingRead(id accountContext,
 		NSNumber *peerKey = @(peerUserId);
 		MxPendingRead *existing = perPeer[peerKey];
 		if (existing && maxId > 0 && existing.maxId >= maxId) {
-			MX_LOG_VERBOSE(MxLogCatReadOnReply, "Pending read kept existing");
+			MX_LOG(MxLogLevelVerbose, MxLogCatReadOnReply, "Pending read kept existing", "not_newer", NULL, -1.0, INT64_MIN, existing.opId.UTF8String);
 			return;
 		}
+		replacedExisting = (existing != nil);
+		char opBuf[9];
+		MxDebugLogNewOpId(opBuf);
+		savedOpId = [NSString stringWithUTF8String:opBuf];
 		MxPendingRead *pending = [MxPendingRead new];
 		pending.payload = [payload copy];
 		pending.maxId = maxId;
 		pending.generation = sPendingGeneration;
 		pending.replayed = NO;
+		pending.opId = savedOpId;
 		pending.metadata = request.metadata;
 		pending.shortMetadata = request.shortMetadata;
 		pending.responseParser = request.responseParser;
 		pending.service = service;
 		perPeer[peerKey] = pending;
 	}
-	MX_LOG_DEBUG(MxLogCatReadOnReply, "Pending read saved");
+	MX_LOG(MxLogLevelDebug, MxLogCatReadOnReply, "Pending read saved", replacedExisting ? "updated_higher_max_id" : "new_pending", NULL, -1.0, INT64_MIN, savedOpId.UTF8String);
 }
 
 static MxPendingRead *mxPeekPendingRead(id accountContext, int64_t peerUserId) {
@@ -367,7 +375,7 @@ static BOOL mxClaimPendingReadForReplay(id accountContext,
 	id keyCtx = accountContext ?: mxFallbackContext();
 	@synchronized(sPendingLock) {
 		if (captured.replayed || captured.generation != sPendingGeneration) {
-			MX_LOG_DEBUG(MxLogCatReadOnReply, "Pending replay skipped");
+			MX_LOG(MxLogLevelDebug, MxLogCatReadOnReply, "Pending replay skipped", captured.replayed ? "already_replayed" : "stale_generation", NULL, -1.0, INT64_MIN, captured.opId.UTF8String);
 			return NO;
 		}
 		captured.replayed = YES;
@@ -402,7 +410,7 @@ static void mxReplayPendingRead(MxPendingRead *pending, id accountContext) {
 	replayReq.completed = ^(__unused id r, __unused MTRequestResponseInfo *i, __unused MTRpcError *e) {};
 	mxAllowReadReceiptRequest(replayReq);
 	[service addRequest:replayReq];
-	MX_LOG_INFO(MxLogCatReadOnReply, "Pending read replayed");
+	MX_LOG(MxLogLevelInfo, MxLogCatReadOnReply, "Pending read replayed", "reply_succeeded", NULL, -1.0, INT64_MIN, pending.opId.UTF8String);
 }
 
 void mxMarkPeerReplied(NSData *payload) {
@@ -458,12 +466,13 @@ void mxWrapReplyRequest(MTRequest *request, id accountContext, MTRequestMessageS
 		// Snapshot the pending read present when the reply starts sending so a
 		// newer incoming message arriving before completion stays unread.
 		MxPendingRead *capturedPending = mxPeekPendingRead(accountContext, peerUserId);
+		NSString *capturedOpId = capturedPending.opId;
 		void (^origCompleted)(id, MTRequestResponseInfo *, MTRpcError *) = [request.completed copy];
 		BOOL hadContext = (accountContext != nil);
 		__weak id weakContext = accountContext;
 		request.completed = ^(id boxedResponse, MTRequestResponseInfo *info, MTRpcError *error) {
 			if (error) {
-				MX_LOG_WARN(MxLogCatReadOnReply, "Reply failed", "rpc_error");
+				MX_LOG(MxLogLevelWarning, MxLogCatReadOnReply, "Reply failed", "rpc_error", NULL, -1.0, INT64_MIN, capturedOpId.UTF8String);
 			} else if ([[NSUserDefaults standardUserDefaults] boolForKey:kReadOnReply] && capturedPending) {
 				id ctx = weakContext;
 				if (!hadContext || ctx != nil) {
@@ -471,7 +480,7 @@ void mxWrapReplyRequest(MTRequest *request, id accountContext, MTRequestMessageS
 						mxReplayPendingRead(capturedPending, ctx);
 					}
 				} else {
-					MX_LOG_DEBUG(MxLogCatReadOnReply, "Reply context released");
+					MX_LOG(MxLogLevelDebug, MxLogCatReadOnReply, "Reply context released", "context_deallocated", NULL, -1.0, INT64_MIN, capturedOpId.UTF8String);
 				}
 			}
 			if (origCompleted) {

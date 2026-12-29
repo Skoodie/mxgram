@@ -19,6 +19,10 @@ static NSString *const kMxDiagLevelKey      = @"MxDiagSessionLevel";
 static NSString *const kMxDiagCategoriesKey = @"MxDiagSessionCategories";
 static NSString *const kMxDiagDurationKey   = @"MxDiagSessionDurationMin";
 static NSString *const kMxDiagExpiresAtKey  = @"MxDiagSessionExpiresAt";
+static NSString *const kMxDiagSessionStateKey = @"MxDiagSessionState";
+
+static const char *const kMxBundledApiLayer = "236 (Telegram 13.5)";
+static const NSUInteger kMxMaxTrackedTLCtors = 64;
 
 // Storage caps: 1 MB per file x 5 files = 5 MB total cap, 7-day retention.
 static const unsigned long long kMxSegmentMaxBytes = 1024ULL * 1024ULL;
@@ -51,6 +55,24 @@ static atomic_int_least64_t sMxDroppedOverflow = 0;
 static atomic_int_least64_t sMxSuppressedSpam = 0;
 static atomic_int_least64_t sMxTotalEvents = 0;
 static atomic_int_least64_t sMxLastErrorMs = 0;
+static atomic_int_least64_t sMxSessionStartMs = 0;
+static atomic_int_least64_t sMxSessionRestarts = 0;
+static atomic_int_least64_t sMxPriorEvents = 0;
+static atomic_int_least64_t sMxPriorDropped = 0;
+static atomic_int_least64_t sMxPriorSuppressed = 0;
+static atomic_int_least64_t sMxLastSessionSaveMs = 0;
+static atomic_int_least64_t sMxTLParseAttempts = 0;
+static atomic_int_least64_t sMxTLParsedOK = 0;
+static atomic_int_least64_t sMxTLTransportSkipped = 0;
+static atomic_int_least64_t sMxTLUnsupportedSkipped = 0;
+static atomic_int_least64_t sMxTLParseErrors = 0;
+static atomic_int_least64_t sMxTLUnknownCtors = 0;
+static atomic_int_least64_t sMxPriorTLParseAttempts = 0;
+static atomic_int_least64_t sMxPriorTLParsedOK = 0;
+static atomic_int_least64_t sMxPriorTLTransportSkipped = 0;
+static atomic_int_least64_t sMxPriorTLUnsupportedSkipped = 0;
+static atomic_int_least64_t sMxPriorTLParseErrors = 0;
+static atomic_int_least64_t sMxPriorTLUnknownCtors = 0;
 static atomic_bool sMxViewerActive = false;
 static atomic_bool sMxNotifyScheduled = false;
 static atomic_uint_fast64_t sMxClearGeneration = 0;
@@ -97,6 +119,12 @@ static NSMutableArray<NSDictionary<NSString *, id> *> *sMxRing = nil;
 static NSUInteger sMxRingBytes = 0;
 static NSMutableDictionary<NSString *, NSNumber *> *sMxErrorsByCat = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *sMxWarningsByCat = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *sMxSuppressedByCat = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *sMxPriorErrorsByCat = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *sMxPriorWarningsByCat = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *sMxPriorSuppressedByCat = nil;
+static NSMutableDictionary<NSString *, NSDictionary<NSString *, id> *> *sMxTLUnknownCtorMap = nil;
+static NSMutableDictionary<NSString *, NSDictionary<NSString *, id> *> *sMxPriorTLUnknownCtorMap = nil;
 static NSMutableDictionary<NSString *, NSDictionary<NSString *, id> *> *sMxModuleStatuses = nil;
 static NSMutableDictionary<NSString *, NSDictionary *> *sMxSpamTracker = nil;
 static unsigned long long sMxCachedDiskBytes = 0;
@@ -109,6 +137,12 @@ static void mxEnsureMetaState(void) {
         sMxRing = [NSMutableArray array];
         sMxErrorsByCat = [NSMutableDictionary dictionary];
         sMxWarningsByCat = [NSMutableDictionary dictionary];
+        sMxSuppressedByCat = [NSMutableDictionary dictionary];
+        sMxPriorErrorsByCat = [NSMutableDictionary dictionary];
+        sMxPriorWarningsByCat = [NSMutableDictionary dictionary];
+        sMxPriorSuppressedByCat = [NSMutableDictionary dictionary];
+        sMxTLUnknownCtorMap = [NSMutableDictionary dictionary];
+        sMxPriorTLUnknownCtorMap = [NSMutableDictionary dictionary];
         sMxModuleStatuses = [NSMutableDictionary dictionary];
         sMxSpamTracker = [NSMutableDictionary dictionary];
     });
@@ -193,10 +227,24 @@ static BOOL mxContainsForbiddenPattern(const char *s) {
     return NO;
 }
 
+static BOOL mxIsExactHexCtor(const char *s) {
+    if (!s) return NO;
+    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X')) return NO;
+    for (int i = 2; i < 10; i++) {
+        if (!isxdigit((unsigned char)s[i])) return NO;
+    }
+    return s[10] == '\0';
+}
+
 static void mxSanitizeField(const char *input, char *outBuf, size_t outCap, BOOL strictIdentifier) {
     if (!outBuf || outCap == 0) return;
     outBuf[0] = '\0';
     if (!input || !*input) return;
+
+    if (mxIsExactHexCtor(input)) {
+        strlcpy(outBuf, input, outCap);
+        return;
+    }
 
     if (mxContainsForbiddenPattern(input)) {
         strlcpy(outBuf, "[redacted]", outCap);
@@ -252,8 +300,118 @@ NSString *MxDebugLogCategoryName(uint32_t category) {
     case MxLogCatNotifications: return @"NOTIFICATIONS";
     case MxLogCatPerformance:   return @"PERFORMANCE";
     case MxLogCatFilePicker:    return @"FILE_PICKER";
+    case MxLogCatTLParser:      return @"TL_PARSER";
     default:                    return @"CORE";
     }
+}
+
+static NSDictionary<NSString *, NSNumber *> *mxMergeCountDicts(NSDictionary<NSString *, NSNumber *> *a,
+                                                               NSDictionary<NSString *, NSNumber *> *b) {
+    NSMutableDictionary<NSString *, NSNumber *> *merged = [NSMutableDictionary dictionary];
+    for (NSString *k in a) {
+        merged[k] = @([merged[k] unsignedLongLongValue] + [a[k] unsignedLongLongValue]);
+    }
+    for (NSString *k in b) {
+        merged[k] = @([merged[k] unsignedLongLongValue] + [b[k] unsignedLongLongValue]);
+    }
+    return [merged copy];
+}
+
+static NSDictionary<NSString *, NSDictionary<NSString *, id> *> *mxMergeTLClassifiedDicts(
+    NSDictionary<NSString *, NSDictionary<NSString *, id> *> *a,
+    NSDictionary<NSString *, NSDictionary<NSString *, id> *> *b) {
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, id> *> *merged = [NSMutableDictionary dictionary];
+    for (NSDictionary *src in @[a ?: @{}, b ?: @{}]) {
+        for (NSString *k in src) {
+            NSDictionary *item = src[k];
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *existing = merged[k];
+            if (existing) {
+                unsigned long long nextCount = [existing[@"count"] unsignedLongLongValue] + [item[@"count"] unsignedLongLongValue];
+                merged[k] = @{
+                    @"ctor": existing[@"ctor"] ?: item[@"ctor"] ?: @"0x00000000",
+                    @"type": existing[@"type"] ?: item[@"type"] ?: @"unknown",
+                    @"reason": existing[@"reason"] ?: item[@"reason"] ?: @"parse_failed",
+                    @"source": existing[@"source"] ?: item[@"source"] ?: @"unknown",
+                    @"outcome": existing[@"outcome"] ?: item[@"outcome"] ?: @0,
+                    @"count": @(nextCount),
+                };
+            } else if (merged.count < kMxMaxTrackedTLCtors) {
+                merged[k] = [item copy];
+            }
+        }
+    }
+    return [merged copy];
+}
+
+static void mxPersistSessionState(BOOL force) {
+    mxEnsureMetaState();
+    int64_t nowMs = mxNowMs();
+    if (!force) {
+        int64_t prev = atomic_load(&sMxLastSessionSaveMs);
+        if (nowMs - prev < 500) return;
+    }
+    atomic_store(&sMxLastSessionSaveMs, nowMs);
+
+    NSDictionary *errs = nil;
+    NSDictionary *warns = nil;
+    NSDictionary *sups = nil;
+    NSDictionary *tlClassified = nil;
+    @synchronized(sMxMetaLock) {
+        errs = mxMergeCountDicts(sMxPriorErrorsByCat, sMxErrorsByCat);
+        warns = mxMergeCountDicts(sMxPriorWarningsByCat, sMxWarningsByCat);
+        sups = mxMergeCountDicts(sMxPriorSuppressedByCat, sMxSuppressedByCat);
+        tlClassified = mxMergeTLClassifiedDicts(sMxPriorTLUnknownCtorMap, sMxTLUnknownCtorMap);
+    }
+    NSDictionary *state = @{
+        @"startMs": @(atomic_load(&sMxSessionStartMs)),
+        @"restarts": @(atomic_load(&sMxSessionRestarts)),
+        @"events": @(atomic_load(&sMxPriorEvents) + atomic_load(&sMxTotalEvents)),
+        @"dropped": @(atomic_load(&sMxPriorDropped) + atomic_load(&sMxDroppedOverflow)),
+        @"suppressed": @(atomic_load(&sMxPriorSuppressed) + atomic_load(&sMxSuppressedSpam)),
+        @"errorsByCat": errs ?: @{},
+        @"warningsByCat": warns ?: @{},
+        @"suppressedByCat": sups ?: @{},
+        @"tlAttempts": @(atomic_load(&sMxPriorTLParseAttempts) + atomic_load(&sMxTLParseAttempts)),
+        @"tlParsedOK": @(atomic_load(&sMxPriorTLParsedOK) + atomic_load(&sMxTLParsedOK)),
+        @"tlTransportSkipped": @(atomic_load(&sMxPriorTLTransportSkipped) + atomic_load(&sMxTLTransportSkipped)),
+        @"tlUnsupportedSkipped": @(atomic_load(&sMxPriorTLUnsupportedSkipped) + atomic_load(&sMxTLUnsupportedSkipped)),
+        @"tlParseErrors": @(atomic_load(&sMxPriorTLParseErrors) + atomic_load(&sMxTLParseErrors)),
+        @"tlUnknownCtors": @(atomic_load(&sMxPriorTLUnknownCtors) + atomic_load(&sMxTLUnknownCtors)),
+        @"tlClassified": tlClassified ?: @{},
+    };
+    [[NSUserDefaults standardUserDefaults] setObject:state forKey:kMxDiagSessionStateKey];
+}
+
+static void mxRegisterLifecycleObserversOnce(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserverForName:UIApplicationDidEnterBackgroundNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(__unused NSNotification *note) {
+            if (atomic_load(&sMxLogEnabled)) {
+                mxPersistSessionState(YES);
+            }
+        }];
+        [nc addObserverForName:UIApplicationWillTerminateNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(__unused NSNotification *note) {
+            if (atomic_load(&sMxLogEnabled)) {
+                mxPersistSessionState(YES);
+            }
+        }];
+    });
+}
+
+static NSString *mxFormatTimestampMsStandalone(int64_t epochMs) {
+    if (epochMs <= 0) return @"none";
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    df.dateFormat = @"yyyy-MM-dd HH:mm:ss.SSS";
+    return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:(double)epochMs / 1000.0]];
 }
 
 static NSString *mxFormatTimestampMs(int64_t epochMs) {
@@ -357,6 +515,7 @@ static void mxWriteLineToDisk(NSString *line) {
         sMxCachedDiskBytes = total;
         sMxStatsInitialized = YES;
     }
+    mxPersistSessionState(NO);
 }
 
 static void mxScheduleViewerRefreshIfNeeded(void) {
@@ -390,7 +549,14 @@ static void mxLoadSessionStateFromDefaults(void) {
     uint32_t mask = ([defaults objectForKey:kMxDiagCategoriesKey] != nil)
         ? (uint32_t)[[defaults objectForKey:kMxDiagCategoriesKey] unsignedIntValue]
         : MxLogCatAll;
-    if (mask == 0) mask = MxLogCatAll;
+    // Upgrade previous "All" mask (0x7FFF before TL_PARSER was added) so existing
+    // sessions keep receiving TL_PARSER events without manual toggling.
+    if (mask == 0 || mask == 0x7FFFu) {
+        mask = MxLogCatAll;
+        if ([defaults objectForKey:kMxDiagCategoriesKey] != nil) {
+            [defaults setObject:@(mask) forKey:kMxDiagCategoriesKey];
+        }
+    }
 
     double expSec = [defaults doubleForKey:kMxDiagExpiresAtKey];
     int64_t expMs = (expSec > 0.0) ? (int64_t)(expSec * 1000.0) : 0;
@@ -403,10 +569,48 @@ static void mxLoadSessionStateFromDefaults(void) {
         [defaults removeObjectForKey:kMxDiagExpiresAtKey];
     }
 
+    if (enabled) {
+        NSDictionary *saved = [defaults dictionaryForKey:kMxDiagSessionStateKey];
+        int64_t startMs = [saved[@"startMs"] longLongValue];
+        if (startMs <= 0) startMs = nowMs;
+        int64_t restarts = [saved[@"restarts"] longLongValue] + 1;
+        atomic_store(&sMxSessionStartMs, startMs);
+        atomic_store(&sMxSessionRestarts, restarts);
+        atomic_store(&sMxPriorEvents, [saved[@"events"] longLongValue]);
+        atomic_store(&sMxPriorDropped, [saved[@"dropped"] longLongValue]);
+        atomic_store(&sMxPriorSuppressed, [saved[@"suppressed"] longLongValue]);
+        atomic_store(&sMxPriorTLParseAttempts, [saved[@"tlAttempts"] longLongValue]);
+        atomic_store(&sMxPriorTLParsedOK, [saved[@"tlParsedOK"] longLongValue]);
+        atomic_store(&sMxPriorTLTransportSkipped, [saved[@"tlTransportSkipped"] longLongValue]);
+        atomic_store(&sMxPriorTLUnsupportedSkipped, [saved[@"tlUnsupportedSkipped"] longLongValue]);
+        atomic_store(&sMxPriorTLParseErrors, [saved[@"tlParseErrors"] longLongValue]);
+        atomic_store(&sMxPriorTLUnknownCtors, [saved[@"tlUnknownCtors"] longLongValue]);
+        @synchronized(sMxMetaLock) {
+            [sMxPriorErrorsByCat removeAllObjects];
+            [sMxPriorWarningsByCat removeAllObjects];
+            [sMxPriorSuppressedByCat removeAllObjects];
+            [sMxPriorTLUnknownCtorMap removeAllObjects];
+            if ([saved[@"errorsByCat"] isKindOfClass:[NSDictionary class]]) {
+                [sMxPriorErrorsByCat addEntriesFromDictionary:saved[@"errorsByCat"]];
+            }
+            if ([saved[@"warningsByCat"] isKindOfClass:[NSDictionary class]]) {
+                [sMxPriorWarningsByCat addEntriesFromDictionary:saved[@"warningsByCat"]];
+            }
+            if ([saved[@"suppressedByCat"] isKindOfClass:[NSDictionary class]]) {
+                [sMxPriorSuppressedByCat addEntriesFromDictionary:saved[@"suppressedByCat"]];
+            }
+            if ([saved[@"tlClassified"] isKindOfClass:[NSDictionary class]]) {
+                [sMxPriorTLUnknownCtorMap addEntriesFromDictionary:saved[@"tlClassified"]];
+            }
+        }
+        mxPersistSessionState(YES);
+    }
+
     atomic_store(&sMxLogLevel, level);
     atomic_store(&sMxLogCategoryMask, mask);
     atomic_store(&sMxLogExpiresAtMs, expMs);
     atomic_store(&sMxLogEnabled, enabled);
+    mxRegisterLifecycleObserversOnce();
 
     dispatch_async(mxDebugLogQueue(), ^{
         if (!mxEnterLoggerGuard()) return;
@@ -465,6 +669,128 @@ BOOL MxDebugLogShouldLog(int32_t level, uint32_t category) {
     return YES;
 }
 
+static NSUInteger mxCheckSpamLocked(NSString *spamKey,
+                                      NSTimeInterval nowSec,
+                                      BOOL *outDrop) {
+    NSDictionary *prev = sMxSpamTracker[spamKey];
+    NSTimeInterval winStart = prev ? [prev[@"start"] doubleValue] : nowSec;
+    NSUInteger winCount = prev ? [prev[@"count"] unsignedIntegerValue] : 0;
+    NSUInteger supCount = prev ? [prev[@"suppressed"] unsignedIntegerValue] : 0;
+    NSUInteger suppressedToNote = 0;
+    BOOL dropSpam = NO;
+    if (nowSec - winStart > kMxSpamWindowSeconds) {
+        suppressedToNote = supCount;
+        sMxSpamTracker[spamKey] = @{@"start": @(nowSec), @"count": @1, @"suppressed": @0};
+    } else if (winCount >= kMxSpamMaxInWindow) {
+        dropSpam = YES;
+        sMxSpamTracker[spamKey] = @{
+            @"start": @(winStart),
+            @"count": @(winCount),
+            @"suppressed": @(supCount + 1)
+        };
+    } else {
+        sMxSpamTracker[spamKey] = @{
+            @"start": @(winStart),
+            @"count": @(winCount + 1),
+            @"suppressed": @(supCount)
+        };
+    }
+    if (sMxSpamTracker.count > 128) {
+        NSMutableArray<NSString *> *expired = [NSMutableArray array];
+        for (NSString *k in sMxSpamTracker) {
+            NSTimeInterval st = [sMxSpamTracker[k][@"start"] doubleValue];
+            if (nowSec - st > kMxSpamWindowSeconds) {
+                [expired addObject:k];
+            }
+        }
+        if (expired.count > 0) {
+            [sMxSpamTracker removeObjectsForKeys:expired];
+        }
+        if (sMxSpamTracker.count > 256) {
+            [sMxSpamTracker removeAllObjects];
+        }
+    }
+    if (outDrop) *outDrop = dropSpam;
+    return suppressedToNote;
+}
+
+static void mxCommitLogLineOnQueue(int32_t level,
+                                   uint32_t category,
+                                   NSString *spamKey,
+                                   int64_t tsMs,
+                                   uint64_t gen,
+                                   NSString *(^buildLine)(NSUInteger suppressedToNote)) {
+    dispatch_async(mxDebugLogQueue(), ^{
+        if (!mxEnterLoggerGuard()) {
+            atomic_fetch_sub(&sMxPendingCount, 1);
+            return;
+        }
+        @autoreleasepool {
+            if (gen != atomic_load(&sMxClearGeneration)) {
+                atomic_fetch_sub(&sMxPendingCount, 1);
+                mxLeaveLoggerGuard();
+                return;
+            }
+
+            NSString *catName = MxDebugLogCategoryName(category);
+            NSUInteger suppressedToNote = 0;
+            BOOL dropSpam = NO;
+            NSTimeInterval nowSec = (double)tsMs / 1000.0;
+            @synchronized(sMxMetaLock) {
+                suppressedToNote = mxCheckSpamLocked(spamKey, nowSec, &dropSpam);
+                if (dropSpam) {
+                    NSNumber *sc = sMxSuppressedByCat[catName];
+                    sMxSuppressedByCat[catName] = @(sc.unsignedLongLongValue + 1);
+                }
+            }
+            if (dropSpam) {
+                atomic_fetch_add(&sMxSuppressedSpam, 1);
+                atomic_fetch_sub(&sMxPendingCount, 1);
+                mxLeaveLoggerGuard();
+                return;
+            }
+
+            NSString *line = buildLine(suppressedToNote);
+            NSString *lvlName = MxDebugLogLevelName(level);
+            NSDictionary<NSString *, id> *entry = @{
+                @"ts": @(tsMs),
+                @"level": @(level),
+                @"levelName": lvlName,
+                @"category": @(category),
+                @"categoryName": catName,
+                @"line": [line stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]],
+            };
+
+            @synchronized(sMxMetaLock) {
+                NSUInteger approxBytes = line.length * 2;
+                [sMxRing addObject:entry];
+                sMxRingBytes += approxBytes;
+                while (sMxRing.count > kMxMaxRingEntries || sMxRingBytes > kMxMaxRingBytes) {
+                    NSDictionary *first = sMxRing.firstObject;
+                    NSString *fl = first[@"line"];
+                    NSUInteger fb = fl.length * 2;
+                    sMxRingBytes = (fb <= sMxRingBytes) ? (sMxRingBytes - fb) : 0;
+                    [sMxRing removeObjectAtIndex:0];
+                }
+                if (level == MxLogLevelError) {
+                    NSNumber *c = sMxErrorsByCat[catName];
+                    sMxErrorsByCat[catName] = @(c.unsignedIntegerValue + 1);
+                    atomic_store(&sMxLastErrorMs, tsMs);
+                } else if (level == MxLogLevelWarning) {
+                    NSNumber *c = sMxWarningsByCat[catName];
+                    sMxWarningsByCat[catName] = @(c.unsignedIntegerValue + 1);
+                }
+            }
+
+            atomic_fetch_add(&sMxTotalEvents, 1);
+            mxWriteLineToDisk(line);
+            mxScheduleViewerRefreshIfNeeded();
+        }
+        atomic_fetch_sub(&sMxPendingCount, 1);
+        mxLeaveLoggerGuard();
+    });
+}
+
 void MxDebugLogEvent(int32_t level,
                      uint32_t category,
                      const char *event,
@@ -506,118 +832,174 @@ void MxDebugLogEvent(int32_t level,
     mxEnsureMetaState();
     mxLeaveLoggerGuard();
 
-    dispatch_async(mxDebugLogQueue(), ^{
-        if (!mxEnterLoggerGuard()) {
-            atomic_fetch_sub(&sMxPendingCount, 1);
-            return;
+    // Spam/rate-limit key separates level, category, event, reason, and code.
+    NSString *spamKey = [NSString stringWithFormat:@"%d|%u|%@|%@|%@",
+                         level, category, evtStr, rsnStr ?: @"", codeStr ?: @""];
+    mxCommitLogLineOnQueue(level, category, spamKey, tsMs, gen, ^NSString *(NSUInteger suppressedToNote) {
+        NSString *tsStr = mxFormatTimestampMs(tsMs);
+        NSString *lvlName = MxDebugLogLevelName(level);
+        NSString *catName = MxDebugLogCategoryName(category);
+        NSMutableString *line = [NSMutableString stringWithFormat:@"[%@] [%@] [%@] %@",
+                                 tsStr, lvlName, catName, evtStr];
+        if (count != INT64_MIN) {
+            [line appendFormat:@" count=%lld", count];
         }
-        @autoreleasepool {
-            if (gen != atomic_load(&sMxClearGeneration)) {
-                atomic_fetch_sub(&sMxPendingCount, 1);
-                mxLeaveLoggerGuard();
-                return;
-            }
+        if (rsnStr.length) {
+            [line appendFormat:@" reason=%@", rsnStr];
+        }
+        if (codeStr.length) {
+            [line appendFormat:@" code=%@", codeStr];
+        }
+        if (durationMs >= 0.0 && isfinite(durationMs)) {
+            [line appendFormat:@" dur=%.1fms", durationMs];
+        }
+        if (opStr.length) {
+            [line appendFormat:@" op=%@", opStr];
+        }
+        if (suppressedToNote > 0) {
+            [line appendFormat:@" suppressed=%lu", (unsigned long)suppressedToNote];
+        }
+        [line appendString:@"\n"];
+        return line;
+    });
+}
 
-            // Spam/rate-limit identical events within 2s window (max 5 per key).
-            NSString *spamKey = [NSString stringWithFormat:@"%d|%u|%@|%@|%@",
-                                 level, category, evtStr, rsnStr ?: @"", codeStr ?: @""];
-            NSUInteger suppressedToNote = 0;
-            BOOL dropSpam = NO;
-            NSTimeInterval nowSec = (double)tsMs / 1000.0;
-            @synchronized(sMxMetaLock) {
-                NSDictionary *prev = sMxSpamTracker[spamKey];
-                NSTimeInterval winStart = prev ? [prev[@"start"] doubleValue] : nowSec;
-                NSUInteger winCount = prev ? [prev[@"count"] unsignedIntegerValue] : 0;
-                NSUInteger supCount = prev ? [prev[@"suppressed"] unsignedIntegerValue] : 0;
-                if (nowSec - winStart > kMxSpamWindowSeconds) {
-                    suppressedToNote = supCount;
-                    sMxSpamTracker[spamKey] = @{@"start": @(nowSec), @"count": @1, @"suppressed": @0};
-                } else if (winCount >= kMxSpamMaxInWindow) {
-                    dropSpam = YES;
-                    sMxSpamTracker[spamKey] = @{
-                        @"start": @(winStart),
-                        @"count": @(winCount),
-                        @"suppressed": @(supCount + 1)
-                    };
-                } else {
-                    sMxSpamTracker[spamKey] = @{
-                        @"start": @(winStart),
-                        @"count": @(winCount + 1),
-                        @"suppressed": @(supCount)
-                    };
-                }
-                if (sMxSpamTracker.count > 128) {
-                    [sMxSpamTracker removeAllObjects];
-                }
-            }
-            if (dropSpam) {
-                atomic_fetch_add(&sMxSuppressedSpam, 1);
-                atomic_fetch_sub(&sMxPendingCount, 1);
-                mxLeaveLoggerGuard();
-                return;
-            }
+void MxDebugLogRecordTLStat(int32_t outcome,
+                            uint32_t ctor,
+                            const char *typeName,
+                            const char *reason,
+                            const char *source) {
+    if (!MxDebugLogIsEnabled()) return;
+    atomic_fetch_add(&sMxTLParseAttempts, 1);
+    switch (outcome) {
+    case MxTLOutcomeParsedOK:
+        atomic_fetch_add(&sMxTLParsedOK, 1);
+        return;
+    case MxTLOutcomeTransportSkipped:
+        atomic_fetch_add(&sMxTLTransportSkipped, 1);
+        break;
+    case MxTLOutcomeUnsupportedSkipped:
+        atomic_fetch_add(&sMxTLUnsupportedSkipped, 1);
+        break;
+    case MxTLOutcomeUnknownCtor:
+        atomic_fetch_add(&sMxTLParseErrors, 1);
+        atomic_fetch_add(&sMxTLUnknownCtors, 1);
+        break;
+    case MxTLOutcomeParseError:
+    default:
+        atomic_fetch_add(&sMxTLParseErrors, 1);
+        break;
+    }
 
-            NSString *tsStr = mxFormatTimestampMs(tsMs);
-            NSString *lvlName = MxDebugLogLevelName(level);
-            NSString *catName = MxDebugLogCategoryName(category);
-            NSMutableString *line = [NSMutableString stringWithFormat:@"[%@] [%@] [%@] %@",
-                                     tsStr, lvlName, catName, evtStr];
-            if (count != INT64_MIN) {
-                [line appendFormat:@" count=%lld", count];
-            }
-            if (rsnStr.length) {
-                [line appendFormat:@" reason=%@", rsnStr];
-            }
-            if (codeStr.length) {
-                [line appendFormat:@" code=%@", codeStr];
-            }
-            if (durationMs >= 0.0 && isfinite(durationMs)) {
-                [line appendFormat:@" dur=%.1fms", durationMs];
-            }
-            if (opStr.length) {
-                [line appendFormat:@" op=%@", opStr];
-            }
-            if (suppressedToNote > 0) {
-                [line appendFormat:@" suppressed=%lu", (unsigned long)suppressedToNote];
-            }
-            [line appendString:@"\n"];
+    if (ctor == 0 && (!reason || !*reason)) return;
+    mxEnsureMetaState();
+    char cleanType[48];
+    char cleanReason[48];
+    char cleanSource[36];
+    mxSanitizeField(typeName, cleanType, sizeof(cleanType), YES);
+    mxSanitizeField(reason, cleanReason, sizeof(cleanReason), YES);
+    mxSanitizeField(source, cleanSource, sizeof(cleanSource), YES);
+    NSString *ctorHex = [NSString stringWithFormat:@"0x%08X", ctor];
+    NSString *typeStr = cleanType[0] ? [NSString stringWithUTF8String:cleanType] : @"unknown";
+    NSString *rsnStr = cleanReason[0] ? [NSString stringWithUTF8String:cleanReason] : @"parse_failed";
+    NSString *srcStr = cleanSource[0] ? [NSString stringWithUTF8String:cleanSource] : @"unknown";
+    NSString *key = [NSString stringWithFormat:@"%@|%@|%@", ctorHex, rsnStr, srcStr];
 
-            NSDictionary<NSString *, id> *entry = @{
-                @"ts": @(tsMs),
-                @"level": @(level),
-                @"levelName": lvlName,
-                @"category": @(category),
-                @"categoryName": catName,
-                @"line": [line stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]],
+    @synchronized(sMxMetaLock) {
+        NSDictionary *prev = sMxTLUnknownCtorMap[key];
+        if (prev) {
+            unsigned long long nextCount = [prev[@"count"] unsignedLongLongValue] + 1;
+            sMxTLUnknownCtorMap[key] = @{
+                @"ctor": ctorHex,
+                @"type": typeStr,
+                @"reason": rsnStr,
+                @"source": srcStr,
+                @"outcome": @(outcome),
+                @"count": @(nextCount),
             };
-
-            @synchronized(sMxMetaLock) {
-                NSUInteger approxBytes = line.length * 2;
-                [sMxRing addObject:entry];
-                sMxRingBytes += approxBytes;
-                while (sMxRing.count > kMxMaxRingEntries || sMxRingBytes > kMxMaxRingBytes) {
-                    NSDictionary *first = sMxRing.firstObject;
-                    NSString *fl = first[@"line"];
-                    NSUInteger fb = fl.length * 2;
-                    sMxRingBytes = (fb <= sMxRingBytes) ? (sMxRingBytes - fb) : 0;
-                    [sMxRing removeObjectAtIndex:0];
-                }
-                if (level == MxLogLevelError) {
-                    NSNumber *c = sMxErrorsByCat[catName];
-                    sMxErrorsByCat[catName] = @(c.unsignedIntegerValue + 1);
-                    atomic_store(&sMxLastErrorMs, tsMs);
-                } else if (level == MxLogLevelWarning) {
-                    NSNumber *c = sMxWarningsByCat[catName];
-                    sMxWarningsByCat[catName] = @(c.unsignedIntegerValue + 1);
-                }
-            }
-
-            atomic_fetch_add(&sMxTotalEvents, 1);
-            mxWriteLineToDisk(line);
-            mxScheduleViewerRefreshIfNeeded();
+        } else if (sMxTLUnknownCtorMap.count < kMxMaxTrackedTLCtors) {
+            sMxTLUnknownCtorMap[key] = @{
+                @"ctor": ctorHex,
+                @"type": typeStr,
+                @"reason": rsnStr,
+                @"source": srcStr,
+                @"outcome": @(outcome),
+                @"count": @1,
+            };
         }
+    }
+}
+
+void MxDebugLogTLParserEvent(int32_t level,
+                             uint32_t ctor,
+                             const char *typeName,
+                             const char *reason,
+                             const char *source,
+                             int64_t occurrences) {
+    if (!MxDebugLogShouldLog(level, MxLogCatTLParser)) return;
+    if (!mxEnterLoggerGuard()) return;
+
+    int64_t pending = atomic_fetch_add(&sMxPendingCount, 1) + 1;
+    if (pending > kMxMaxQueuedEvents) {
         atomic_fetch_sub(&sMxPendingCount, 1);
+        atomic_fetch_add(&sMxDroppedOverflow, 1);
         mxLeaveLoggerGuard();
+        return;
+    }
+
+    char cleanType[48];
+    char cleanReason[48];
+    char cleanSource[36];
+    mxSanitizeField(typeName, cleanType, sizeof(cleanType), YES);
+    mxSanitizeField(reason, cleanReason, sizeof(cleanReason), YES);
+    mxSanitizeField(source, cleanSource, sizeof(cleanSource), YES);
+    NSString *ctorHex = [NSString stringWithFormat:@"0x%08X", ctor];
+    NSString *typeStr = cleanType[0] ? [NSString stringWithUTF8String:cleanType] : nil;
+    NSString *rsnStr = cleanReason[0] ? [NSString stringWithUTF8String:cleanReason] : @"parse_failed";
+    NSString *srcStr = cleanSource[0] ? [NSString stringWithUTF8String:cleanSource] : @"unknown";
+    int64_t tsMs = mxNowMs();
+    uint64_t gen = atomic_load(&sMxClearGeneration);
+
+    mxEnsureMetaState();
+    mxLeaveLoggerGuard();
+
+    NSString *evtTitle = @"TL constructor issue";
+    if ([rsnStr isEqualToString:@"unsupported_transport_object"]) {
+        evtTitle = @"Transport object skipped";
+    } else if ([rsnStr isEqualToString:@"unsupported_constructor"]) {
+        evtTitle = @"Unsupported API constructor";
+    } else if ([rsnStr isEqualToString:@"parser_not_registered"] || [rsnStr isEqualToString:@"unknown_constructor"]) {
+        evtTitle = @"Unknown constructor";
+    } else if ([rsnStr isEqualToString:@"decompression_failed"]) {
+        evtTitle = @"Decompression failed";
+    } else if ([rsnStr isEqualToString:@"truncated_data"]) {
+        evtTitle = @"Truncated TL object";
+    } else if ([rsnStr isEqualToString:@"invalid_object_format"]) {
+        evtTitle = @"Invalid TL format";
+    } else if ([rsnStr isEqualToString:@"parse_failed"]) {
+        evtTitle = @"TL parse failed";
+    }
+
+    // Distinct constructors and distinct reasons NEVER merge in spam suppression.
+    NSString *spamKey = [NSString stringWithFormat:@"tl|%d|%u|%@|%@|%@",
+                         level, MxLogCatTLParser, ctorHex, rsnStr, srcStr];
+    mxCommitLogLineOnQueue(level, MxLogCatTLParser, spamKey, tsMs, gen, ^NSString *(NSUInteger suppressedToNote) {
+        NSString *tsStr = mxFormatTimestampMs(tsMs);
+        NSString *lvlName = MxDebugLogLevelName(level);
+        NSMutableString *line = [NSMutableString stringWithFormat:@"[%@] [%@] [TL_PARSER] %@ ctor=%@",
+                                 tsStr, lvlName, evtTitle, ctorHex];
+        if (typeStr.length) {
+            [line appendFormat:@" type=%@", typeStr];
+        }
+        [line appendFormat:@" reason=%@ source=%@", rsnStr, srcStr];
+        if (occurrences > 0) {
+            [line appendFormat:@" occurrences=%lld", occurrences];
+        }
+        if (suppressedToNote > 0) {
+            [line appendFormat:@" suppressed=%lu", (unsigned long)suppressedToNote];
+        }
+        [line appendString:@"\n"];
+        return line;
     });
 }
 
@@ -639,14 +1021,52 @@ void MxDebugLogSetEnabled(BOOL enabled, NSInteger durationMinutes) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults setInteger:clamped forKey:kMxDiagDurationKey];
     if (enabled) {
-        int64_t expMs = mxNowMs() + (int64_t)clamped * 60LL * 1000LL;
+        BOOL wasEnabled = atomic_load(&sMxLogEnabled);
+        int64_t nowMs = mxNowMs();
+        int64_t expMs = nowMs + (int64_t)clamped * 60LL * 1000LL;
+        if (!wasEnabled) {
+            mxEnsureMetaState();
+            atomic_store(&sMxSessionStartMs, nowMs);
+            atomic_store(&sMxSessionRestarts, 0);
+            atomic_store(&sMxPriorEvents, 0);
+            atomic_store(&sMxPriorDropped, 0);
+            atomic_store(&sMxPriorSuppressed, 0);
+            atomic_store(&sMxTotalEvents, 0);
+            atomic_store(&sMxDroppedOverflow, 0);
+            atomic_store(&sMxSuppressedSpam, 0);
+            atomic_store(&sMxTLParseAttempts, 0);
+            atomic_store(&sMxTLParsedOK, 0);
+            atomic_store(&sMxTLTransportSkipped, 0);
+            atomic_store(&sMxTLUnsupportedSkipped, 0);
+            atomic_store(&sMxTLParseErrors, 0);
+            atomic_store(&sMxTLUnknownCtors, 0);
+            atomic_store(&sMxPriorTLParseAttempts, 0);
+            atomic_store(&sMxPriorTLParsedOK, 0);
+            atomic_store(&sMxPriorTLTransportSkipped, 0);
+            atomic_store(&sMxPriorTLUnsupportedSkipped, 0);
+            atomic_store(&sMxPriorTLParseErrors, 0);
+            atomic_store(&sMxPriorTLUnknownCtors, 0);
+            @synchronized(sMxMetaLock) {
+                [sMxErrorsByCat removeAllObjects];
+                [sMxWarningsByCat removeAllObjects];
+                [sMxSuppressedByCat removeAllObjects];
+                [sMxPriorErrorsByCat removeAllObjects];
+                [sMxPriorWarningsByCat removeAllObjects];
+                [sMxPriorSuppressedByCat removeAllObjects];
+                [sMxTLUnknownCtorMap removeAllObjects];
+                [sMxPriorTLUnknownCtorMap removeAllObjects];
+                [sMxSpamTracker removeAllObjects];
+            }
+        }
         [defaults setBool:YES forKey:kMxDiagEnabledKey];
         [defaults setDouble:(double)expMs / 1000.0 forKey:kMxDiagExpiresAtKey];
         atomic_store(&sMxLogExpiresAtMs, expMs);
         atomic_store(&sMxLogEnabled, true);
-        MxDebugLogEvent(MxLogLevelInfo, MxLogCatCore, "Debug session enabled", NULL, NULL, -1.0, (int64_t)clamped, NULL);
+        mxPersistSessionState(YES);
+        MxDebugLogEvent(MxLogLevelInfo, MxLogCatCore, wasEnabled ? "Debug duration updated" : "Debug session enabled", NULL, NULL, -1.0, (int64_t)clamped, NULL);
     } else {
         MxDebugLogEvent(MxLogLevelInfo, MxLogCatCore, "Debug session disabled", NULL, NULL, -1.0, INT64_MIN, NULL);
+        mxPersistSessionState(YES);
         atomic_store(&sMxLogEnabled, false);
         atomic_store(&sMxLogExpiresAtMs, 0);
         [defaults setBool:NO forKey:kMxDiagEnabledKey];
@@ -701,13 +1121,37 @@ void MxDebugLogClear(void) {
         sMxRingBytes = 0;
         [sMxErrorsByCat removeAllObjects];
         [sMxWarningsByCat removeAllObjects];
+        [sMxSuppressedByCat removeAllObjects];
+        [sMxPriorErrorsByCat removeAllObjects];
+        [sMxPriorWarningsByCat removeAllObjects];
+        [sMxPriorSuppressedByCat removeAllObjects];
+        [sMxTLUnknownCtorMap removeAllObjects];
+        [sMxPriorTLUnknownCtorMap removeAllObjects];
         [sMxSpamTracker removeAllObjects];
         sMxCachedDiskBytes = 0;
     }
     atomic_store(&sMxTotalEvents, 0);
     atomic_store(&sMxDroppedOverflow, 0);
     atomic_store(&sMxSuppressedSpam, 0);
+    atomic_store(&sMxPriorEvents, 0);
+    atomic_store(&sMxPriorDropped, 0);
+    atomic_store(&sMxPriorSuppressed, 0);
+    atomic_store(&sMxSessionRestarts, 0);
+    atomic_store(&sMxSessionStartMs, MxDebugLogIsEnabled() ? mxNowMs() : 0);
+    atomic_store(&sMxTLParseAttempts, 0);
+    atomic_store(&sMxTLParsedOK, 0);
+    atomic_store(&sMxTLTransportSkipped, 0);
+    atomic_store(&sMxTLUnsupportedSkipped, 0);
+    atomic_store(&sMxTLParseErrors, 0);
+    atomic_store(&sMxTLUnknownCtors, 0);
+    atomic_store(&sMxPriorTLParseAttempts, 0);
+    atomic_store(&sMxPriorTLParsedOK, 0);
+    atomic_store(&sMxPriorTLTransportSkipped, 0);
+    atomic_store(&sMxPriorTLUnsupportedSkipped, 0);
+    atomic_store(&sMxPriorTLParseErrors, 0);
+    atomic_store(&sMxPriorTLUnknownCtors, 0);
     atomic_store(&sMxLastErrorMs, 0);
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kMxDiagSessionStateKey];
 
     dispatch_async(mxDebugLogQueue(), ^{
         if (!mxEnterLoggerGuard()) return;
@@ -746,35 +1190,79 @@ void MxDebugLogSetModuleStatus(const char *moduleName, BOOL ok, const char *deta
 
 NSDictionary<NSString *, id> *MxDebugLogGetStats(void) {
     mxEnsureMetaState();
-    NSDictionary *errCopy = nil;
-    NSDictionary *warnCopy = nil;
+    NSDictionary *curErrCopy = nil;
+    NSDictionary *curWarnCopy = nil;
+    NSDictionary *curSupCopy = nil;
+    NSDictionary *priErrCopy = nil;
+    NSDictionary *priWarnCopy = nil;
+    NSDictionary *priSupCopy = nil;
+    NSDictionary *tlCtorCopy = nil;
+    NSDictionary *priTLCtorCopy = nil;
     NSDictionary *modCopy = nil;
     unsigned long long diskBytes = 0;
     NSUInteger ringCount = 0;
     NSUInteger ringBytes = 0;
     @synchronized(sMxMetaLock) {
-        errCopy = [sMxErrorsByCat copy];
-        warnCopy = [sMxWarningsByCat copy];
+        curErrCopy = [sMxErrorsByCat copy];
+        curWarnCopy = [sMxWarningsByCat copy];
+        curSupCopy = [sMxSuppressedByCat copy];
+        priErrCopy = [sMxPriorErrorsByCat copy];
+        priWarnCopy = [sMxPriorWarningsByCat copy];
+        priSupCopy = [sMxPriorSuppressedByCat copy];
+        tlCtorCopy = [sMxTLUnknownCtorMap copy];
+        priTLCtorCopy = [sMxPriorTLUnknownCtorMap copy];
         modCopy = [sMxModuleStatuses copy];
         diskBytes = sMxCachedDiskBytes;
         ringCount = sMxRing.count;
         ringBytes = sMxRingBytes;
     }
+    int64_t curEvents = atomic_load(&sMxTotalEvents);
+    int64_t curDrop = atomic_load(&sMxDroppedOverflow);
+    int64_t curSup = atomic_load(&sMxSuppressedSpam);
+    int64_t priEvents = atomic_load(&sMxPriorEvents);
+    int64_t priDrop = atomic_load(&sMxPriorDropped);
+    int64_t priSup = atomic_load(&sMxPriorSuppressed);
+    NSDictionary *tlStats = @{
+        @"bundledApiLayer": [NSString stringWithUTF8String:kMxBundledApiLayer],
+        @"attempts": @(atomic_load(&sMxPriorTLParseAttempts) + atomic_load(&sMxTLParseAttempts)),
+        @"parsedOK": @(atomic_load(&sMxPriorTLParsedOK) + atomic_load(&sMxTLParsedOK)),
+        @"transportSkipped": @(atomic_load(&sMxPriorTLTransportSkipped) + atomic_load(&sMxTLTransportSkipped)),
+        @"unsupportedSkipped": @(atomic_load(&sMxPriorTLUnsupportedSkipped) + atomic_load(&sMxTLUnsupportedSkipped)),
+        @"parseErrors": @(atomic_load(&sMxPriorTLParseErrors) + atomic_load(&sMxTLParseErrors)),
+        @"unknownCtors": @(atomic_load(&sMxPriorTLUnknownCtors) + atomic_load(&sMxTLUnknownCtors)),
+        @"classified": mxMergeTLClassifiedDicts(priTLCtorCopy, tlCtorCopy),
+    };
     return @{
         @"enabled": @(MxDebugLogIsEnabled()),
         @"level": @(MxDebugLogGetLevel()),
         @"categoryMask": @(MxDebugLogGetCategoryMask()),
         @"expiresAt": @(MxDebugLogGetExpiresAt()),
+        @"sessionStartMs": @(atomic_load(&sMxSessionStartMs)),
+        @"sessionRestarts": @(atomic_load(&sMxSessionRestarts)),
         @"diskBytes": @(diskBytes),
         @"maxBytes": @(kMxTotalMaxBytes),
         @"ringCount": @(ringCount),
         @"ringBytes": @(ringBytes),
-        @"totalEvents": @(atomic_load(&sMxTotalEvents)),
-        @"droppedOverflow": @(atomic_load(&sMxDroppedOverflow)),
-        @"suppressedSpam": @(atomic_load(&sMxSuppressedSpam)),
+        @"totalEvents": @(priEvents + curEvents),
+        @"droppedOverflow": @(priDrop + curDrop),
+        @"suppressedSpam": @(priSup + curSup),
+        @"currentEvents": @(curEvents),
+        @"currentDropped": @(curDrop),
+        @"currentSuppressed": @(curSup),
+        @"priorEvents": @(priEvents),
+        @"priorDropped": @(priDrop),
+        @"priorSuppressed": @(priSup),
         @"lastErrorMs": @(atomic_load(&sMxLastErrorMs)),
-        @"errorsByCategory": errCopy ?: @{},
-        @"warningsByCategory": warnCopy ?: @{},
+        @"errorsByCategory": mxMergeCountDicts(priErrCopy, curErrCopy),
+        @"warningsByCategory": mxMergeCountDicts(priWarnCopy, curWarnCopy),
+        @"suppressedByCategory": mxMergeCountDicts(priSupCopy, curSupCopy),
+        @"currentErrorsByCategory": curErrCopy ?: @{},
+        @"currentWarningsByCategory": curWarnCopy ?: @{},
+        @"currentSuppressedByCategory": curSupCopy ?: @{},
+        @"priorErrorsByCategory": priErrCopy ?: @{},
+        @"priorWarningsByCategory": priWarnCopy ?: @{},
+        @"priorSuppressedByCategory": priSupCopy ?: @{},
+        @"tlStats": tlStats,
         @"modules": modCopy ?: @{},
     };
 }
@@ -822,8 +1310,13 @@ NSString *MxDebugLogBuildDiagnosticReport(void) {
     NSString *arch = @"unknown";
 #endif
 
+    if (atomic_load(&sMxLogEnabled)) {
+        mxPersistSessionState(YES);
+    }
     NSDictionary *stats = MxDebugLogGetStats();
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    int64_t reportNowMs = mxNowMs();
+    int64_t startMs = [stats[@"sessionStartMs"] longLongValue];
 
     NSMutableString *r = [NSMutableString string];
     [r appendString:@"=== MxGram Diagnostic Report ===\n"];
@@ -834,13 +1327,30 @@ NSString *MxDebugLogBuildDiagnosticReport(void) {
      [stats[@"enabled"] boolValue],
      MxDebugLogLevelName([stats[@"level"] intValue]),
      [stats[@"categoryMask"] unsignedIntValue]];
-    [r appendFormat:@"Stats: events=%lld dropped=%lld suppressed=%lld disk=%llu/%lluB ring=%luB\n",
+    [r appendFormat:@"SessionStart: %@\n", mxFormatTimestampMsStandalone(startMs)];
+    [r appendFormat:@"ReportGenerated: %@\n", mxFormatTimestampMsStandalone(reportNowMs)];
+    if (startMs > 0 && reportNowMs >= startMs) {
+        int64_t durSec = (reportNowMs - startMs) / 1000LL;
+        [r appendFormat:@"SessionDuration: %lldm %llds\n", durSec / 60LL, durSec % 60LL];
+    } else {
+        [r appendString:@"SessionDuration: n/a\n"];
+    }
+    [r appendFormat:@"AppRestartsInSession: %lld\n", [stats[@"sessionRestarts"] longLongValue]];
+    [r appendFormat:@"Stats (session total): events=%lld dropped=%lld suppressed=%lld disk=%llu/%lluB ring=%luB\n",
      [stats[@"totalEvents"] longLongValue],
      [stats[@"droppedOverflow"] longLongValue],
      [stats[@"suppressedSpam"] longLongValue],
      [stats[@"diskBytes"] unsignedLongLongValue],
      [stats[@"maxBytes"] unsignedLongLongValue],
      (unsigned long)[stats[@"ringBytes"] unsignedIntegerValue]];
+    [r appendFormat:@"Stats (current process): events=%lld dropped=%lld suppressed=%lld\n",
+     [stats[@"currentEvents"] longLongValue],
+     [stats[@"currentDropped"] longLongValue],
+     [stats[@"currentSuppressed"] longLongValue]];
+    [r appendFormat:@"Stats (prior processes): events=%lld dropped=%lld suppressed=%lld\n",
+     [stats[@"priorEvents"] longLongValue],
+     [stats[@"priorDropped"] longLongValue],
+     [stats[@"priorSuppressed"] longLongValue]];
 
     int64_t lastErrMs = [stats[@"lastErrorMs"] longLongValue];
     if (lastErrMs > 0) {
@@ -882,29 +1392,93 @@ NSString *MxDebugLogBuildDiagnosticReport(void) {
     BOOL hasCoords = ([d objectForKey:FAKE_LATITUDE_KEY] != nil && [d objectForKey:FAKE_LONGITUDE_KEY] != nil);
     [r appendFormat:@"fakeLocationHasSavedCoords=%d\n", hasCoords ? 1 : 0];
 
-    [r appendString:@"\n--- Errors By Category ---\n"];
+    [r appendString:@"\n--- Errors By Category (session total | current | prior) ---\n"];
     NSDictionary *errs = stats[@"errorsByCategory"];
+    NSDictionary *curErrs = stats[@"currentErrorsByCategory"];
+    NSDictionary *priErrs = stats[@"priorErrorsByCategory"];
     if (errs.count == 0) {
         [r appendString:@"none\n"];
     } else {
         for (NSString *k in [[errs allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            [r appendFormat:@"%@: %@\n", k, errs[k]];
+            [r appendFormat:@"%@: %@ (cur=%@ prior=%@)\n", k, errs[k], curErrs[k] ?: @0, priErrs[k] ?: @0];
         }
     }
 
-    [r appendString:@"\n--- Warnings By Category ---\n"];
+    [r appendString:@"\n--- Warnings By Category (session total | current | prior) ---\n"];
     NSDictionary *warns = stats[@"warningsByCategory"];
+    NSDictionary *curWarns = stats[@"currentWarningsByCategory"];
+    NSDictionary *priWarns = stats[@"priorWarningsByCategory"];
     if (warns.count == 0) {
         [r appendString:@"none\n"];
     } else {
         for (NSString *k in [[warns allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            [r appendFormat:@"%@: %@\n", k, warns[k]];
+            [r appendFormat:@"%@: %@ (cur=%@ prior=%@)\n", k, warns[k], curWarns[k] ?: @0, priWarns[k] ?: @0];
         }
+    }
+
+    [r appendString:@"\n--- Suppressed By Category (session total | current | prior) ---\n"];
+    NSDictionary *sups = stats[@"suppressedByCategory"];
+    NSDictionary *curSups = stats[@"currentSuppressedByCategory"];
+    NSDictionary *priSups = stats[@"priorSuppressedByCategory"];
+    if (sups.count == 0) {
+        [r appendString:@"none\n"];
+    } else {
+        for (NSString *k in [[sups allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            [r appendFormat:@"%@: %@ (cur=%@ prior=%@)\n", k, sups[k], curSups[k] ?: @0, priSups[k] ?: @0];
+        }
+    }
+
+    [r appendString:@"\n--- TL Parser Statistics ---\n"];
+    NSDictionary *tl = stats[@"tlStats"];
+    int64_t attempts = [tl[@"attempts"] longLongValue];
+    int64_t parsedOK = [tl[@"parsedOK"] longLongValue];
+    int64_t transportSkipped = [tl[@"transportSkipped"] longLongValue];
+    int64_t unsupportedSkipped = [tl[@"unsupportedSkipped"] longLongValue];
+    int64_t parseErrors = [tl[@"parseErrors"] longLongValue];
+    int64_t unknownCtors = [tl[@"unknownCtors"] longLongValue];
+    [r appendFormat:@"BundledAPILayer: %@\n", tl[@"bundledApiLayer"] ?: @"unknown"];
+    [r appendFormat:@"ParseAttempts: %lld\n", attempts];
+    [r appendFormat:@"ParsedOK: %lld\n", parsedOK];
+    [r appendFormat:@"TransportSkipped: %lld\n", transportSkipped];
+    [r appendFormat:@"UnsupportedSkipped: %lld\n", unsupportedSkipped];
+    [r appendFormat:@"ParseErrors: %lld (unknownCtors=%lld)\n", parseErrors, unknownCtors];
+    if (attempts > 0) {
+        double okPct = (100.0 * (double)parsedOK) / (double)attempts;
+        double handledPct = (100.0 * (double)(parsedOK + transportSkipped + unsupportedSkipped)) / (double)attempts;
+        [r appendFormat:@"SuccessRate: %.1f%% (%lld/%lld parsed OK)\n", okPct, parsedOK, attempts];
+        [r appendFormat:@"HandledRate: %.1f%% (%lld/%lld parsed OK + expected skips)\n", handledPct, parsedOK + transportSkipped + unsupportedSkipped, attempts];
+    } else {
+        [r appendString:@"SuccessRate: n/a (0 attempts; collected while debug session enabled)\n"];
+    }
+    NSDictionary *classified = tl[@"classified"];
+    if (classified.count > 0) {
+        [r appendString:@"ClassifiedConstructors:\n"];
+        NSArray<NSString *> *sortedKeys = [[classified allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        for (NSString *ck in sortedKeys) {
+            NSDictionary *item = classified[ck];
+            [r appendFormat:@"  %@ | %@ | %@ | source=%@ | count=%@\n",
+             item[@"ctor"] ?: @"0x00000000",
+             item[@"type"] ?: @"unknown",
+             item[@"reason"] ?: @"parse_failed",
+             item[@"source"] ?: @"unknown",
+             item[@"count"] ?: @0];
+        }
+    } else {
+        [r appendString:@"ClassifiedConstructors: none\n"];
     }
 
     [r appendString:@"\n--- Recent Events (anonymized) ---\n"];
     NSString *logText = MxDebugLogExportSanitizedText();
     if (logText.length > 0) {
+        NSUInteger totalLines = 0, warnLines = 0, errLines = 0;
+        for (NSString *ln in [logText componentsSeparatedByString:@"\n"]) {
+            if (ln.length == 0) continue;
+            totalLines++;
+            if ([ln containsString:@"] [WARN] ["]) warnLines++;
+            else if ([ln containsString:@"] [ERROR] ["]) errLines++;
+        }
+        [r appendFormat:@"[DiskLogSummary: lines=%lu warn=%lu error=%lu]\n",
+         (unsigned long)totalLines, (unsigned long)warnLines, (unsigned long)errLines];
         if (logText.length > 100000) {
             logText = [logText substringFromIndex:logText.length - 100000];
         }

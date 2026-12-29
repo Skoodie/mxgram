@@ -132,6 +132,13 @@ class TLParser: NSObject {
     private static let catUI: UInt32 = 1 << 10
     private static let catStorage: UInt32 = 1 << 11
     private static let catPerf: UInt32 = 1 << 13
+    private static let catTLParser: UInt32 = 1 << 15
+
+    private static let tlOutcomeParsedOK: Int32 = 0
+    private static let tlOutcomeTransportSkipped: Int32 = 1
+    private static let tlOutcomeUnsupportedSkipped: Int32 = 2
+    private static let tlOutcomeParseError: Int32 = 3
+    private static let tlOutcomeUnknownCtor: Int32 = 4
 
     @inline(__always)
     private static func mxLog(_ level: Int32,
@@ -603,37 +610,137 @@ class TLParser: NSObject {
         }
     }
 
-    /// Routes the generated API layer's own "type constructor not found"
-    /// complaints to the device log. That logger ships as a no-op, so a schema
-    /// that has fallen behind the server fails silently: the container returns
-    /// nil and every feature downstream simply never runs.
-    ///
-    /// Deduplicated — one unknown constructor inside a frequently received
-    /// container would otherwise repeat without end.
-    private static var loggedApiMessages = Set<String>()
+    /// Known MTProto transport/service constructors that belong to the wire
+    /// protocol layer rather than Telegram's `Api.*` schema.
+    private static let knownTransportConstructors: [UInt32: String] = [
+        0x73F1F8DC: "msg_container",
+        0x3072CFA1: "gzip_packed",
+        0xF35C6D01: "rpc_result",
+        0x62D6B459: "msgs_ack",
+        0x347773C5: "pong",
+        0x9EC20908: "new_session_created",
+    ]
 
+    /// Known Telegram API objects intentionally absent from the slim Layer 236
+    /// subset generated for MxGram (unused by any rewriting feature).
+    private static let knownUnsupportedApiConstructors: [UInt32: String] = [
+        0x8DCA6AA5: "photos.photos",
+        0xCC1A241E: "config",
+    ]
+
+    private static var tlConstructorCounts = [String: Int64]()
+    private static let maxTrackedTLCtorKeys = 128
     private static var apiLoggerInstalled = false
 
-    private static func installApiLogger() {
-        guard !apiLoggerInstalled else { return }
-        apiLoggerInstalled = true
-        setTelegramApiLogger { message in
-            guard MxDebugLogShouldLog(logWarn, catHooks) else { return }
-            signatureQueue.async {
-                guard loggedApiMessages.count < 60,
-                      loggedApiMessages.insert(message).inserted else { return }
-                mxLog(logWarn, catHooks, "API layer mismatch")
+    private static func callTLStat(outcome: Int32, ctor: UInt32, typeName: String?, reason: String, source: String) {
+        reason.withCString { rC in
+            source.withCString { sC in
+                if let tn = typeName {
+                    tn.withCString { tC in
+                        MxDebugLogRecordTLStat(outcome, ctor, tC, rC, sC)
+                    }
+                } else {
+                    MxDebugLogRecordTLStat(outcome, ctor, nil, rC, sC)
+                }
             }
         }
     }
 
-    private static var unparsedSignatures = Set<Int32>()
+    private static func callTLEvent(level: Int32, ctor: UInt32, typeName: String?, reason: String, source: String, occurrences: Int64) {
+        reason.withCString { rC in
+            source.withCString { sC in
+                if let tn = typeName {
+                    tn.withCString { tC in
+                        MxDebugLogTLParserEvent(level, ctor, tC, rC, sC, occurrences)
+                    }
+                } else {
+                    MxDebugLogTLParserEvent(level, ctor, nil, rC, sC, occurrences)
+                }
+            }
+        }
+    }
 
-    private static func diagUnparsed(_ signature: Int32) {
-        guard MxDebugLogShouldLog(logWarn, catHooks) else { return }
+    private static func recordTLIssue(ctor: UInt32,
+                                      typeName: String?,
+                                      reason: String,
+                                      source: String,
+                                      outcome: Int32,
+                                      level: Int32) {
+        guard MxDebugLogIsEnabled() else { return }
+        callTLStat(outcome: outcome, ctor: ctor, typeName: typeName, reason: reason, source: source)
+        guard MxDebugLogShouldLog(level, catTLParser) else { return }
         signatureQueue.async {
-            guard unparsedSignatures.count < 40, unparsedSignatures.insert(signature).inserted else { return }
-            mxLog(logWarn, catHooks, "Unparsed TL constructor", count: Int64(UInt32(bitPattern: signature)))
+            let key = String(format: "%08X", ctor) + "|" + reason + "|" + source
+            let nextCount: Int64
+            if let prev = tlConstructorCounts[key] {
+                nextCount = prev + 1
+                tlConstructorCounts[key] = nextCount
+            } else {
+                if tlConstructorCounts.count >= maxTrackedTLCtorKeys {
+                    tlConstructorCounts.removeAll(keepingCapacity: true)
+                }
+                nextCount = 1
+                tlConstructorCounts[key] = 1
+            }
+            callTLEvent(level: level, ctor: ctor, typeName: typeName, reason: reason, source: source, occurrences: nextCount)
+        }
+    }
+
+    private static func classifyAndRecordUnparsed(_ signature: Int32, source: String) {
+        guard MxDebugLogIsEnabled() else { return }
+        let ctor = UInt32(bitPattern: signature)
+        if let transportName = knownTransportConstructors[ctor] {
+            recordTLIssue(ctor: ctor,
+                          typeName: transportName,
+                          reason: "unsupported_transport_object",
+                          source: source,
+                          outcome: tlOutcomeTransportSkipped,
+                          level: logDebug)
+        } else if let apiName = knownUnsupportedApiConstructors[ctor] {
+            recordTLIssue(ctor: ctor,
+                          typeName: apiName,
+                          reason: "unsupported_constructor",
+                          source: source,
+                          outcome: tlOutcomeUnsupportedSkipped,
+                          level: logDebug)
+        } else {
+            recordTLIssue(ctor: ctor,
+                          typeName: nil,
+                          reason: "parser_not_registered",
+                          source: source,
+                          outcome: tlOutcomeUnknownCtor,
+                          level: logWarn)
+        }
+    }
+
+    private static func parseMissingConstructorHex(from message: String) -> UInt32? {
+        let prefix = "Type constructor "
+        let suffix = " not found"
+        guard message.hasPrefix(prefix), message.hasSuffix(suffix) else { return nil }
+        let start = message.index(message.startIndex, offsetBy: prefix.count)
+        let end = message.index(message.endIndex, offsetBy: -suffix.count)
+        guard start < end else { return nil }
+        return UInt32(message[start..<end], radix: 16)
+    }
+
+    /// Routes the generated API layer's own "type constructor not found"
+    /// reports into structured `TL_PARSER` diagnostics (never logging raw
+    /// message strings or collapsing distinct constructors together).
+    private static func installApiLogger() {
+        guard !apiLoggerInstalled else { return }
+        apiLoggerInstalled = true
+        setTelegramApiLogger { message in
+            guard MxDebugLogIsEnabled() else { return }
+            if let hexVal = parseMissingConstructorHex(from: message) {
+                classifyAndRecordUnparsed(Int32(bitPattern: hexVal), source: "nested_api_parse")
+            } else {
+                recordTLIssue(ctor: 0,
+                              typeName: nil,
+                              reason: "parse_failed",
+                              source: "api_logger",
+                              outcome: tlOutcomeParseError,
+                              level: logWarn)
+            }
         }
     }
 
@@ -2607,6 +2714,10 @@ class TLParser: NSObject {
     }
 
     @objc static func stripAntiSelfDestruct(_ data: NSData) -> NSData? {
+        return stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true)
+    }
+
+    private static func stripAntiSelfDestruct(_ data: NSData, source: String, depth: Int, recordTLStats: Bool = true) -> NSData? {
         let isAntiSelfDestruct = UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")
         let isNoForwardsBypass = UserDefaults.standard.bool(forKey: "disableForwardRestriction")
         
@@ -2620,15 +2731,30 @@ class TLParser: NSObject {
                 || isCustomStarsEnabled || isAntiRevoke || !isOwnIdKnown
                 || isSensitiveContentEnabled || isBlockedChatsEnabled
                 || isProfileLogEnabled || isShowPeerInfo else { return nil }
+        guard depth <= 4 else {
+            if recordTLStats {
+                recordTLIssue(ctor: 0, typeName: nil, reason: "invalid_object_format", source: source, outcome: tlOutcomeParseError, level: logWarn)
+            }
+            return nil
+        }
         let buffer = Buffer(data: data as Data)
         let reader = BufferReader(buffer)
-        guard let signature = reader.readInt32() else { return nil }
+        guard let signature = reader.readInt32() else {
+            if recordTLStats && data.length > 0 {
+                recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+            }
+            return nil
+        }
 
+        let sigU32 = UInt32(bitPattern: signature)
         diagSignature(signature)
 
         // Sensitive Content (18+): account.contentSettings#57d0a630 (flags:int)
         if signature == 1474462241, isSensitiveContentEnabled {
             if let flags = reader.readInt32() {
+                if recordTLStats && MxDebugLogIsEnabled() {
+                    callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: source)
+                }
                 let newFlags = flags | (1 << 0) | (1 << 1)
                 if newFlags != flags {
                     let outBuf = Buffer()
@@ -2636,27 +2762,45 @@ class TLParser: NSObject {
                     outBuf.appendInt32(newFlags)
                     return outBuf.makeData() as NSData
                 }
+            } else if recordTLStats {
+                recordTLIssue(ctor: sigU32, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
             }
             return nil
         }
 
-        if signature == 0x73f1f8dc { // msg_container
-            guard let count = reader.readInt32() else { return nil }
+        if sigU32 == 0x73F1F8DC { // msg_container
+            guard let count = reader.readInt32(), count >= 0, count <= 1024 else {
+                if recordTLStats {
+                    recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "invalid_object_format", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                }
+                return nil
+            }
             let outBuf = Buffer()
-            outBuf.appendInt32(0x73f1f8dc)
+            outBuf.appendInt32(signature)
             outBuf.appendInt32(count)
             
             var modifiedContainer = false
             for _ in 0..<count {
                 guard let msg_id = reader.readInt64(),
                       let seqno = reader.readInt32(),
-                      let bytes = reader.readInt32() else { return nil }
+                      let bytes = reader.readInt32(),
+                      bytes >= 0 else {
+                    if recordTLStats {
+                        recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                    }
+                    return nil
+                }
                 
-                guard let bodyBuffer = reader.readBuffer(Int(bytes)) else { return nil }
+                guard let bodyBuffer = reader.readBuffer(Int(bytes)) else {
+                    if recordTLStats {
+                        recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                    }
+                    return nil
+                }
                 let bodyData = bodyBuffer.makeData() as NSData
                 
                 var newBodyData = bodyData
-                if let stripped = stripAntiSelfDestruct(newBodyData) {
+                if let stripped = stripAntiSelfDestruct(newBodyData, source: "msg_container", depth: depth + 1, recordTLStats: true) {
                     newBodyData = stripped
                     modifiedContainer = true
                 }
@@ -2666,16 +2810,57 @@ class TLParser: NSObject {
                 outBuf.appendInt32(Int32(newBodyData.length))
                 outBuf.appendBytes(newBodyData.bytes, length: UInt(newBodyData.length))
             }
-            
+
+            if recordTLStats && MxDebugLogIsEnabled() {
+                recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "unsupported_transport_object", source: source, outcome: tlOutcomeTransportSkipped, level: logVerbose)
+            }
             return modifiedContainer ? (outBuf.makeData() as NSData) : nil
         }
+
+        if sigU32 == 0x3072CFA1 { // gzip_packed (e.g. nested inside msg_container)
+            guard let packed = parseBytes(reader), let ptr = packed.data, packed.size > 0 else {
+                if recordTLStats {
+                    recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "truncated_data", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                }
+                return nil
+            }
+            guard let decompressed = decompressGzip(ptr, packed.size) else {
+                if recordTLStats {
+                    recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "decompression_failed", source: source, outcome: tlOutcomeParseError, level: logWarn)
+                }
+                return nil
+            }
+            if recordTLStats && MxDebugLogIsEnabled() {
+                recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "unsupported_transport_object", source: source, outcome: tlOutcomeTransportSkipped, level: logVerbose)
+            }
+            return stripAntiSelfDestruct(decompressed as NSData, source: "gzip_packed", depth: depth + 1, recordTLStats: true)
+        }
+
+        // Skip MTProto transport/service frames and known slim-pruned API objects
+        // cleanly before entering Api.parse so they never fire misleading warnings.
+        if knownTransportConstructors[sigU32] != nil || knownUnsupportedApiConstructors[sigU32] != nil {
+            if recordTLStats {
+                classifyAndRecordUnparsed(signature, source: source)
+            }
+            return nil
+        }
+
+        if !Api.knowsSignature(signature) {
+            if recordTLStats {
+                classifyAndRecordUnparsed(signature, source: source)
+            }
+            return nil
+        }
+
         // Do not reset the reader, because Api.parse(reader, signature:) expects the reader to be at offset 4
         guard let result = Api.parse(reader, signature: signature) else {
-            // A constructor the bundled API layer cannot decode. Worth knowing:
-            // if edit updates land here, the layer is out of step with the
-            // server and no amount of downstream logic will ever see them.
-            diagUnparsed(signature)
+            if recordTLStats {
+                recordTLIssue(ctor: sigU32, typeName: nil, reason: "parse_failed", source: source, outcome: tlOutcomeParseError, level: logWarn)
+            }
             return nil
+        }
+        if recordTLStats && MxDebugLogIsEnabled() {
+            callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: source)
         }
         
         noteUsersAnywhere(result)
@@ -3015,6 +3200,12 @@ class TLParser: NSObject {
     /// replies that carry a name for a peer you just opened.
     private static let peerLookupFunctions: Set<Int32> = [-1240508136, 227648840, 1918565308]
 
+    private enum PeerHarvestResult {
+        case notParsed
+        case parsedObject
+        case handledWithoutStrip
+    }
+
     /// Parses a reply purely to file the names in it.
     ///
     /// stripAntiSelfDestruct refuses to parse at all unless a rewriting feature
@@ -3022,23 +3213,57 @@ class TLParser: NSObject {
     /// three replies are rare enough to always be worth reading, and without
     /// them a Ghost Exception added while every rewrite feature is off would
     /// still be filed nameless.
-    private static func harvestPeerNames(_ data: NSData) {
+    ///
+    /// Returns how the top-level TL object was handled so `handleResponse`
+    /// never double-counts or double-classifies it in `stripAntiSelfDestruct`.
+    private static func harvestPeerNames(_ data: NSData) -> PeerHarvestResult {
         let reader = BufferReader(Buffer(data: data as Data))
-        guard let signature = reader.readInt32() else { return }
+        guard let signature = reader.readInt32() else {
+            if data.length > 0 {
+                recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: "peer_lookup", outcome: tlOutcomeParseError, level: logWarn)
+                return .handledWithoutStrip
+            }
+            return .notParsed
+        }
+
+        let sigU32 = UInt32(bitPattern: signature)
 
         // users.getUsers answers with a bare Vector<User>, which Api.parse has
         // no entry for — it only knows named constructors. Read the vector
-        // directly instead of losing every name that arrives this way.
+        // directly instead of losing every name that arrives this way, and skip
+        // stripAntiSelfDestruct so 0x1CB5C415 (vector) is not misreported.
         if signature == 481674261 {
             guard let users = Api.parseVector(reader, elementSignature: 0,
-                                              elementType: Api.User.self) else { return }
+                                              elementType: Api.User.self) else {
+                recordTLIssue(ctor: sigU32, typeName: nil, reason: "parse_failed", source: "peer_lookup", outcome: tlOutcomeParseError, level: logWarn)
+                return .handledWithoutStrip
+            }
+            if MxDebugLogIsEnabled() {
+                callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: "peer_lookup")
+            }
             noteOwnUser(in: users)
             notePeerNames(in: users)
-            return
+            return .handledWithoutStrip
         }
 
-        guard let result = Api.parse(reader, signature: signature) else { return }
+        if knownTransportConstructors[sigU32] != nil || knownUnsupportedApiConstructors[sigU32] != nil {
+            classifyAndRecordUnparsed(signature, source: "peer_lookup")
+            return .handledWithoutStrip
+        }
+
+        if !Api.knowsSignature(signature) {
+            classifyAndRecordUnparsed(signature, source: "peer_lookup")
+            return .handledWithoutStrip
+        }
+        guard let result = Api.parse(reader, signature: signature) else {
+            recordTLIssue(ctor: sigU32, typeName: nil, reason: "parse_failed", source: "peer_lookup", outcome: tlOutcomeParseError, level: logWarn)
+            return .handledWithoutStrip
+        }
+        if MxDebugLogIsEnabled() {
+            callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: "peer_lookup")
+        }
         noteUsersAnywhere(result)
+        return .parsedObject
     }
 
     /// One-shot so the log opens with the layer already in force, rather than
@@ -3050,12 +3275,22 @@ class TLParser: NSObject {
             reportedLayer = true
             MxApiCompat.diagReportCurrentLayer()
         }
+        var recordTopLevelTLStats = true
         if peerLookupFunctions.contains(functionID.int32Value) {
-            harvestPeerNames(data)
+            switch harvestPeerNames(data) {
+            case .handledWithoutStrip:
+                return nil
+            case .parsedObject:
+                // Already parsed & accounted for once in harvestPeerNames; allow
+                // stripAntiSelfDestruct to rewrite if needed without re-counting.
+                recordTopLevelTLStats = false
+            case .notParsed:
+                break
+            }
         }
         // Returns patched data only if something was actually modified.
         // Returning nil means "no change" — caller uses original data as-is.
-        return stripAntiSelfDestruct(data)
+        return stripAntiSelfDestruct(data, source: "api_response", depth: 0, recordTLStats: recordTopLevelTLStats)
     }
     // MARK: - Forward Cloning (Universal Forwarding)
 

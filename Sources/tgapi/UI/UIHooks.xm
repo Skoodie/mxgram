@@ -404,7 +404,7 @@ static void tryAttachMxGestureInView(UIView *view) {
                     gr.cancelsTouchesInView = YES;
                     [parent addGestureRecognizer:gr];
                     _mxGestureAttached = YES;
-                    customLog2(@"[Mx] late-attach OK: %@", label);
+                    MX_LOG_DEBUG(MxLogCatUI, "Settings gesture late-attached");
                 }
             }
         }
@@ -444,7 +444,7 @@ static UIViewController *mxTopViewController(void);
 void showUI() {
 	// Attaching the gesture and the menu actually appearing are two different
 	// claims, and only the first one used to leave a trace.
-	mxDiag("showUI called");
+	MX_LOG_INFO(MxLogCatUI, "Mx menu opened");
 	dispatch_async(dispatch_get_main_queue(), ^{
 		Mx *ui = [Mx new];
 		UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:ui];
@@ -492,7 +492,7 @@ void showUI() {
 
     if (!mxLabelIsSupportRow(label)) {
 #if MX_DIAG
-        customLog2(@"[Mx] unmatched label: %@", label);
+        MX_LOG_VERBOSE(MxLogCatUI, "Settings row unmatched");
 #endif
         return;
     }
@@ -528,19 +528,12 @@ void showUI() {
                 if (existing == parent.mxLongPressGesture) continue;
                 if (![existing isKindOfClass:[UILongPressGestureRecognizer class]]) continue;
                 [existing requireGestureRecognizerToFail:parent.mxLongPressGesture];
-                mxDiag("yielded host long-press %{public}s (depth %d) on row %{public}s",
-                       NSStringFromClass([existing class]).UTF8String, depth,
-                       label.UTF8String);
+                MX_LOG_DEBUG(MxLogCatUI, "Host long-press yielded");
             }
         }
 
         [pv addGestureRecognizer:parent.mxLongPressGesture];
-        customLog2(@"[Mx] gesture attached: %@", label);
-        mxDiag("gesture attached to row %{public}s (parent %{public}s, %lu recognizer(s), "
-               "%lu interaction(s))",
-               label.UTF8String, parentCls.UTF8String,
-               (unsigned long)pv.gestureRecognizers.count,
-               (unsigned long)pv.interactions.count);
+        MX_LOG_INFO(MxLogCatUI, "Settings gesture attached");
         // What actually competes for a long press is often a UIInteraction, not
         // a recogniser — that is why the yield above found nothing on the row
         // itself, and why the Support row opens iMe's menu instead of ours while

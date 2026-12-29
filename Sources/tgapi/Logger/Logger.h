@@ -31,7 +31,16 @@ typedef NS_OPTIONS(uint32_t, MxLogCategory) {
     MxLogCatNotifications = (1u << 12),
     MxLogCatPerformance   = (1u << 13),
     MxLogCatFilePicker    = (1u << 14),
-    MxLogCatAll           = 0x7FFFu,
+    MxLogCatTLParser      = (1u << 15),
+    MxLogCatAll           = 0xFFFFu,
+};
+
+typedef NS_ENUM(int32_t, MxTLParseOutcome) {
+    MxTLOutcomeParsedOK           = 0,
+    MxTLOutcomeTransportSkipped   = 1,
+    MxTLOutcomeUnsupportedSkipped = 2,
+    MxTLOutcomeParseError         = 3,
+    MxTLOutcomeUnknownCtor        = 4,
 };
 
 // Fast atomic gate: call before formatting any diagnostic fields.
@@ -51,6 +60,19 @@ void MxDebugLogEvent(int32_t level,
 
 // Generates a random 8-hex-char ephemeral operation correlation ID.
 void MxDebugLogNewOpId(char outBuf[9]);
+
+// TL parser telemetry & structured constructor events (zero private data).
+void MxDebugLogRecordTLStat(int32_t outcome,
+                            uint32_t ctor,
+                            const char *typeName,
+                            const char *reason,
+                            const char *source);
+void MxDebugLogTLParserEvent(int32_t level,
+                             uint32_t ctor,
+                             const char *typeName,
+                             const char *reason,
+                             const char *source,
+                             int64_t occurrences);
 
 // Runtime control (persisted locally, excluded from settings backup/import).
 BOOL MxDebugLogIsEnabled(void);

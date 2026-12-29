@@ -15,6 +15,7 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
         @(MxLogCatGhost), @(MxLogCatReadOnReply), @(MxLogCatMedia), @(MxLogCatDownload),
         @(MxLogCatLocation), @(MxLogCatSettings), @(MxLogCatUI), @(MxLogCatStorage),
         @(MxLogCatNotifications), @(MxLogCatPerformance), @(MxLogCatFilePicker),
+        @(MxLogCatTLParser),
     ];
 }
 
