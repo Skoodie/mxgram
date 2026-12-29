@@ -84,6 +84,8 @@ static NSString *sMxLastImportFailureReason = nil;
 static atomic_int_least64_t sMxChatUIStats[15];
 static atomic_int_least64_t sMxPriorChatUIStats[15];
 static NSString *sMxLastRenderFailureReason = nil;
+static atomic_int_least64_t sMxAccountStats[8];
+static atomic_int_least64_t sMxPriorAccountStats[8];
 static atomic_bool sMxViewerActive = false;
 static atomic_bool sMxNotifyScheduled = false;
 static atomic_uint_fast64_t sMxClearGeneration = 0;
@@ -1143,6 +1145,19 @@ void MxDebugLogSetChatUIStringStat(const char *statName, const char *value) {
     }
 }
 
+void MxDebugLogRecordAccountStat(int32_t statKind, int64_t delta) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 8 || delta == 0) return;
+    atomic_fetch_add(&sMxAccountStats[statKind], delta);
+}
+
+void MxDebugLogSetAccountStatValue(int32_t statKind, int64_t value) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 8) return;
+    atomic_store(&sMxAccountStats[statKind], value);
+    atomic_store(&sMxPriorAccountStats[statKind], 0);
+}
+
 void MxDebugLogNSEEvent(int32_t level,
                         const char *event,
                         const char *reason,
@@ -1596,6 +1611,10 @@ void MxDebugLogClear(void) {
     for (int i = 0; i < 15; i++) {
         atomic_store(&sMxChatUIStats[i], 0);
         atomic_store(&sMxPriorChatUIStats[i], 0);
+    }
+    for (int i = 0; i < 8; i++) {
+        atomic_store(&sMxAccountStats[i], 0);
+        atomic_store(&sMxPriorAccountStats[i], 0);
     }
     @synchronized(sMxMetaLock) {
         sMxLastImportFailureReason = nil;
@@ -2133,6 +2152,16 @@ NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions) {
     NSString *lastRenderFail = nil;
     @synchronized(sMxMetaLock) { lastRenderFail = [sMxLastRenderFailureReason copy]; }
     [r appendFormat:@"LastRenderFailureReason: %@\n", lastRenderFail ?: @"none"];
+
+    [r appendString:@"\n--- Account Isolation Statistics ---\n"];
+    [r appendFormat:@"AccountsRecognized: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[0]) + atomic_load(&sMxAccountStats[0]))];
+    [r appendFormat:@"AccountSwitches: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[1]) + atomic_load(&sMxAccountStats[1]))];
+    [r appendFormat:@"ScopedDeletedEntries: %lld\n", (long long)(atomic_load(&sMxAccountStats[2]))];
+    [r appendFormat:@"ScopedEditedEntries: %lld\n", (long long)(atomic_load(&sMxAccountStats[3]))];
+    [r appendFormat:@"LegacyUnscopedEntries: %lld\n", (long long)(atomic_load(&sMxAccountStats[4]))];
+    [r appendFormat:@"CrossAccountEntriesExcluded: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[5]) + atomic_load(&sMxAccountStats[5]))];
+    [r appendFormat:@"ScopedClearOperations: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[6]) + atomic_load(&sMxAccountStats[6]))];
+    [r appendFormat:@"AccountRefreshFailures: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[7]) + atomic_load(&sMxAccountStats[7]))];
 
     [r appendString:@"\n--- Recent Events (anonymized) ---\n"];
     if (logText.length > 0) {

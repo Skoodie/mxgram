@@ -250,6 +250,15 @@ class TLParser: NSObject {
     private static let nseStatUniqueDeferredEntries: Int32 = 23
     private static let nseStatImportAttempts: Int32 = 24
     private static let nseStatImportSuccess: Int32 = 25
+    private static let accStatRecognized: Int32 = 0
+    private static let accStatSwitches: Int32 = 1
+    private static let accStatScopedDeleted: Int32 = 2
+    private static let accStatScopedEdited: Int32 = 3
+    private static let accStatLegacyUnscoped: Int32 = 4
+    private static let accStatCrossAccountExcluded: Int32 = 5
+    private static let accStatScopedClearOps: Int32 = 6
+    private static let accStatRefreshFailures: Int32 = 7
+
     private static var _uniqueDeferredKeys = Set<String>()
     private static var _mappingsRestoredLogged = false
 
@@ -579,8 +588,29 @@ class TLParser: NSObject {
         return reconciled
     }
 
+    /// Account-scoped deleted log for the currently confirmed active account.
+    /// Legacy records without accountId remain safely preserved on disk in
+    /// `deleted_log.json` and are NEVER mixed into another account's view.
+    /// If the active account is unknown (<= 0), returns [] rather than leaking all accounts.
     @objc static func allDeletedMessagesLog() -> [[String: Any]] {
-        return deletedQueue.sync { return _deletedLogCache }
+        let ownId = currentAccountId()
+        return deletedMessagesLog(forAccountId: ownId)
+    }
+
+    @objc static func deletedMessagesLog(forAccountId accountId: Int64) -> [[String: Any]] {
+        guard accountId > 0 else { return [] }
+        return deletedQueue.sync {
+            let scoped = _deletedLogCache.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc == accountId
+            }
+            let excluded = _deletedLogCache.count - scoped.count
+            if excluded > 0 {
+                MxDebugLogRecordAccountStat(accStatCrossAccountExcluded, Int64(excluded))
+            }
+            MxDebugLogSetAccountStatValue(accStatScopedDeleted, Int64(scoped.count))
+            return scoped
+        }
     }
 
     /// Strictly isolated per-chat deleted log: requires confirmed active accountId.
@@ -599,14 +629,13 @@ class TLParser: NSObject {
     }
 
     @objc static func clearDeletedMessagesLog() {
-        deletedQueue.async(flags: .barrier) {
-            _deletedLogCache = []
-            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
-            UserDefaults.standard.removeObject(forKey: kDeletedLogKey)
+        let ownId = currentAccountId()
+        if ownId > 0 {
+            clearDeletedMessagesLog(forAccountId: ownId)
+            return
         }
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil)
-        }
+        // Refuse to globally wipe other accounts when active account is unknown.
+        mxLog(logWarn, catAntiDelete, "Account-scoped journal clear skipped", reason: "account_unresolved")
     }
 
     @objc static func clearDeletedMessagesLog(forAccountId accountId: Int64) {
@@ -617,21 +646,86 @@ class TLParser: NSObject {
                 return acc != accountId
             }
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
+            mxLog(logInfo, catAntiDelete, "Account-scoped journal cleared", count: Int64(_deletedLogCache.count))
         }
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil)
+            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil,
+                                            userInfo: ["accountId": NSNumber(value: accountId)])
         }
     }
 
+    @objc static func clearDeletedMessagesLog(forPeer peer: Int64, accountId: Int64) {
+        guard peer != 0, accountId > 0 else { return }
+        deletedQueue.async(flags: .barrier) {
+            _deletedLogCache = _deletedLogCache.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                let p = (entry["peer"] as? NSNumber)?.int64Value ?? 0
+                return !(acc == accountId && p == peer)
+            }
+            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil,
+                                            userInfo: ["peer": NSNumber(value: peer), "accountId": NSNumber(value: accountId)])
+        }
+    }
+
+    /// Account-scoped edited log for the currently confirmed active account.
+    /// Legacy records without accountId remain safely preserved on disk and are
+    /// NEVER mixed into another account's view.
     @objc static func allEditedMessagesLog() -> [[String: Any]] {
-        return deletedQueue.sync { return _editedLogCache }
+        let ownId = currentAccountId()
+        return editedMessagesLog(forAccountId: ownId)
+    }
+
+    @objc static func editedMessagesLog(forAccountId accountId: Int64) -> [[String: Any]] {
+        guard accountId > 0 else { return [] }
+        return deletedQueue.sync {
+            let scoped = _editedLogCache.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc == accountId
+            }
+            let excluded = _editedLogCache.count - scoped.count
+            if excluded > 0 {
+                MxDebugLogRecordAccountStat(accStatCrossAccountExcluded, Int64(excluded))
+            }
+            MxDebugLogSetAccountStatValue(accStatScopedEdited, Int64(scoped.count))
+            return scoped
+        }
     }
 
     @objc static func clearEditedMessagesLog() {
+        let ownId = currentAccountId()
+        if ownId > 0 {
+            clearEditedMessagesLog(forAccountId: ownId)
+            return
+        }
+        mxLog(logWarn, catAntiEdit, "Account-scoped history clear skipped", reason: "account_unresolved")
+    }
+
+    @objc static func clearEditedMessagesLog(forAccountId accountId: Int64) {
+        guard accountId > 0 else { return }
         deletedQueue.async(flags: .barrier) {
-            _editedLogCache = []
+            _editedLogCache = _editedLogCache.filter { entry in
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                return acc != accountId
+            }
             mxSaveJSON(_editedLogCache, name: "edited_log.json")
-            UserDefaults.standard.removeObject(forKey: kEditedLogKey)
+            MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
+            mxLog(logInfo, catAntiEdit, "Account-scoped history cleared", count: Int64(_editedLogCache.count))
+        }
+        editQueue.async(flags: .barrier) {
+            let toDrop = _editHistory.keys.filter { $0.accountId == accountId }
+            if !toDrop.isEmpty {
+                for k in toDrop {
+                    _editHistory.removeValue(forKey: k)
+                    _editLastDate.removeValue(forKey: k)
+                }
+                _editOrder.removeAll { $0.accountId == accountId }
+                writeEditHistoryLocked()
+            }
         }
     }
 
@@ -809,6 +903,13 @@ class TLParser: NSObject {
         let prevOwn = currentAccountId()
         if prevOwn != userId {
             UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
+            MxDebugLogRecordAccountStat(accStatSwitches, 1)
+            mxLog(logInfo, catCore, "Account context changed", reason: prevOwn == 0 ? "context_initial" : "context_switched")
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
+                                                object: nil,
+                                                userInfo: ["accountId": NSNumber(value: userId)])
+            }
             mxCorrLog(logInfo, catNSE, "Account identity resolved", reason: prevOwn == 0 ? "context_initial" : "context_switched",
                       accountResolved: true, namespaceResolved: true, accountMatches: true,
                       peerResolved: false, peerMatches: false, messageMatches: false,
@@ -1289,25 +1390,41 @@ class TLParser: NSObject {
     /// Both chats can be tracked at once now, because the peer is part of the
     /// key rather than a note beside it.
     private struct EditKey: Hashable {
+        let accountId: Int64
         let peer: Int64
         let id: Int32
 
-        /// Round-trips through the defaults dictionary, which takes only strings
-        /// as keys.
-        var storageKey: String { "\(peer):\(id)" }
+        /// Format v2 (mx48+): "accountId:peer:id". Backward-compatible reader
+        /// accepts legacy v1 "peer:id" as accountId=0 (preserved safely as
+        /// unscoped, never merged into an arbitrary active account).
+        var storageKey: String {
+            return accountId > 0 ? "\(accountId):\(peer):\(id)" : "\(peer):\(id)"
+        }
 
-        init(peer: Int64, id: Int32) {
+        init(accountId: Int64, peer: Int64, id: Int32) {
+            self.accountId = accountId
             self.peer = peer
             self.id = id
         }
 
         init?(storageKey: String) {
-            let parts = storageKey.split(separator: ":", maxSplits: 1)
-            guard parts.count == 2,
-                  let peer = Int64(parts[0]),
-                  let id = Int32(parts[1]) else { return nil }
-            self.peer = peer
-            self.id = id
+            let parts = storageKey.split(separator: ":", maxSplits: 3)
+            if parts.count == 3,
+               let acc = Int64(parts[0]),
+               let peer = Int64(parts[1]),
+               let id = Int32(parts[2]) {
+                self.accountId = acc
+                self.peer = peer
+                self.id = id
+            } else if parts.count == 2,
+                      let peer = Int64(parts[0]),
+                      let id = Int32(parts[1]) {
+                self.accountId = 0
+                self.peer = peer
+                self.id = id
+            } else {
+                return nil
+            }
         }
     }
 
@@ -1656,7 +1773,7 @@ class TLParser: NSObject {
                     dropped += 1
                     continue
                 }
-                let editKey = EditKey(peer: peer, id: id)
+                let editKey = EditKey(accountId: 0, peer: peer, id: id)
                 _editHistory[editKey] = versions
                 _editOrder.append(editKey)
             }
@@ -1709,9 +1826,10 @@ class TLParser: NSObject {
     /// Nothing is tracked without a peer. An entry that cannot say which chat it
     /// belongs to cannot be checked against the next message of the same number,
     /// which is the whole point.
-    private static func recordOriginalText(_ text: String, forId id: Int32, peer: Int64) {
+    private static func recordOriginalText(_ text: String, forId id: Int32, peer: Int64, accountId: Int64 = 0) {
         guard id != 0, peer != 0, !text.isEmpty else { return }
-        let key = EditKey(peer: peer, id: id)
+        let acc = accountId > 0 ? accountId : currentAccountId()
+        let key = EditKey(accountId: acc, peer: peer, id: id)
         var recorded = false
         editQueue.sync(flags: .barrier) {
             guard _editHistory[key] == nil else { return }
@@ -1743,7 +1861,8 @@ class TLParser: NSObject {
         }
     }
 
-    private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String) {
+    private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String, accountId: Int64 = 0) {
+        let acc = accountId > 0 ? accountId : currentAccountId()
         let info = cachedPeerInfo(forId: NSNumber(value: peer))
         let baseName = info?["name"] ?? "ID \(peer)"
         let uname = info?["username"] ?? ""
@@ -1757,6 +1876,7 @@ class TLParser: NSObject {
             peerType = "private"
         }
         let entry: [String: Any] = [
+            "accountId": acc,
             "id": id,
             "peer": peer,
             "peerType": peerType,
@@ -1774,9 +1894,10 @@ class TLParser: NSObject {
         }
     }
 
-    private static func appendEditedText(_ text: String, forId id: Int32, peer: Int64, editDate: Int32? = nil) -> (saved: Bool, count: Int, prevText: String?, skipReason: String?) {
+    private static func appendEditedText(_ text: String, forId id: Int32, peer: Int64, editDate: Int32? = nil, accountId: Int64 = 0) -> (saved: Bool, count: Int, prevText: String?, skipReason: String?) {
         guard id != 0, peer != 0 else { return (false, 0, nil, "invalid_key") }
-        let key = EditKey(peer: peer, id: id)
+        let acc = accountId > 0 ? accountId : currentAccountId()
+        let key = EditKey(accountId: acc, peer: peer, id: id)
         var prevText: String?
         var newCount = 0
         var skipReason: String?
@@ -1811,37 +1932,32 @@ class TLParser: NSObject {
         guard let oldText = prevText else {
             return (false, newCount, nil, skipReason)
         }
-        recordEditedLogEntry(id: id, peer: peer, oldText: oldText, newText: text)
+        recordEditedLogEntry(id: id, peer: peer, oldText: oldText, newText: text, accountId: acc)
         return (true, newCount, oldText, nil)
     }
 
     /// The recorded original for this message in this conversation. Another
-    /// chat's message of the same number lives under its own key and cannot be
-    /// returned here by accident.
+    /// chat's or account's message of the same number lives under its own key.
     private static func originalText(forId id: Int32, peer: Int64) -> String? {
         guard peer != 0 else { return nil }
-        let key = EditKey(peer: peer, id: id)
+        let acc = currentAccountId()
+        let key = EditKey(accountId: acc, peer: peer, id: id)
         return editQueue.sync { _editHistory[key]?.first }
     }
 
-    /// Every recorded version of a message, oldest first — element 0 is the
-    /// original. Returns nil when only the original is on file, so the UI side
-    /// can use a non-nil answer as "this message is worth a pencil badge".
-    ///
-    /// The peer is required, and a mismatch answers nil. Ids repeat across
-    /// chats, and answering on the id alone is what put a badge on one chat's
-    /// message showing another chat's history when tapped. A caller that cannot
-    /// work out which conversation it is looking at gets no badge, which is the
-    /// safe way to be wrong.
     @objc static func hasEditHistory(forId id: NSNumber, peer: NSNumber?) -> Bool {
         guard let peer = peer, peer.int64Value != 0 else { return false }
-        let key = EditKey(peer: peer.int64Value, id: id.int32Value)
+        let acc = currentAccountId()
+        guard acc > 0 else { return false }
+        let key = EditKey(accountId: acc, peer: peer.int64Value, id: id.int32Value)
         return editQueue.sync { (_editHistory[key]?.count ?? 0) > 1 }
     }
 
     @objc static func editHistory(forId id: NSNumber, peer: NSNumber?) -> [String]? {
         guard let peer = peer, peer.int64Value != 0 else { return nil }
-        let key = EditKey(peer: peer.int64Value, id: id.int32Value)
+        let acc = currentAccountId()
+        guard acc > 0 else { return nil }
+        let key = EditKey(accountId: acc, peer: peer.int64Value, id: id.int32Value)
         let versions = editQueue.sync { _editHistory[key] }
         guard let versions = versions, versions.count > 1 else { return nil }
         return versions
@@ -1923,7 +2039,8 @@ class TLParser: NSObject {
         guard (Int(data.flags) & Int(1 << 1)) == 0 else { return }
 
         let peer = peerKey(data.peerId)
-        let key = EditKey(peer: peer, id: data.id)
+        let acc = currentAccountId()
+        let key = EditKey(accountId: acc, peer: peer, id: data.id)
 
         // Compare against the latest recorded version (NOT the original) so
         // A -> B -> A is recorded properly, while duplicate re-deliveries and
@@ -1994,7 +2111,7 @@ class TLParser: NSObject {
         }
 
         guard let oldText = prevText, savedCount > 1 else { return }
-        recordEditedLogEntry(id: data.id, peer: peer, oldText: oldText, newText: data.message)
+        recordEditedLogEntry(id: data.id, peer: peer, oldText: oldText, newText: data.message, accountId: acc)
         mxLog(logInfo, catAntiEdit, "Version saved", count: Int64(savedCount))
 
         // Only nudge the UI when a new version was actually persisted.

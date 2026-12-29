@@ -22,11 +22,15 @@
 + (NSNumber *)getPeerIdFromNode:(id)node;
 + (NSNumber *)getChatPeerKeyFromController:(id)controller;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;
++ (NSArray<NSDictionary *> *)deletedMessagesLogForAccountId:(int64_t)accountId;
 + (NSArray<NSDictionary *> *)deletedMessagesLogForPeer:(int64_t)peer;
 + (void)clearDeletedMessagesLog;
 + (void)clearDeletedMessagesLogForAccountId:(int64_t)accountId;
++ (void)clearDeletedMessagesLogForPeer:(int64_t)peer accountId:(int64_t)accountId;
 + (NSArray<NSDictionary *> *)allEditedMessagesLog;
++ (NSArray<NSDictionary *> *)editedMessagesLogForAccountId:(int64_t)accountId;
 + (void)clearEditedMessagesLog;
++ (void)clearEditedMessagesLogForAccountId:(int64_t)accountId;
 + (BOOL)isPeerSkippedForDeleted:(int64_t)peer;
 + (void)toggleSkipPeerForDeleted:(int64_t)peer;
 + (BOOL)shouldKeepDeletedId:(int32_t)msgId peer:(int64_t)peer;

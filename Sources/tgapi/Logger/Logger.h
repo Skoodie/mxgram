@@ -131,6 +131,20 @@ typedef NS_ENUM(int32_t, MxChatUIStatKind) {
 void MxDebugLogRecordChatUIStat(int32_t statKind, int64_t delta);
 void MxDebugLogSetChatUIStringStat(const char *statName, const char *value);
 
+typedef NS_ENUM(int32_t, MxAccountStatKind) {
+    MxAccountStatRecognized           = 0,
+    MxAccountStatSwitches             = 1,
+    MxAccountStatScopedDeleted        = 2,
+    MxAccountStatScopedEdited         = 3,
+    MxAccountStatLegacyUnscoped       = 4,
+    MxAccountStatCrossAccountExcluded = 5,
+    MxAccountStatScopedClearOps       = 6,
+    MxAccountStatRefreshFailures      = 7,
+};
+
+void MxDebugLogRecordAccountStat(int32_t statKind, int64_t delta);
+void MxDebugLogSetAccountStatValue(int32_t statKind, int64_t value);
+
 void MxDebugLogSetNSEStringStat(const char *statName, const char *value);
 void MxDebugLogSetNSEStatValue(int32_t statKind, int64_t value);
 

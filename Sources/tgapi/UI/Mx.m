@@ -1593,9 +1593,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell = [self normalCellFromTableView:tableView];
       cell.imageView.image = mxBadgedIcon(@"tray.full.fill", [UIColor systemRedColor]);
       cell.textLabel.text = MxTxt(@"Журнал сообщений", @"Message Log");
-      NSUInteger count = [TLParser allDeletedMessagesLog].count + [TLParser allEditedMessagesLog].count;
+      int64_t activeAcc = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+      NSUInteger delCount = activeAcc > 0 ? [TLParser deletedMessagesLogForAccountId:activeAcc].count : 0;
+      NSUInteger editCount = activeAcc > 0 ? [TLParser editedMessagesLogForAccountId:activeAcc].count : 0;
+      NSUInteger count = delCount + editCount;
       cell.detailTextLabel.text = count > 0
-          ? [NSString stringWithFormat:MxTxt(@"Записей: %lu", @"Entries: %lu"), (unsigned long)count]
+          ? [NSString stringWithFormat:MxTxt(@"Записей (текущий аккаунт): %lu", @"Entries (current account): %lu"), (unsigned long)count]
           : MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
@@ -2570,7 +2573,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     df.dateFormat = @"dd.MM.yy HH:mm:ss";
   });
 
-  NSArray<NSDictionary *> *rawDeleted = [TLParser allDeletedMessagesLog];
+  int64_t scopedAccountId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+  NSArray<NSDictionary *> *rawDeleted = scopedAccountId > 0 ? [TLParser deletedMessagesLogForAccountId:scopedAccountId] : @[];
   NSMutableArray<NSDictionary *> *deletedMapped = [NSMutableArray arrayWithCapacity:rawDeleted.count];
   for (NSDictionary *entry in rawDeleted) {
     NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
@@ -2599,7 +2603,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     }];
   }
 
-  NSArray<NSDictionary *> *rawEdited = [TLParser allEditedMessagesLog];
+  NSArray<NSDictionary *> *rawEdited = scopedAccountId > 0 ? [TLParser editedMessagesLogForAccountId:scopedAccountId] : @[];
   NSMutableArray<NSDictionary *> *editedMapped = [NSMutableArray arrayWithCapacity:rawEdited.count];
   for (NSDictionary *entry in rawEdited) {
     NSDate *dt = [NSDate dateWithTimeIntervalSince1970:[entry[@"ts"] doubleValue]];
@@ -2653,9 +2657,17 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   vc.editedItems = editedMapped;
   vc.profileItems = profileMapped;
   vc.clearTabHandler = ^(NSInteger tabIndex) {
-    if (tabIndex == 1) [TLParser clearEditedMessagesLog];
-    else if (tabIndex == 2) [TLParser clearProfileChanges];
-    else [TLParser clearDeletedMessagesLog];
+    int64_t currentAcc = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+    if (tabIndex == 2) {
+      [TLParser clearProfileChanges];
+    } else if (scopedAccountId <= 0 || currentAcc != scopedAccountId) {
+      MxShowToast(MxTxt(@"Аккаунт изменился — очистка отменена", @"Account changed — clear cancelled"));
+      return;
+    } else if (tabIndex == 1) {
+      [TLParser clearEditedMessagesLogForAccountId:scopedAccountId];
+    } else {
+      [TLParser clearDeletedMessagesLogForAccountId:scopedAccountId];
+    }
     if (weakSelf.searchQuery.length > 0) {
       [weakSelf rebuildSearchResults];
       [weakSelf.tableView reloadData];

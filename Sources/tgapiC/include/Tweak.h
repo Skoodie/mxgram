@@ -36,6 +36,8 @@ void MxDebugLogSetNSEStatValue(int32_t statKind, int64_t value);
 void MxDebugLogSetNSEStringStat(const char *statName, const char *value);
 void MxDebugLogRecordChatUIStat(int32_t statKind, int64_t delta);
 void MxDebugLogSetChatUIStringStat(const char *statName, const char *value);
+void MxDebugLogRecordAccountStat(int32_t statKind, int64_t delta);
+void MxDebugLogSetAccountStatValue(int32_t statKind, int64_t value);
 void MxDebugLogNSEEvent(int32_t level,
                         const char *event,
                         const char *reason,
