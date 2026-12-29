@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.42",
-      "versionDate": "2026-12-29T13:13:51+01:00",
-      "versionDescription": "— Улучшена совместимость обработки Telegram API.\n— Исправлены ложные предупреждения API layer mismatch.\n— Добавлена категория диагностики TL_PARSER.\n— Исправлена статистика после перезапуска приложения.\n— Улучшена диагностика «Читать при ответе».\n— Исправлена группировка повторяющихся событий.\n— Улучшена очистка диагностического журнала.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx42-test3/Swiftgram-13.5.1-Mx-test3.ipa",
-      "size": 95094385,
+      "version": "13.5.1.43",
+      "versionDate": "2026-12-29T14:23:42+01:00",
+      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx43.\n— Добавлено фоновое сохранение текста уведомлений для истории правок и удалённых сообщений. По умолчанию выключено. Зависит от доступности превью, App Group и запуска расширения iOS. На iPhone пока не проверено.\n— Добавлен экспорт отдельной сессии диагностики и всех журналов.\n— Уточнена статистика TL-парсера и диагностика «Читать при ответе».",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx43-test4/Swiftgram-13.5.1-Mx-test4.ipa",
+      "size": 95119600,
       "versions": [
+        {
+          "version": "13.5.1.43",
+          "date": "2026-12-29T14:23:42+01:00",
+          "localizedDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx43.\n— Добавлено фоновое сохранение текста уведомлений для истории правок и удалённых сообщений. По умолчанию выключено. Зависит от доступности превью, App Group и запуска расширения iOS. На iPhone пока не проверено.\n— Добавлен экспорт отдельной сессии диагностики и всех журналов.\n— Уточнена статистика TL-парсера и диагностика «Читать при ответе».",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx43-test4/Swiftgram-13.5.1-Mx-test4.ipa",
+          "size": 95119600
+        },
         {
           "version": "13.5.1.42",
           "date": "2026-12-29T13:13:51+01:00",
