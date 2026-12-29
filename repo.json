@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.44",
-      "versionDate": "2026-12-29T20:19:00+01:00",
-      "versionDescription": "— Добавлена таблица соответствия AccountRecordId -> Telegram User ID для импорта NSE-кеша.\n— Строгая изоляция аккаунта, диалога и сообщения при досогласовании и в журнале удалённых.\n— Добавлено локальное окно удалённых сообщений внутри чата (кнопка с корзиной и счётчиком).\n— Исправлены эффективные значения MxAntiRevokePrivate/Groups/Channels и секция NSE Statistics.\n— Добавлены корреляционные события и флаги диагностики [NSE] и [ANTI_DELETE].\n— Исправлены объявления Swift/Objective-C bridge в Headers.h.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx44-test5/Swiftgram-13.5.1-Mx-test5.ipa",
-      "size": 95149619,
+      "version": "13.5.1.45",
+      "versionDate": "2026-12-29T20:46:00+01:00",
+      "versionDescription": "— Поддержка отрицательных AccountRecordId для сопоставления и импорта NSE-кеша.\n— Swift Mirror fallback для получения AccountContext в контроллерах Swiftgram.\n— Очистка соответствий аккаунта при выходе (auth.logOut).\n— Локальная полоса удалённых сообщений прямо внутри экрана чата (Удалено / Сеть / Из уведомления).\n— Честная диагностика Anti-Delete и расширенная статистика маппинга NSE.\n— Автоматический перевод устаревших pending-записей (>48ч) в статус expired.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx45-test6/Swiftgram-13.5.1-Mx-test6.ipa",
+      "size": 95161383,
       "versions": [
+        {
+          "version": "13.5.1.45",
+          "date": "2026-12-29T20:46:00+01:00",
+          "localizedDescription": "— Поддержка отрицательных AccountRecordId для сопоставления и импорта NSE-кеша.\n— Swift Mirror fallback для получения AccountContext в контроллерах Swiftgram.\n— Очистка соответствий аккаунта при выходе (auth.logOut).\n— Локальная полоса удалённых сообщений прямо внутри экрана чата (Удалено / Сеть / Из уведомления).\n— Честная диагностика Anti-Delete и расширенная статистика маппинга NSE.\n— Автоматический перевод устаревших pending-записей (>48ч) в статус expired.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx45-test6/Swiftgram-13.5.1-Mx-test6.ipa",
+          "size": 95161383
+        },
         {
           "version": "13.5.1.44",
           "date": "2026-12-29T20:19:00+01:00",
