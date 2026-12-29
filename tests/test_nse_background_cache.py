@@ -322,6 +322,11 @@ class TestNSEBackgroundCache(unittest.TestCase):
         self.assertIn("UserNotifications", mk)
 
 
+    def test_objc_bridge_declares_notification_import(self):
+        src = ROOT / "Sources/tgapi"
+        self.assertIn("+ (void)importBackgroundNotificationCache;", (src / "Headers.h").read_text(encoding="utf-8"))
+        self.assertIn("@objc static func importBackgroundNotificationCache()", (src / "TLParser.swift").read_text(encoding="utf-8"))
+
     def test_deadline_is_independent_of_coordinated_io(self):
         src = (ROOT / "Sources/tgapi/NSENotificationCache.xm").read_text(encoding="utf-8")
         deadline = src.split("dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kMxNSEWriteTimeoutMs", 1)[1].split("^{", 1)[0]
