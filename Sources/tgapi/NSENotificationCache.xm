@@ -398,6 +398,7 @@ static void mxNSEPersistCachedMessage(int64_t accountId,
                                       int64_t peerKey,
                                       int32_t msgId,
                                       NSString *text,
+                                      NSArray<NSNumber *> *deletedIds,
                                       int64_t startMs,
                                       const char *corrId) {
     NSURL *dir = mxNSECacheDirectory();
@@ -409,6 +410,11 @@ static void mxNSEPersistCachedMessage(int64_t accountId,
     NSString *ns = accountNamespace.length ? accountNamespace : @"unknown";
     NSString *ak = accountKey.length ? accountKey : @"";
     NSString *dedupKey = [NSString stringWithFormat:@"%@:%lld:%lld:%d", ns, accountId, peerKey, msgId];
+    // A deletion and its preview must coexist, regardless of arrival order.
+    if (deletedIds.count) {
+        dedupKey = [NSString stringWithFormat:@"delete:%@:%@", dedupKey,
+                    mxNSESha256Prefix16([deletedIds componentsJoinedByString:@","])];
+    }
     NSString *textHash = mxNSESha256Prefix16(text);
     NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
     NSTimeInterval cutoff = nowSec - kMxNSEEntryTTLSeconds;
@@ -463,6 +469,7 @@ static void mxNSEPersistCachedMessage(int64_t accountId,
             @"ts": @(nowSec),
             @"cachedAtMs": @(mxNSENowMs()),
         }];
+        if (deletedIds.count) entry[@"deletedIds"] = deletedIds;
         if (corrStr.length == 8) {
             entry[@"corrId"] = corrStr;
         }
@@ -489,7 +496,7 @@ static void mxNSEPersistCachedMessage(int64_t accountId,
                             error:&writeErr];
         if (ok) {
             [newURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
-            outcomeEvent = @"Cache write completed";
+            outcomeEvent = deletedIds.count ? @"Deletion marker stored" : @"Cache write completed";
             outcomeReason = [ns isEqualToString:@"tg_user_id"] ? @"tg_user_id_scoped" : @"account_id_scoped";
             outcomeLevel = MxLogLevelInfo;
             outcomeCount = (int64_t)items.count;
@@ -505,6 +512,47 @@ static void mxNSEPersistCachedMessage(int64_t accountId,
 
     double dur = (double)(mxNSENowMs() - startMs);
     mxNSERecordDiagEx(outcomeLevel, outcomeEvent.UTF8String, outcomeReason.UTF8String, dur, outcomeCount, corrId);
+}
+
+// Only a typed deletion with a scoped identity is evidence. A blank
+// notification, a read receipt or a missing preview alone proves nothing.
+static BOOL mxNSEHandleDeletion(NSUserDefaults *shared, UNNotificationContent *content,
+                                int64_t startMs, const char *corrId) {
+    NSDictionary *top = content.userInfo;
+    if (![top isKindOfClass:[NSDictionary class]]) return NO;
+    NSDictionary *custom = [top[@"custom"] isKindOfClass:[NSDictionary class]] ? top[@"custom"] : @{};
+    NSDictionary *aps = [top[@"aps"] isKindOfClass:[NSDictionary class]] ? top[@"aps"] : @{};
+    NSDictionary *alert = [aps[@"alert"] isKindOfClass:[NSDictionary class]] ? aps[@"alert"] : @{};
+    if (![@"MESSAGE_DELETED" isEqual:top[@"loc_key"]] &&
+        ![@"MESSAGE_DELETED" isEqual:custom[@"loc_key"]] &&
+        ![@"MESSAGE_DELETED" isEqual:alert[@"loc-key"]]) return NO;
+    if (![shared boolForKey:@"MxAntiRevoke"]) return YES;
+    int64_t account = 0, peer = 0;
+    int32_t ignored = 0;
+    NSString *key = nil, *ns = nil;
+    mxNSEExtractIds(top, @{}, content.threadIdentifier, &account, &key, &ns, &peer, &ignored);
+    int64_t uid = account ? MxProtectionResolveMappedUserId(shared, account, ns) : 0;
+    if (!peer || uid <= 0 || !MxProtectionShouldProtectDeleteForDefaults(shared, uid, peer)) {
+        mxNSERecordDiagEx(MxLogLevelDebug, "Deletion marker skipped", "scope_or_policy", -1, 0, corrId);
+        return YES;
+    }
+    id raw = top[@"msg_id"] ?: custom[@"msg_id"] ?: top[@"messages"] ?: custom[@"messages"];
+    if ([raw isKindOfClass:[NSNumber class]]) raw = [raw stringValue];
+    if (![raw isKindOfClass:[NSString class]] || [raw length] > 4096) return YES;
+    NSMutableOrderedSet<NSNumber *> *ids = [NSMutableOrderedSet orderedSet];
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
+    for (NSString *part in [raw componentsSeparatedByString:@","]) {
+        if (!part.length || part.length > 10 || [part rangeOfCharacterFromSet:invalid].location != NSNotFound) return YES;
+        int64_t value = part.longLongValue;
+        if (value <= 0 || value > INT32_MAX) return YES;
+        [ids addObject:@(value)];
+        if (ids.count > 200) return YES;
+    }
+    if (ids.count) {
+        mxNSEPersistCachedMessage(account, key, ns, peer, ids.firstObject.intValue,
+                                  @"", ids.array, startMs, corrId);
+    }
+    return YES;
 }
 
 static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
@@ -528,15 +576,13 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
         return;
     }
     mxNSERecordDiagEx(MxLogLevelDebug, "Notification received", "nse_processing", -1.0, 1, corrId);
-    if (!delivered) {
-        mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_empty", "empty_notification_body", -1.0, 0, corrId);
-        return;
-    }
     if (mxNSEIsEncryptedOrPrivateDict(delivered.userInfo, delivered.categoryIdentifier) ||
         mxNSEIsEncryptedOrPrivateDict(originalReq.userInfo, originalReq.categoryIdentifier)) {
         mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_privacy", "encrypted_or_locked", -1.0, 0, corrId);
         return;
     }
+    if (mxNSEHandleDeletion(shared, delivered, startMs, corrId) ||
+        mxNSEHandleDeletion(shared, originalReq, startMs, corrId)) return;
     NSString *body = delivered.body;
     if (!body.length) {
         mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_empty", "empty_notification_body", -1.0, 0, corrId);
@@ -575,7 +621,7 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
         return;
     }
 
-    mxNSEPersistCachedMessage(accountId, accountKey, accountNamespace, peerKey, msgId, body, startMs, corrId);
+    mxNSEPersistCachedMessage(accountId, accountKey, accountNamespace, peerKey, msgId, body, nil, startMs, corrId);
 }
 
 %group MxNSECacheHooks

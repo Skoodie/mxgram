@@ -27,8 +27,8 @@ class TLParser: NSObject {
     /// same symptom: one slot per bare id means the second chat to delete a
     /// message of that number takes the slot from the first, and the first
     /// chat's marker vanishes. Channels number from 1, so ids collide constantly.
-    private static var _deletedIds = [Int32: Set<Int64>]()
-    private static let udKey = "MxDeletedMsgIds"
+    private static var _deletedIds = [String: Set<Int64>]()
+    private static let udKey = "MxDeletedMsgIdsByAccount"
     private static var _loaded = false
     private static var protectedChannelIds = Set<Int64>()
 
@@ -134,15 +134,19 @@ class TLParser: NSObject {
         }
     }
 
+    // Cloud ids are unique within one account only. Legacy snapshots
+    // are usable solely when their stored owner matches the requested uid.
+    private static func cloudSnapshotLocked(_ uid: Int64, _ id: Int32) -> [String: Any]? {
+        guard uid > 0, let entry = _msgTextById["\(uid):\(id)"] ?? _msgTextById["\(id)"],
+              (entry["accountId"] as? NSNumber)?.int64Value == uid else { return nil }
+        return entry
+    }
+
     private static func resolveDeletedPeer(id: Int32, peer: Int64) -> Int64 {
         if peer != 0 { return peer }
         let ownId = currentAccountId()
         return deletedQueue.sync {
-            if let entry = _msgTextById["\(id)"] {
-                let entryAcc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
-                if entryAcc > 0 && ownId > 0 && entryAcc != ownId {
-                    return 0
-                }
+            if let entry = cloudSnapshotLocked(ownId, id) {
                 if let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
                     return p
                 }
@@ -168,29 +172,25 @@ class TLParser: NSObject {
         guard MxProtectionShouldProtectDelete(ownId, resolved) else { return }
         if !isDeletedScopeAllowed(peer: resolved) { return }
         if resolved != 0 && isPeerSkippedForDeleted(resolved) { return }
-        deletedQueue.async(flags: .barrier) {
-            _deletedIds[id, default: []].insert(peer)
-            // Written from the in-memory map rather than read back and appended
-            // to. Casting the stored dictionary to the new shape would fail
-            // outright on a 1.4.3 file — every id in it having one scope, not a
-            // list — and the ?? [:] would then quietly discard the lot.
-            // Keep growth bounded, in memory as well as on disk — trimming only
-            // the copy being written would let the map itself grow without end.
-            // Dropping the numerically smallest ids loses the oldest of the
-            // account-wide sequence first, which is the right end to lose.
-            if _deletedIds.count > 1000 {
-                for key in _deletedIds.keys.sorted().prefix(_deletedIds.count - 1000) {
-                    _deletedIds.removeValue(forKey: key)
-                }
-            }
+        rememberDeletion(accountId: ownId, peer: resolved, id: id)
+        recordDeletedLogEntry(id: id, peer: resolved, owner: ownId)
+    }
 
-            var saved = [String: [NSNumber]]()
-            for (key, scopes) in _deletedIds {
-                saved[String(key)] = scopes.map { NSNumber(value: $0) }
+    private static func rememberDeletion(accountId: Int64, peer: Int64, id: Int32) {
+        guard accountId > 0 else { return }
+        deletedQueue.async(flags: .barrier) {
+            let key = "\(accountId):\(id)"
+            guard _deletedIds[key, default: []].insert(peer).inserted else { return }
+            if _deletedIds.count > 1000 {
+                let oldest = _deletedIds.keys.filter { $0 != key }.min {
+                    (Int32($0.split(separator: ":").last ?? "0") ?? 0) <
+                    (Int32($1.split(separator: ":").last ?? "0") ?? 0)
+                }
+                if let oldest = oldest { _deletedIds.removeValue(forKey: oldest) }
             }
+            let saved = _deletedIds.mapValues { scopes in scopes.map { NSNumber(value: $0) } }
             UserDefaults.standard.set(saved, forKey: udKey)
         }
-        recordDeletedLogEntry(id: id, peer: peer)
     }
 
     private static var isRu: Bool {
@@ -415,7 +415,7 @@ class TLParser: NSObject {
             // peer-agnostic fallback table so per-channel ids (starting at 1) never
             // overwrite private chat snapshots.
             if peer >= -1_000_000_000_000 {
-                _msgTextById["\(id)"] = ["peer": peer, "text": text, "source": source, "accountId": resolvedAcc]
+                _msgTextById["\(resolvedAcc):\(id)"] = ["peer": peer, "text": text, "source": source, "accountId": resolvedAcc]
                 if _msgTextById.count > 2000 {
                     for k in _msgTextById.keys.prefix(400) {
                         _msgTextById.removeValue(forKey: k)
@@ -426,10 +426,10 @@ class TLParser: NSObject {
         }
     }
 
-    private static func recordDeletedLogEntry(id: Int32, peer: Int64) {
+    private static func recordDeletedLogEntry(id: Int32, peer: Int64, owner ownId: Int64, deletedAt: TimeInterval? = nil) {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
-        let ownId = currentAccountId()
+        guard ownId > 0 else { return }
         var resolvedPeer = peer
         var textSource = "network"
         var cachedText: String? = deletedQueue.sync {
@@ -437,15 +437,7 @@ class TLParser: NSObject {
                 if let src = _msgTextSources["\(ownId):\(peer):\(id)"] { textSource = src }
                 return directAcc
             }
-            if let direct = _msgTextSnapshots["\(peer):\(id)"] {
-                if let src = _msgTextSources["\(peer):\(id)"] { textSource = src }
-                return direct
-            }
-            if let entry = _msgTextById["\(id)"] {
-                let entryAcc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
-                if entryAcc > 0 && ownId > 0 && entryAcc != ownId {
-                    return nil
-                }
+            if let entry = cloudSnapshotLocked(ownId, id) {
                 let entryPeer = (entry["peer"] as? NSNumber)?.int64Value ?? 0
                 if peer == 0 {
                     if entryPeer != 0 { resolvedPeer = entryPeer }
@@ -453,26 +445,23 @@ class TLParser: NSObject {
                         if let src = entry["source"] as? String, !src.isEmpty { textSource = src }
                         return t
                     }
-                } else if entryPeer == 0 || entryPeer == peer {
+                } else if entryPeer == peer {
                     if let t = entry["text"] as? String, !t.isEmpty {
                         if let src = entry["source"] as? String, !src.isEmpty { textSource = src }
                         return t
                     }
                 }
             }
-            if let fallback = _msgTextSnapshots["0:\(id)"] {
-                if let src = _msgTextSources["0:\(id)"] { textSource = src }
-                return fallback
-            }
             return nil
         }
         if cachedText == nil && resolvedPeer != 0 {
-            if let orig = originalText(forId: id, peer: resolvedPeer) {
+            let key = EditKey(accountId: ownId, peer: resolvedPeer, id: id)
+            if let orig = editQueue.sync(execute: { _editHistory[key]?.first }) {
                 cachedText = orig
                 textSource = "edit_history"
             }
         }
-        let info = cachedPeerInfo(forId: NSNumber(value: resolvedPeer))
+        let info = ownId == currentAccountId() ? cachedPeerInfo(forId: NSNumber(value: resolvedPeer)) : nil
         if !isDeletedScopeAllowed(peer: resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "scope_disabled")
             return
@@ -519,7 +508,7 @@ class TLParser: NSObject {
                       snapshotAvailable: false, notificationPreviewAvailable: false,
                       reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
                       localPreviewDisplayed: false)
-            if nseEnabled {
+            if nseEnabled && deletedAt == nil {
                 // Retry NSE import asynchronously on nseImportQueue without blocking
                 // the caller or holding deletedQueue.
                 MxDebugLogRecordNSEStat(nseStatImportRetries, 1)
@@ -550,7 +539,7 @@ class TLParser: NSObject {
         } else {
             textValue = isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)"
         }
-        let now = Date().timeIntervalSince1970
+        let now = deletedAt ?? Date().timeIntervalSince1970
         let entry: [String: Any] = [
             "accountId": ownId,
             "id": id,
@@ -570,16 +559,26 @@ class TLParser: NSObject {
         var dupReason: String?
         deletedQueue.sync(flags: .barrier) {
             let isCloudScope = (resolvedPeer > -1_000_000_000_000)
-            for idx in 0..<min(_deletedLogCache.count, 40) {
+            for idx in _deletedLogCache.indices {
                 let existing = _deletedLogCache[idx]
                 let exAcc = (existing["accountId"] as? NSNumber)?.int64Value ?? 0
                 let exId = (existing["id"] as? NSNumber)?.int32Value ?? 0
                 let exPeer = (existing["peer"] as? NSNumber)?.int64Value ?? 0
                 let exTs = (existing["ts"] as? NSNumber)?.doubleValue ?? 0
                 let exStatus = (existing["status"] as? String) ?? ""
-                guard exAcc == ownId && exId == id && (now - exTs) < 30.0 else { continue }
+                guard exAcc == ownId && exId == id else { continue }
+                if exPeer != resolvedPeer && abs(now - exTs) >= 30.0 { continue }
 
                 if exPeer == resolvedPeer {
+                    if !isPending && exStatus == "pending" {
+                        var upgraded = entry
+                        upgraded["ts"] = exTs
+                        upgraded["deletionTimestamp"] = exTs
+                        _deletedLogCache[idx] = upgraded
+                        mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                        dupReason = "upgraded_pending"
+                        return
+                    }
                     dupReason = "exact_match"
                     return
                 }
@@ -603,14 +602,19 @@ class TLParser: NSObject {
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
             inserted = true
         }
-        if inserted {
-            mxLog(logInfo, catAntiDelete, "Local history entry created", count: Int64(_deletedLogCache.count))
+        if inserted || dupReason == "upgraded_pending" {
+            let logCount = deletedQueue.sync { _deletedLogCache.count }
+            mxLog(logInfo, catAntiDelete, "Local history entry created", count: Int64(logCount))
             DispatchQueue.main.async {
                 NotificationCenter.default.post(
                     name: NSNotification.Name("MxDeletedLogUpdated"),
                     object: nil,
                     userInfo: ["peer": NSNumber(value: resolvedPeer), "accountId": NSNumber(value: ownId)]
                 )
+                if deletedAt != nil && currentAccountId() == ownId {
+                    NotificationCenter.default.post(name: NSNotification.Name("MxMessageDeletedRealtime"),
+                        object: nil, userInfo: ["ids": [NSNumber(value: id)]])
+                }
             }
         } else {
             if dupReason == "pending_over_resolved" {
@@ -627,16 +631,18 @@ class TLParser: NSObject {
                       reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
                       localPreviewDisplayed: false)
         }
-        if inserted && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
+        if inserted && deletedAt == nil && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
             let bName = baseName
             let bText = textValue
             let bPeer = resolvedPeer
             let bUser = uname
             DispatchQueue.main.async {
+                guard currentAccountId() == ownId else { return }
                 NotificationCenter.default.post(
                     name: NSNotification.Name("MxShowDeleteBanner"),
                     object: nil,
                     userInfo: [
+                        "accountId": NSNumber(value: ownId),
                         "peerName": bName,
                         "text": bText,
                         "peer": NSNumber(value: bPeer),
@@ -868,8 +874,10 @@ class TLParser: NSObject {
     /// Whether a message was revoked — the id must have been deleted from *this*
     /// conversation, not merely from somewhere.
     private static func isDeletedMessage(id: Int32, peer: Int64) -> Bool {
+        let owner = currentAccountId()
+        guard owner > 0 else { return false }
         return deletedQueue.sync {
-            guard let scopes = _deletedIds[id] else { return false }
+            guard let scopes = _deletedIds["\(owner):\(id)"] else { return false }
             if scopes.contains(peer) { return true }
             // Anything that is not a channel shares the account-wide range, so a
             // cloudScope entry answers for all of them.
@@ -882,23 +890,19 @@ class TLParser: NSObject {
         deletedQueue.async(flags: .barrier) {
             guard !_loaded else { return }
             _loaded = true
-            // Entries written before ids carried a peer cannot say which chat
-            // they came from, and keeping them means keeping the false marker
-            // they cause. Dropped, once.
-            guard let stored = UserDefaults.standard.dictionary(forKey: udKey) else {
-                return
-            }
-            for (key, value) in stored {
-                guard let id = Int32(key) else { continue }
-                if let scopes = value as? [NSNumber] {
-                    _deletedIds[id] = Set(scopes.map { $0.int64Value })
-                } else if let single = value as? NSNumber {
-                    // 1.4.3 stored one scope per id. Same data, narrower shape.
-                    _deletedIds[id] = [single.int64Value]
+            // Bare legacy ids have no owner. Restore only from scoped log entries.
+            if let stored = UserDefaults.standard.dictionary(forKey: udKey) {
+                for (key, value) in stored {
+                    guard let scopes = value as? [NSNumber] else { continue }
+                    _deletedIds[key] = Set(scopes.map { $0.int64Value })
                 }
-            }
-            if _deletedIds.isEmpty {
-                UserDefaults.standard.removeObject(forKey: udKey)
+            } else {
+                for entry in _deletedLogCache {
+                    guard let acc = (entry["accountId"] as? NSNumber)?.int64Value, acc > 0,
+                          let peer = (entry["peer"] as? NSNumber)?.int64Value, peer != 0,
+                          let id = (entry["id"] as? NSNumber)?.int32Value, id > 0 else { continue }
+                    _deletedIds["\(acc):\(id)", default: []].insert(peer)
+                }
             }
             mxLog(logInfo, catAntiDelete, "Deleted ids loaded", count: Int64(_deletedIds.count))
             diag("anti-revoke loaded \(_deletedIds.count) deleted ids")
@@ -1198,6 +1202,7 @@ class TLParser: NSObject {
     private static func cacheMessageSnapshotIfMissing(id: Int32, peer: Int64, text: String, source: String = "notification", accountId: Int64 = 0) -> Bool {
         guard id != 0, peer != 0, !text.isEmpty else { return false }
         let resolvedAcc = accountId > 0 ? accountId : currentAccountId()
+        guard MxProtectionShouldProtectDelete(resolvedAcc, peer) else { return false }
         var stored = false
         deletedQueue.sync(flags: .barrier) {
             let key = "\(resolvedAcc):\(peer):\(id)"
@@ -1212,8 +1217,8 @@ class TLParser: NSObject {
                     }
                 }
             }
-            if peer >= -1_000_000_000_000 && _msgTextById["\(id)"] == nil {
-                _msgTextById["\(id)"] = ["peer": peer, "text": text, "source": source, "accountId": resolvedAcc]
+            if peer >= -1_000_000_000_000 && cloudSnapshotLocked(resolvedAcc, id) == nil {
+                _msgTextById["\(resolvedAcc):\(id)"] = ["peer": peer, "text": text, "source": source, "accountId": resolvedAcc]
                 if _msgTextById.count > 2000 {
                     for k in _msgTextById.keys.prefix(400) {
                         _msgTextById.removeValue(forKey: k)
@@ -1245,7 +1250,7 @@ class TLParser: NSObject {
             let cacheEnabled = defaults.bool(forKey: "MxBackgroundNotificationCache")
             let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
             let antiEdit = defaults.bool(forKey: "MxAntiEdit")
-            let ownId = Int64(defaults.integer(forKey: "MxLastKnownUserId"))
+            let ownId = currentAccountId()
             let cutoff = Date().timeIntervalSince1970 - (48.0 * 3600.0)
 
             var toImport: [(item: [String: Any], accountId: Int64, peer: Int64, msgId: Int32, text: String)] = []
@@ -1325,7 +1330,9 @@ class TLParser: NSObject {
                 let accNamespace = (el["accountNamespace"] as? String) ?? "unknown"
                 let peer = (el["peer"] as? NSNumber)?.int64Value ?? 0
                 let msgId = (el["msgId"] as? NSNumber)?.int32Value ?? 0
-                guard peer != 0, msgId > 0, let text = el["text"] as? String, !text.isEmpty else {
+                let text = (el["text"] as? String) ?? ""
+                let isMarker = entryKey.hasPrefix("delete:") && el["deletedIds"] is [NSNumber]
+                guard peer != 0, msgId > 0, isMarker || !text.isEmpty else {
                     rejectedCount += 1
                     if !entryKey.isEmpty { keysToRemove.insert(entryKey) }
                     continue
@@ -1338,7 +1345,7 @@ class TLParser: NSObject {
                     if !entryKey.isEmpty { keysToRemove.insert(entryKey) }
                     continue
                 }
-                if ownId == 0 {
+                if ownId == 0 && accNamespace != "tg_user_id" && mappedUserId(forAccountRecordId: accId) == nil {
                     deferredOwnUnknown += 1
                     if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
                     continue
@@ -1372,10 +1379,24 @@ class TLParser: NSObject {
             // Phase 2: Save confirmed snapshots & reconcile pending deleted log entries
             // for each entry's OWN confirmed account (even if another account is open in UI).
             var importedCount: Int64 = 0
+            // Install previews first, even if the notification service wrote
+            // the deletion before the corresponding preview.
+            var markers: [(uid: Int64, peer: Int64, ids: [NSNumber], ts: Double)] = []
             for entry in toImport {
                 let itemKey = (entry.item["key"] as? String) ?? ""
                 var used = false
                 let targetAcc = entry.accountId
+                if itemKey.hasPrefix("delete:") {
+                    keysToRemove.insert(itemKey)
+                    guard defaults.bool(forKey: "MxAntiRevoke"),
+                          let ids = entry.item["deletedIds"] as? [NSNumber],
+                          !ids.isEmpty, ids.count <= 200,
+                          let ts = (entry.item["ts"] as? NSNumber)?.doubleValue, ts >= cutoff,
+                          MxProtectionShouldProtectDelete(targetAcc, entry.peer),
+                          isDeletedScopeAllowed(peer: entry.peer), !isPeerSkippedForDeleted(entry.peer) else { continue }
+                    markers.append((targetAcc, entry.peer, ids, ts))
+                    continue
+                }
                 if antiRevoke && MxProtectionShouldProtectDelete(targetAcc, entry.peer) {
                     if isDeletedScopeAllowed(peer: entry.peer) && !isPeerSkippedForDeleted(entry.peer) {
                         let stored = cacheMessageSnapshotIfMissing(id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification", accountId: targetAcc)
@@ -1400,6 +1421,15 @@ class TLParser: NSObject {
                 }
             }
 
+            for marker in markers {
+                for number in marker.ids {
+                    guard let id = Int32(exactly: number.int64Value), id > 0 else { continue }
+                    rememberDeletion(accountId: marker.uid, peer: marker.peer, id: id)
+                    recordDeletedLogEntry(id: id, peer: marker.peer, owner: marker.uid, deletedAt: marker.ts)
+                    mxLog(logDebug, catNSE, "Deletion marker processed", reason: "explicit_notification")
+                }
+            }
+
             // Phase 3: Remove ONLY entries that were expired, rejected, or confirmed saved.
             // Preserve deferred entries and any brand-new entries written concurrently by NSE.
             if !keysToRemove.isEmpty {
@@ -1413,6 +1443,7 @@ class TLParser: NSObject {
                         let k = (el["key"] as? String) ?? ""
                         return !keysToRemove.contains(k)
                     }
+                    MxDebugLogSetNSEStatValue(nseStatPendingCacheEntries, Int64(kept.count))
                     if kept.isEmpty {
                         try? FileManager.default.removeItem(at: url)
                     } else if let out = try? JSONSerialization.data(withJSONObject: kept, options: []) {

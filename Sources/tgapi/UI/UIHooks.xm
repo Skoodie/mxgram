@@ -2063,7 +2063,65 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
 static NSHashTable *activeMessageNodes = nil;
 
+static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL isSelfDestructMsg) {
+    if (isDeletedMsg || isSelfDestructMsg) {
+        UIImageView *statusIcon = nil;
+        for (UIView *v in node.view.subviews) {
+            if (v.tag == 8898) {
+                statusIcon = (UIImageView *)v;
+                break;
+            }
+        }
+
+        BOOL isNewlyCreated = NO;
+        if (!statusIcon) {
+            statusIcon = [[UIImageView alloc] init];
+            statusIcon.tag = 8898;
+            [node.view addSubview:statusIcon];
+            isNewlyCreated = YES;
+        }
+
+        if (isDeletedMsg) {
+            statusIcon.image = [UIImage systemImageNamed:@"trash.fill"];
+            statusIcon.tintColor = [UIColor systemRedColor];
+        } else {
+            statusIcon.image = [UIImage systemImageNamed:@"timer"];
+            statusIcon.tintColor = [UIColor systemOrangeColor];
+        }
+
+        ASDisplayNode *statusNode = findNodeByClassNamePrefix(node, @"ChatMessageDateAndStatusNode");
+        if (statusNode && statusNode.view) {
+            CGRect statusFrame = [node.view convertRect:statusNode.view.bounds fromView:statusNode.view];
+            statusIcon.frame = CGRectMake(statusFrame.origin.x - 18, statusFrame.origin.y + (statusFrame.size.height / 2.0) - 7, 14, 14);
+            statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        } else {
+            statusIcon.frame = CGRectMake(node.view.bounds.size.width - 34, node.view.bounds.size.height - 32, 14, 14);
+            statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+        }
+
+        BOOL wasHidden = statusIcon.hidden;
+        statusIcon.hidden = NO;
+        [node.view bringSubviewToFront:statusIcon];
+
+        if (wasHidden || isNewlyCreated) {
+            statusIcon.transform = CGAffineTransformMakeScale(0.1, 0.1);
+            statusIcon.alpha = 0.0;
+            [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.5 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseOut animations:^{
+                statusIcon.transform = CGAffineTransformIdentity;
+                statusIcon.alpha = 1.0;
+            } completion:nil];
+        }
+    } else {
+        for (UIView *v in node.view.subviews) {
+            if (v.tag == 8898) {
+                v.hidden = YES;
+            }
+        }
+    }
+}
+
 @interface MxAntiRevokeUpdater : NSObject
+@property(nonatomic, copy) NSDictionary *pendingBanner;
 @end
 @implementation MxAntiRevokeUpdater
 + (instancetype)shared {
@@ -2071,20 +2129,43 @@ static NSHashTable *activeMessageNodes = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         instance = [self new];
+        [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(mxAppBecameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(mxAccountSwitched:) name:@"MxAccountDidChange" object:nil];
         // Both notifications carry the same payload and need the same reaction:
         // the badge for those ids is drawn during -layout, and layout will not
         // run again on its own just because a message changed underneath.
         [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(handleMessagesChanged:) name:@"MxMessageDeletedRealtime" object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(handleMessagesChanged:) name:@"MxMessageEditedRealtime" object:nil];
         [[NSNotificationCenter defaultCenter] addObserverForName:@"MxShowDeleteBanner" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+            MxAntiRevokeUpdater *updater = instance;
+            if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+                updater.pendingBanner = note.userInfo;
+                return;
+            }
             MxShowDeleteBannerFromInfo(note.userInfo);
         }];
     });
     return instance;
 }
+- (void)mxAccountSwitched:(NSNotification *)note {
+    self.pendingBanner = nil;
+}
+- (void)mxAppBecameActive:(NSNotification *)note {
+    NSDictionary *info = self.pendingBanner;
+    self.pendingBanner = nil;
+    int64_t account = [TLParser confirmedActiveAccountId];
+    int64_t peer = [info[@"peer"] longLongValue];
+    if (account > 0 && peer && account == [info[@"accountId"] longLongValue] &&
+        [[NSUserDefaults standardUserDefaults] boolForKey:@"MxDeleteBanner"] &&
+        MxProtectionShouldProtectDelete(account, peer)) {
+        MxShowDeleteBannerFromInfo(info);
+    }
+    [self handleMessagesChanged:note];
+}
 - (void)handleMessagesChanged:(NSNotification *)note {
+    BOOL resume = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
     NSArray *deletedIds = note.userInfo[@"ids"];
-    if (!deletedIds || deletedIds.count == 0) return;
+    if (!resume && !deletedIds.count) return;
     
     NSHashTable *nodesCopy = nil;
     @synchronized(activeMessageNodes) {
@@ -2093,7 +2174,8 @@ static NSHashTable *activeMessageNodes = nil;
     
     for (ASDisplayNode *node in nodesCopy) {
         NSNumber *msgId = [TLParser getMessageIdFromNode:node];
-        if (!msgId || ![deletedIds containsObject:msgId]) continue;
+        if (!msgId || (!resume && ![deletedIds containsObject:msgId])) continue;
+        if (resume && !node.view.window) continue;
 
         [node setNeedsLayout];
         [node.view setNeedsLayout];
@@ -2106,6 +2188,13 @@ static NSHashTable *activeMessageNodes = nil;
         NSNumber *identifier = msgId;
         NSNumber *peerKey = [TLParser getMessagePeerKeyFromNode:node];
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (![[TLParser getMessageIdFromNode:n] isEqual:identifier] ||
+                ![[TLParser getMessagePeerKeyFromNode:n] isEqual:peerKey]) return;
+            BOOL deleted = atomic_load(&sMxAntiRevokeAny) && [TLParser isDeleted:identifier peer:peerKey];
+            BOOL timed = atomic_load(&sMxAntiSelfDestruct) && [TLParser isMessageSelfDestructing:identifier];
+            if (deleted || timed) objc_setAssociatedObject(n, kMxNodeHasOverlayKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            mxRenderMessageStatus(n, deleted, timed);
+            if (resume && deleted) MX_LOG_DEBUG(MxLogCatChatUI, "Visible deletion badge refreshed");
             updateMxEditBadge(n, identifier, peerKey);
         });
     }
@@ -2369,61 +2458,9 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 
     ASDisplayNode *node = (ASDisplayNode *)self;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (isDeletedMsg || isSelfDestructMsg) {
-            UIImageView *statusIcon = nil;
-            for (UIView *v in node.view.subviews) {
-                if (v.tag == 8898) {
-                    statusIcon = (UIImageView *)v;
-                    break;
-                }
-            }
-
-            BOOL isNewlyCreated = NO;
-            if (!statusIcon) {
-                statusIcon = [[UIImageView alloc] init];
-                statusIcon.tag = 8898;
-                [node.view addSubview:statusIcon];
-                isNewlyCreated = YES;
-            }
-
-            if (isDeletedMsg) {
-                statusIcon.image = [UIImage systemImageNamed:@"trash.fill"];
-                statusIcon.tintColor = [UIColor systemRedColor];
-            } else {
-                statusIcon.image = [UIImage systemImageNamed:@"timer"];
-                statusIcon.tintColor = [UIColor systemOrangeColor];
-            }
-
-            ASDisplayNode *statusNode = findNodeByClassNamePrefix(node, @"ChatMessageDateAndStatusNode");
-            if (statusNode && statusNode.view) {
-                CGRect statusFrame = [node.view convertRect:statusNode.view.bounds fromView:statusNode.view];
-                statusIcon.frame = CGRectMake(statusFrame.origin.x - 18, statusFrame.origin.y + (statusFrame.size.height / 2.0) - 7, 14, 14);
-                statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
-            } else {
-                statusIcon.frame = CGRectMake(node.view.bounds.size.width - 34, node.view.bounds.size.height - 32, 14, 14);
-                statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
-            }
-
-            BOOL wasHidden = statusIcon.hidden;
-            statusIcon.hidden = NO;
-            [node.view bringSubviewToFront:statusIcon];
-
-            if (wasHidden || isNewlyCreated) {
-                statusIcon.transform = CGAffineTransformMakeScale(0.1, 0.1);
-                statusIcon.alpha = 0.0;
-                [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.5 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseOut animations:^{
-                    statusIcon.transform = CGAffineTransformIdentity;
-                    statusIcon.alpha = 1.0;
-                } completion:nil];
-            }
-        } else {
-            for (UIView *v in node.view.subviews) {
-                if (v.tag == 8898) {
-                    v.hidden = YES;
-                }
-            }
-        }
-
+        if (msgId && (![[TLParser getMessageIdFromNode:node] isEqual:msgId] ||
+                      (nodePeerKey && ![[TLParser getMessagePeerKeyFromNode:node] isEqual:nodePeerKey]))) return;
+        mxRenderMessageStatus(node, isDeletedMsg, isSelfDestructMsg);
         updateMxEditBadge(node, msgId, nodePeerKey);
     });
 }
@@ -2739,7 +2776,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     }
     MxDebugLogRecordChatUIStat(MxChatUIStatDeletedEntriesFound, (int64_t)items.count);
     MX_LOG_DEBUG(MxLogCatChatUI, "Deleted entries found");
-    mxLogChatUIReasonOnce(vc, "Chat preview restore failed", "postbox_closed_swift_enum");
+    mxLogChatUIReasonOnce(vc, "Chat history available via pill", "scoped_log");
 
     UIVisualEffectView *pill = [existing isKindOfClass:[UIVisualEffectView class]]
         ? (UIVisualEffectView *)existing
