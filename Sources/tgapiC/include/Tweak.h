@@ -38,6 +38,18 @@ void MxDebugLogRecordChatUIStat(int32_t statKind, int64_t delta);
 void MxDebugLogSetChatUIStringStat(const char *statName, const char *value);
 void MxDebugLogRecordAccountStat(int32_t statKind, int64_t delta);
 void MxDebugLogSetAccountStatValue(int32_t statKind, int64_t value);
+void MxDebugLogRecordProtectionStat(int32_t statKind, int64_t delta);
+void MxDebugLogSetProtectionStatValue(int32_t statKind, int64_t value);
+void MxDebugLogSetProtectionStringStat(const char *statName, const char *value);
+
+// Unified Account & Chat Protection Policy bridge for Swift (`import tgapiC`).
+BOOL MxProtectionShouldProtectDelete(int64_t accountId, int64_t peerId);
+BOOL MxProtectionShouldProtectEdit(int64_t accountId, int64_t peerId);
+BOOL MxProtectionShouldCacheMessage(int64_t accountId, int64_t peerId);
+void MxProtectionRegisterKnownAccountId(int64_t accountId);
+void MxProtectionRemoveKnownAccountId(int64_t accountId);
+void MxProtectionReloadCache(void);
+void MxProtectionSyncToSharedGroup(void);
 void MxDebugLogNSEEvent(int32_t level,
                         const char *event,
                         const char *reason,

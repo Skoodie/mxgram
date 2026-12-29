@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "Headers.h"
 #import "../Logger/Logger.h"
+#import "../MxProtectionPolicy.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <os/lock.h>
@@ -2451,6 +2452,7 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
 @interface MxChatDeletedSheetController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, assign) int64_t peerId;
 @property (nonatomic, assign) int64_t accountId;
+@property (nonatomic, assign) uint64_t lastStateVersion;
 @property (nonatomic, strong) NSArray<NSDictionary *> *entries;
 @property (nonatomic, strong) UITableView *tableView;
 @end
@@ -2460,6 +2462,11 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor systemBackgroundColor];
     self.title = MxHookTxt(@"Удалённые сообщения (локально)", @"Deleted messages (local)");
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"shield.fill"]
+                style:UIBarButtonItemStylePlain
+               target:self
+               action:@selector(mxShowChatProtectionMenu)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemDone
                              target:self
@@ -2496,11 +2503,65 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
         });
         return;
     }
+    NSNumber *verNum = note.userInfo[@"stateVersion"];
+    if (verNum) {
+        uint64_t ver = verNum.unsignedLongLongValue;
+        if (ver > 0 && ver < self.lastStateVersion) {
+            return;
+        }
+        self.lastStateVersion = ver;
+    }
     self.entries = @[];
     [self.tableView reloadData];
     MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
+    if ([note.userInfo[@"invalidated"] boolValue] ||
+        (note.userInfo[@"accountId"] && [note.userInfo[@"accountId"] longLongValue] == 0)) {
+        MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
+        return;
+    }
     [self mxReloadEntries];
     MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
+}
+
+- (void)mxShowChatProtectionMenu {
+    int64_t acc = [TLParser confirmedActiveAccountId];
+    if (acc <= 0 || self.peerId == 0) return;
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:MxHookTxt(@"Защита сообщений", @"Message Protection")
+                       message:MxHookTxt(@"Настройка для этого чата на текущем аккаунте", @"Settings for this chat on the active account")
+                preferredStyle:UIAlertControllerStyleActionSheet];
+    int64_t pid = self.peerId;
+    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Использовать настройки аккаунта", @"Use account default")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *a) {
+        MxProtectionRemovePeerRule(acc, pid);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Сохранять удалённые сообщения", @"Save deleted messages")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *a) {
+        NSDictionary *cur = MxProtectionGetPeerRule(acc, pid);
+        BOOL edit = cur ? [cur[@"antiEdit"] boolValue] : NO;
+        MxProtectionSetPeerRule(acc, pid, YES, edit);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Сохранять историю редактирования", @"Save edit history")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *a) {
+        NSDictionary *cur = MxProtectionGetPeerRule(acc, pid);
+        BOOL del = cur ? [cur[@"antiDelete"] boolValue] : NO;
+        MxProtectionSetPeerRule(acc, pid, del, YES);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Отключить защиту для этого чата", @"Disable protection for this chat")
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(__unused UIAlertAction *a) {
+        MxProtectionSetPeerRule(acc, pid, NO, NO);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Отмена", @"Cancel")
+                                              style:UIAlertActionStyleCancel
+                                            handler:nil]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.barButtonItem = self.navigationItem.leftBarButtonItem;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)mxReloadEntries {

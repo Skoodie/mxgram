@@ -86,6 +86,9 @@ static atomic_int_least64_t sMxPriorChatUIStats[15];
 static NSString *sMxLastRenderFailureReason = nil;
 static atomic_int_least64_t sMxAccountStats[8];
 static atomic_int_least64_t sMxPriorAccountStats[8];
+static atomic_int_least64_t sMxProtectionStats[12];
+static atomic_int_least64_t sMxPriorProtectionStats[12];
+static NSString *sMxProtectionModeStr = @"all";
 static atomic_bool sMxViewerActive = false;
 static atomic_bool sMxNotifyScheduled = false;
 static atomic_uint_fast64_t sMxClearGeneration = 0;
@@ -1158,6 +1161,31 @@ void MxDebugLogSetAccountStatValue(int32_t statKind, int64_t value) {
     atomic_store(&sMxPriorAccountStats[statKind], 0);
 }
 
+void MxDebugLogRecordProtectionStat(int32_t statKind, int64_t delta) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 12 || delta == 0) return;
+    atomic_fetch_add(&sMxProtectionStats[statKind], delta);
+}
+
+void MxDebugLogSetProtectionStatValue(int32_t statKind, int64_t value) {
+    if (!MxDebugLogIsEnabled()) return;
+    if (statKind < 0 || statKind >= 12) return;
+    atomic_store(&sMxProtectionStats[statKind], value);
+    atomic_store(&sMxPriorProtectionStats[statKind], 0);
+}
+
+void MxDebugLogSetProtectionStringStat(const char *statName, const char *value) {
+    if (!statName || !value) return;
+    char cleanVal[32];
+    mxSanitizeToken(value, cleanVal, sizeof(cleanVal), "all");
+    NSString *valStr = cleanVal[0] ? [NSString stringWithUTF8String:cleanVal] : @"all";
+    @synchronized(sMxMetaLock) {
+        if (strcmp(statName, "protectionMode") == 0) {
+            sMxProtectionModeStr = valStr;
+        }
+    }
+}
+
 void MxDebugLogNSEEvent(int32_t level,
                         const char *event,
                         const char *reason,
@@ -1615,6 +1643,10 @@ void MxDebugLogClear(void) {
     for (int i = 0; i < 8; i++) {
         atomic_store(&sMxAccountStats[i], 0);
         atomic_store(&sMxPriorAccountStats[i], 0);
+    }
+    for (int i = 0; i < 12; i++) {
+        atomic_store(&sMxProtectionStats[i], 0);
+        atomic_store(&sMxPriorProtectionStats[i], 0);
     }
     @synchronized(sMxMetaLock) {
         sMxLastImportFailureReason = nil;
@@ -2162,6 +2194,23 @@ NSString *MxDebugLogBuildDiagnosticReportForScope(BOOL allSessions) {
     [r appendFormat:@"CrossAccountEntriesExcluded: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[5]) + atomic_load(&sMxAccountStats[5]))];
     [r appendFormat:@"ScopedClearOperations: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[6]) + atomic_load(&sMxAccountStats[6]))];
     [r appendFormat:@"AccountRefreshFailures: %lld\n", (long long)(atomic_load(&sMxPriorAccountStats[7]) + atomic_load(&sMxAccountStats[7]))];
+
+    NSString *protMode = nil;
+    @synchronized(sMxMetaLock) { protMode = [sMxProtectionModeStr copy]; }
+    [r appendString:@"\n--- Account Protection Statistics ---\n"];
+    [r appendFormat:@"ProtectionMode: %@\n", protMode ?: @"all"];
+    [r appendFormat:@"KnownAccountsCount: %lld\n", (long long)(atomic_load(&sMxProtectionStats[0]))];
+    [r appendFormat:@"EnabledAntiDeleteAccounts: %lld\n", (long long)(atomic_load(&sMxProtectionStats[1]))];
+    [r appendFormat:@"EnabledAntiEditAccounts: %lld\n", (long long)(atomic_load(&sMxProtectionStats[2]))];
+    [r appendFormat:@"ProtectionChecks: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[3]) + atomic_load(&sMxProtectionStats[3]))];
+    [r appendFormat:@"AllowedDeleteEvents: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[4]) + atomic_load(&sMxProtectionStats[4]))];
+    [r appendFormat:@"AllowedEditEvents: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[5]) + atomic_load(&sMxProtectionStats[5]))];
+    [r appendFormat:@"SkippedDisabledAccount: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[6]) + atomic_load(&sMxProtectionStats[6]))];
+    [r appendFormat:@"SkippedUnknownAccount: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[7]) + atomic_load(&sMxProtectionStats[7]))];
+    [r appendFormat:@"NSEProtectionChecks: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[8]) + atomic_load(&sMxProtectionStats[8]))];
+    [r appendFormat:@"NSESkippedDisabledAccount: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[9]) + atomic_load(&sMxProtectionStats[9]))];
+    [r appendFormat:@"AccountContextInvalidations: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[10]) + atomic_load(&sMxProtectionStats[10]))];
+    [r appendFormat:@"SettingsCacheReloads: %lld\n", (long long)(atomic_load(&sMxPriorProtectionStats[11]) + atomic_load(&sMxProtectionStats[11]))];
 
     [r appendString:@"\n--- Recent Events (anonymized) ---\n"];
     if (logText.length > 0) {

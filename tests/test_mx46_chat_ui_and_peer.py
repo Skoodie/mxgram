@@ -65,7 +65,7 @@ class TestMx46(unittest.TestCase):
         menu = UIHOOKS_XM.with_name("Mx.m").read_text(encoding="utf-8")
         self.assertIn("kShowDeletedPill: @YES", ui)
         self.assertIn("!mxBoolDefaultTrue(kShowDeletedPill)", ui)
-        self.assertIn("self.isMessagesExpanded ? 13", menu)
+        self.assertIn("self.isMessagesExpanded ? 14", menu)
         self.assertIn("case 12: return kShowDeletedPill;", menu)
         self.assertIn('@"key": kShowDeletedPill', menu)
         self.assertIn("3.0 * NSEC_PER_SEC", ui)

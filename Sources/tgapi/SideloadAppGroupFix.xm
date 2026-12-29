@@ -116,6 +116,20 @@ void mxSyncSettingsToSharedGroup(void) {
             [shared setObject:maskObj forKey:@"MxDiagSessionCategories"];
         }
     }
+    id protPolicy = [std objectForKey:@"MxAccountProtectionPolicy"];
+    if (protPolicy) {
+        id curPol = [shared objectForKey:@"MxAccountProtectionPolicy"];
+        if (!curPol || ![curPol isEqual:protPolicy]) {
+            [shared setObject:protPolicy forKey:@"MxAccountProtectionPolicy"];
+        }
+    }
+    id accMap = [std objectForKey:@"MxAccountMappingTable"];
+    if (accMap) {
+        id curMap = [shared objectForKey:@"MxAccountMappingTable"];
+        if (!curMap || ![curMap isEqual:accMap]) {
+            [shared setObject:accMap forKey:@"MxAccountMappingTable"];
+        }
+    }
 }
 
 static void mxWriteDiagToURL(NSString *line, NSURL *fileURL, BOOL isEx) {

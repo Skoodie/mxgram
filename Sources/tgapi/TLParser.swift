@@ -47,6 +47,8 @@ class TLParser: NSObject {
 
     private static let accountStateLock = NSLock()
     private static var _confirmedAccountId: Int64 = 0
+    private static var _accountStateVersion: UInt64 = 0
+    private static let protStatCtxInvalidations: Int32 = 10
 
     /// Strictly confirmed active UI account id (set only by AccountContext
     /// registration or verified sharedContext). Returns 0 when unknown.
@@ -55,6 +57,13 @@ class TLParser: NSObject {
         let id = _confirmedAccountId
         accountStateLock.unlock()
         return id
+    }
+
+    @objc static func accountStateVersion() -> UInt64 {
+        accountStateLock.lock()
+        let v = _accountStateVersion
+        accountStateLock.unlock()
+        return v
     }
 
     private static func currentAccountId() -> Int64 {
@@ -68,13 +77,17 @@ class TLParser: NSObject {
         accountStateLock.lock()
         let prev = _confirmedAccountId
         let changed = (prev != userId)
+        var newVer = _accountStateVersion
         if changed {
             _confirmedAccountId = userId
+            _accountStateVersion &+= 1
+            newVer = _accountStateVersion
         }
         accountStateLock.unlock()
 
         if changed {
             UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
+            MxProtectionRegisterKnownAccountId(userId)
             mxLog(logInfo, catCore, "Active account confirmed", reason: reason)
             if prev > 0 {
                 MxDebugLogRecordAccountStat(accStatSwitches, 1)
@@ -84,8 +97,40 @@ class TLParser: NSObject {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
                                                 object: nil,
-                                                userInfo: ["accountId": NSNumber(value: userId)])
+                                                userInfo: [
+                                                    "accountId": NSNumber(value: userId),
+                                                    "stateVersion": NSNumber(value: newVer),
+                                                    "invalidated": NSNumber(value: false),
+                                                ])
             }
+        }
+    }
+
+    /// Explicitly invalidates `_confirmedAccountId` back to 0 on confirmed logout,
+    /// account removal, or lost context. Never call for transient nil lookups.
+    @objc static func invalidateConfirmedActiveAccount(reason: String) {
+        accountStateLock.lock()
+        let prev = _confirmedAccountId
+        guard prev != 0 else {
+            accountStateLock.unlock()
+            return
+        }
+        _confirmedAccountId = 0
+        _accountStateVersion &+= 1
+        let newVer = _accountStateVersion
+        accountStateLock.unlock()
+
+        MxDebugLogRecordProtectionStat(protStatCtxInvalidations, 1)
+        mxLog(logInfo, catCore, "Account context invalidated", reason: reason)
+        mxLog(logInfo, catCore, "Log cache invalidated", reason: reason)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
+                                            object: nil,
+                                            userInfo: [
+                                                "accountId": NSNumber(value: 0),
+                                                "stateVersion": NSNumber(value: newVer),
+                                                "invalidated": NSNumber(value: true),
+                                            ])
         }
     }
 
@@ -108,7 +153,9 @@ class TLParser: NSObject {
 
     @objc static func shouldKeepDeletedId(_ id: Int32, peer: Int64) -> Bool {
         guard id != 0 else { return false }
+        let ownId = currentAccountId()
         let resolved = resolveDeletedPeer(id: id, peer: peer)
+        guard MxProtectionShouldProtectDelete(ownId, resolved) else { return false }
         if !isDeletedScopeAllowed(peer: resolved) { return false }
         if resolved != 0 && isPeerSkippedForDeleted(resolved) { return false }
         return true
@@ -116,7 +163,9 @@ class TLParser: NSObject {
 
     @objc static func addDeletedId(_ id: Int32, peer: Int64) {
         guard id != 0 else { return }
+        let ownId = currentAccountId()
         let resolved = resolveDeletedPeer(id: id, peer: peer)
+        guard MxProtectionShouldProtectDelete(ownId, resolved) else { return }
         if !isDeletedScopeAllowed(peer: resolved) { return }
         if resolved != 0 && isPeerSkippedForDeleted(resolved) { return }
         deletedQueue.async(flags: .barrier) {
@@ -348,6 +397,7 @@ class TLParser: NSObject {
     private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String, source: String = "network", accountId: Int64 = 0) {
         guard id != 0, !text.isEmpty else { return }
         let resolvedAcc = accountId > 0 ? accountId : currentAccountId()
+        guard MxProtectionShouldCacheMessage(resolvedAcc, peer) else { return }
         deletedQueue.async(flags: .barrier) {
             _msgTextSnapshots["\(resolvedAcc):\(peer):\(id)"] = text
             _msgTextSources["\(resolvedAcc):\(peer):\(id)"] = source
@@ -429,6 +479,10 @@ class TLParser: NSObject {
         }
         if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "peer_excluded")
+            return
+        }
+        if !MxProtectionShouldProtectDelete(ownId, resolvedPeer) {
+            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "protection_disabled")
             return
         }
         let nseEnabled = UserDefaults.standard.bool(forKey: "MxBackgroundNotificationCache")
@@ -1003,12 +1057,16 @@ class TLParser: NSObject {
 
     @objc static func clearAccountMapping(forUserId userId: Int64) {
         guard userId > 0 else { return }
+        MxProtectionRemoveKnownAccountId(userId)
         accountMapQueue.sync {
             let keys = _accountRecordToUserId.filter { $0.value == userId }.map { $0.key }
             if !keys.isEmpty {
                 for k in keys { _accountRecordToUserId.removeValue(forKey: k) }
                 persistAccountMappingLocked()
             }
+        }
+        if confirmedActiveAccountId() == userId {
+            invalidateConfirmedActiveAccount(reason: "account_removed")
         }
     }
 
@@ -1150,7 +1208,7 @@ class TLParser: NSObject {
             let ownId = Int64(defaults.integer(forKey: "MxLastKnownUserId"))
             let cutoff = Date().timeIntervalSince1970 - (48.0 * 3600.0)
 
-            var toImport: [(item: [String: Any], peer: Int64, msgId: Int32, text: String)] = []
+            var toImport: [(item: [String: Any], accountId: Int64, peer: Int64, msgId: Int32, text: String)] = []
             var deferredOwnUnknown: Int64 = 0
             var deferredNamespaceMismatch: Int64 = 0
             var deferredOtherAccount: Int64 = 0
@@ -1245,12 +1303,9 @@ class TLParser: NSObject {
                     if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
                     continue
                 }
-                if accNamespace == "tg_user_id" {
-                    if accId != ownId {
-                        deferredOtherAccount += 1
-                        if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
-                        continue
-                    }
+                let resolvedTargetUid: Int64
+                if accNamespace == "tg_user_id" && accId > 0 {
+                    resolvedTargetUid = accId
                 } else {
                     // `account_id` / `unknown` (including legacy mx43/mx44 entries): resolve
                     // ONLY through the confirmed AccountRecordId -> Telegram User ID map.
@@ -1269,24 +1324,22 @@ class TLParser: NSObject {
                               snapshotAvailable: false, notificationPreviewAvailable: true,
                               reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
                               localPreviewDisplayed: false)
-                    if mappedUid != ownId {
-                        deferredOtherAccount += 1
-                        if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
-                        continue
-                    }
+                    resolvedTargetUid = mappedUid
                 }
-                toImport.append((item: el, peer: peer, msgId: msgId, text: text))
+                toImport.append((item: el, accountId: resolvedTargetUid, peer: peer, msgId: msgId, text: text))
             }
 
-            // Phase 2: Save confirmed snapshots & reconcile pending deleted log entries.
+            // Phase 2: Save confirmed snapshots & reconcile pending deleted log entries
+            // for each entry's OWN confirmed account (even if another account is open in UI).
             var importedCount: Int64 = 0
             for entry in toImport {
                 let itemKey = (entry.item["key"] as? String) ?? ""
                 var used = false
-                if antiRevoke {
+                let targetAcc = entry.accountId
+                if antiRevoke && MxProtectionShouldProtectDelete(targetAcc, entry.peer) {
                     if isDeletedScopeAllowed(peer: entry.peer) && !isPeerSkippedForDeleted(entry.peer) {
-                        let stored = cacheMessageSnapshotIfMissing(id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification", accountId: ownId)
-                        let reconciled = reconcileDeletedLogEntry(accountId: ownId, id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification")
+                        let stored = cacheMessageSnapshotIfMissing(id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification", accountId: targetAcc)
+                        let reconciled = reconcileDeletedLogEntry(accountId: targetAcc, id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification")
                         if stored || reconciled {
                             used = true
                         }
@@ -1294,9 +1347,9 @@ class TLParser: NSObject {
                         skippedScopeCount += 1
                     }
                 }
-                if antiEdit {
+                if antiEdit && MxProtectionShouldProtectEdit(targetAcc, entry.peer) {
                     // Never overwrites an already-recorded network original.
-                    recordOriginalText(entry.text, forId: entry.msgId, peer: entry.peer)
+                    recordOriginalText(entry.text, forId: entry.msgId, peer: entry.peer, accountId: targetAcc)
                     used = true
                 }
                 if used {
@@ -2075,6 +2128,7 @@ class TLParser: NSObject {
 
         let peer = peerKey(data.peerId)
         let acc = currentAccountId()
+        guard MxProtectionShouldProtectEdit(acc, peer) else { return }
         let key = EditKey(accountId: acc, peer: peer, id: data.id)
 
         // Compare against the latest recorded version (NOT the original) so
@@ -3372,6 +3426,27 @@ class TLParser: NSObject {
         var result: [String: String]?
         peerNameQueue.sync { result = _peerNames[id.int64Value] }
         return result
+    }
+
+    @objc static func cachedPeersList() -> [[String: Any]] {
+        var out = [[String: Any]]()
+        peerNameQueue.sync {
+            out.reserveCapacity(_peerNames.count)
+            for (pid, info) in _peerNames where pid != 0 {
+                let ptype: String
+                if pid < -1_000_000_000_000 { ptype = "channel" }
+                else if pid < 0 { ptype = "group" }
+                else { ptype = "private" }
+                out.append([
+                    "peerId": NSNumber(value: pid),
+                    "name": info["name"] ?? "\(pid)",
+                    "username": info["username"] ?? "",
+                    "type": ptype,
+                ])
+            }
+        }
+        out.sort { (($0["name"] as? String) ?? "") < (($1["name"] as? String) ?? "") }
+        return out
     }
 
     /// Finds account.peerId inside the shared context.

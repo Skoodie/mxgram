@@ -3,6 +3,8 @@
 #import "../Headers.h"
 #import "../Logger/Logger.h"
 #import "../MxSettingsHelpers.h"
+#import "../MxProtectionPolicy.h"
+#import "MxMessageProtectionViewController.h"
 #import "MxDebugLogViewController.h"
 #import "Icons.h"
 #import <Foundation/Foundation.h>
@@ -83,6 +85,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, assign) BOOL isMediaExpanded;
 @property(nonatomic, assign) BOOL isToolsExpanded;
 @property(nonatomic, assign) BOOL hasPendingChanges;
+@property(nonatomic, assign) uint64_t lastAccountStateVersion;
 @property(nonatomic, strong) UIBarButtonItem *applyBarItem;
 @property(nonatomic, strong) UISearchBar *searchBar;
 @property(nonatomic, strong) UILabel *statusBadgeLabel;
@@ -110,6 +113,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) NSArray<NSDictionary *> *profileItems;
 @property(nonatomic, strong) NSArray<NSDictionary *> *filteredItems;
 @property(nonatomic, assign) int64_t scopedAccountId;
+@property(nonatomic, assign) uint64_t lastAccountStateVersion;
 @property(nonatomic, copy) void (^clearHandler)(void);
 @property(nonatomic, copy) void (^clearTabHandler)(NSInteger tabIndex, int64_t expectedAccountId);
 @property(nonatomic, copy) void (^accountReloadHandler)(MxSearchableLogViewController *vc);
@@ -241,6 +245,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     });
     return;
   }
+  NSNumber *verNum = note.userInfo[@"stateVersion"];
+  if (verNum) {
+    uint64_t ver = verNum.unsignedLongLongValue;
+    if (ver > 0 && ver < self.lastAccountStateVersion) {
+      return;
+    }
+    self.lastAccountStateVersion = ver;
+  }
   self.allItems = @[];
   self.deletedItems = @[];
   self.editedItems = @[];
@@ -253,8 +265,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self.tableView reloadData];
   MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
 
-  int64_t nextAcc = [TLParser confirmedActiveAccountId];
-  if (nextAcc <= 0 && note.userInfo[@"accountId"]) {
+  BOOL invalidated = [note.userInfo[@"invalidated"] boolValue];
+  int64_t nextAcc = invalidated ? 0 : [TLParser confirmedActiveAccountId];
+  if (!invalidated && nextAcc <= 0 && note.userInfo[@"accountId"]) {
     nextAcc = [note.userInfo[@"accountId"] longLongValue];
   }
   self.scopedAccountId = nextAcc;
@@ -704,6 +717,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       [weakSelf didChangeAccount:note];
     });
     return;
+  }
+  NSNumber *verNum = note.userInfo[@"stateVersion"];
+  if (verNum) {
+    uint64_t ver = verNum.unsignedLongLongValue;
+    if (ver > 0 && ver < self.lastAccountStateVersion) {
+      return;
+    }
+    self.lastAccountStateVersion = ver;
   }
   if (self.searchQuery.length > 0) {
     [self rebuildSearchResults];
@@ -1381,7 +1402,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 13 : 0);
+    return 1 + (self.isMessagesExpanded ? 14 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 7 : 0);
   case MEDIA:
@@ -1684,6 +1705,22 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.imageView.image = mxBadgedIcon(@"line.3.horizontal.decrease.circle.fill", [UIColor systemPinkColor]);
       cell.textLabel.text = MxTxt(@"Где сохранять удалённые", @"Keep Deleted In");
       cell.detailTextLabel.text = [self deletedScopeSubtitle];
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+    if (mIdx == 13) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(@"shield.fill", [UIColor systemIndigoColor]);
+      cell.textLabel.text = MxTxt(@"Защита сообщений", @"Message Protection");
+      MxAccountProtectionMode pm = MxProtectionGetMode();
+      cell.detailTextLabel.text = (pm == MxAccountProtectionModeSelected)
+          ? MxTxt(@"Только выбранные аккаунты", @"Selected accounts only")
+          : ((pm == MxAccountProtectionModeOff)
+              ? MxTxt(@"Выключено", @"Off")
+              : MxTxt(@"Все аккаунты", @"All accounts"));
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -2116,6 +2153,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       [self showDeletedMessagesLog];
     } else if (indexPath.row == 12) {
       [self showDeletedScopeSelector];
+    } else if (indexPath.row == 14) {
+      MxMessageProtectionViewController *vc = [[MxMessageProtectionViewController alloc] init];
+      if (self.navigationController) {
+        [self.navigationController pushViewController:vc animated:YES];
+      } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+        [self presentViewController:nav animated:YES completion:nil];
+      }
     }
     return;
   }
@@ -3130,6 +3175,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
+    if ([switchKey isEqualToString:kAntiRevoke] ||
+        [switchKey isEqualToString:kAntiAutoDelete] ||
+        [switchKey isEqualToString:kAntiEdit]) {
+      MxProtectionReloadCache();
+    }
     mxSyncSettingsToSharedGroup();
     [self markPendingChanges];
     MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Toggle changed", NULL, NULL, -1.0, sender.isOn ? 1 : 0, NULL);

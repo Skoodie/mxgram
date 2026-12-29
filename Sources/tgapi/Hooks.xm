@@ -238,9 +238,15 @@ static inline BOOL mxNeedsResponsePatching(void) {
     break;
   case 1047706137: // auth.logOut#3e72ba19
     {
-      NSInteger uid = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+      int64_t uid = [TLParser confirmedActiveAccountId];
       if (uid > 0) {
-        [TLParser clearAccountMappingForUserId:(int64_t)uid];
+        [TLParser clearAccountMappingForUserId:uid];
+        [TLParser invalidateConfirmedActiveAccountWithReason:@"logout"];
+      } else {
+        NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+        if (saved > 0) {
+          [TLParser clearAccountMappingForUserId:(int64_t)saved];
+        }
       }
     }
     break;

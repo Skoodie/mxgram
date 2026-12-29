@@ -6,6 +6,7 @@
 #include <stdatomic.h>
 #include <sys/time.h>
 #import "Logger/Logger.h"
+#import "MxProtectionPolicy.h"
 
 // Runs ONLY inside NotificationServiceExtensionv1.appex.
 // Captures decrypted notification text ONLY when:
@@ -564,6 +565,13 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
         const char *rsn = (peerKey == 0 && msgId <= 0) ? "missing_both"
                         : (peerKey == 0 ? "missing_peer" : "missing_message_id");
         mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_no_ids", rsn, -1.0, 0, corrId);
+        return;
+    }
+
+    // Check unified Account & Chat Protection Policy before persisting preview text.
+    int64_t resolvedUid = MxProtectionResolveMappedUserId(shared, accountId, accountNamespace);
+    if (!MxProtectionShouldCacheMessageForDefaults(shared, resolvedUid, peerKey)) {
+        mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_disabled", "protection_policy", -1.0, 0, corrId);
         return;
     }
 

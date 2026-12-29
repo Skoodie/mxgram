@@ -11,8 +11,11 @@
 + (NSNumber *)getMessageId:(id)item;
 + (NSNumber *)getCurrentUserId;
 + (int64_t)confirmedActiveAccountId;
++ (uint64_t)accountStateVersion;
++ (void)invalidateConfirmedActiveAccountWithReason:(NSString *)reason;
 + (NSDictionary<NSString *, NSString *> *)getPeerDisplayInfoFromNode:(id)node;
 + (NSDictionary<NSString *, NSString *> *)cachedPeerInfoForId:(NSNumber *)peerId;
++ (NSArray<NSDictionary *> *)cachedPeersList;
 + (NSDictionary<NSString *, NSString *> *)peerInfoSummaryForId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)profileChangesForPeerId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)allProfileChanges;

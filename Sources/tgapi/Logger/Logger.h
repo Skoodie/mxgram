@@ -145,6 +145,25 @@ typedef NS_ENUM(int32_t, MxAccountStatKind) {
 void MxDebugLogRecordAccountStat(int32_t statKind, int64_t delta);
 void MxDebugLogSetAccountStatValue(int32_t statKind, int64_t value);
 
+typedef NS_ENUM(int32_t, MxProtectionStatKind) {
+    MxProtStatKnownAccountsCount       = 0,
+    MxProtStatEnabledAntiDeleteAccounts = 1,
+    MxProtStatEnabledAntiEditAccounts  = 2,
+    MxProtStatChecks                   = 3,
+    MxProtStatAllowedDelete            = 4,
+    MxProtStatAllowedEdit              = 5,
+    MxProtStatSkippedDisabled          = 6,
+    MxProtStatSkippedUnknown           = 7,
+    MxProtStatNSEChecks                = 8,
+    MxProtStatNSESkippedDisabled       = 9,
+    MxProtStatAccountCtxInvalidations  = 10,
+    MxProtStatSettingsCacheReloads     = 11,
+};
+
+void MxDebugLogRecordProtectionStat(int32_t statKind, int64_t delta);
+void MxDebugLogSetProtectionStatValue(int32_t statKind, int64_t value);
+void MxDebugLogSetProtectionStringStat(const char *statName, const char *value);
+
 void MxDebugLogSetNSEStringStat(const char *statName, const char *value);
 void MxDebugLogSetNSEStatValue(int32_t statKind, int64_t value);
 
