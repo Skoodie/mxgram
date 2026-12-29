@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.46",
-      "versionDate": "2026-12-29T21:05:00+01:00",
-      "versionDescription": "— Исправлено определение peerId открытого чата через Swift Mirror (getChatPeerKeyFromController).\n— Одиночная полоска заменена на прокручиваемый блок удалённых сообщений (до 10 сообщений хронологически).\n— Добавлена категория диагностики CHAT_UI и секция Chat UI Statistics.\n— Логируются все ранние выходы отображения без спама на каждом layout.\n— Добавлены ключи настроек MxShowDeletedInChat / Badge / Source / Pill.\n— Сохранено рабочее фоновое кеширование NSE и поддержка signed AccountRecordId из mx45.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx46-test7/Swiftgram-13.5.1-Mx-test7.ipa",
-      "size": 95166055,
+      "version": "13.5.1.47",
+      "versionDate": "2026-12-29T21:51:22+01:00",
+      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx47.\n— Убрана широкая панель, которая перекрывала переписку.\n— Компактная корзина показывает число удалённых сообщений и открывает журнал текущего чата.\n— Кнопку можно скрыть в Mx → Сообщения и приватность → Корзина в чате.\n— Временный баннер удаления автоматически скрывается через 3 секунды.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx47-test8/Swiftgram-13.5.1-Mx-test8.ipa",
+      "size": 95162852,
       "versions": [
+        {
+          "version": "13.5.1.47",
+          "date": "2026-12-29T21:51:22+01:00",
+          "localizedDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx47.\n— Убрана широкая панель, которая перекрывала переписку.\n— Компактная корзина показывает число удалённых сообщений и открывает журнал текущего чата.\n— Кнопку можно скрыть в Mx → Сообщения и приватность → Корзина в чате.\n— Временный баннер удаления автоматически скрывается через 3 секунды.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx47-test8/Swiftgram-13.5.1-Mx-test8.ipa",
+          "size": 95162852
+        },
         {
           "version": "13.5.1.46",
           "date": "2026-12-29T21:05:00+01:00",
