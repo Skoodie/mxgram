@@ -1176,8 +1176,9 @@ void MxDebugLogSetProtectionStatValue(int32_t statKind, int64_t value) {
 
 void MxDebugLogSetProtectionStringStat(const char *statName, const char *value) {
     if (!statName || !value) return;
+    mxEnsureMetaState();
     char cleanVal[32];
-    mxSanitizeToken(value, cleanVal, sizeof(cleanVal), "all");
+    mxSanitizeField(value, cleanVal, sizeof(cleanVal), YES);
     NSString *valStr = cleanVal[0] ? [NSString stringWithUTF8String:cleanVal] : @"all";
     @synchronized(sMxMetaLock) {
         if (strcmp(statName, "protectionMode") == 0) {
