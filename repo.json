@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.64",
-      "versionDate": "2026-12-30T21:35:18+01:00",
-      "versionDescription": "MxGram 13.5.1.64. Новый журнал с группировкой по дням, лупой и компактным фильтром. Прежний текст правки раскрывается по нажатию. Индикатор активного аккаунта в журнале и защите сообщений. Исправлено выравнивание переключателей.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx64-test24/Swiftgram-13.5.1-Mx-test24.ipa",
-      "size": 95294950,
+      "version": "13.5.1.65",
+      "versionDate": "2026-12-30T22:18:46+01:00",
+      "versionDescription": "MxGram 13.5.1.65. Фильтр журнала по чату, контекстное меню с открытием профиля, карточки инструментов и уточнённые статусы защиты. Обновлены иконки Невидимки и индикатор активного аккаунта.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx65-test25/Swiftgram-13.5.1-Mx-test25.ipa",
+      "size": 95298186,
       "versions": [
+        {
+          "version": "13.5.1.65",
+          "date": "2026-12-30T22:18:46+01:00",
+          "localizedDescription": "MxGram 13.5.1.65. Фильтр журнала по чату, контекстное меню с открытием профиля, карточки инструментов и уточнённые статусы защиты. Обновлены иконки Невидимки и индикатор активного аккаунта.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx65-test25/Swiftgram-13.5.1-Mx-test25.ipa",
+          "size": 95298186
+        },
         {
           "version": "13.5.1.64",
           "date": "2026-12-30T21:35:18+01:00",
