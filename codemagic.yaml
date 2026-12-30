@@ -27,3 +27,46 @@ workflows:
       - packages/Mx.dylib
       - packages/compiler-errors.txt
       - Mx.bundle/**
+
+  swiftgram-nse-probe:
+    name: Swiftgram notification library simulator check
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: 27.1
+    scripts:
+      - name: Fetch pinned Swiftgram sources
+        script: |
+          set -eu
+          rev=25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f
+          git init upstream
+          cd upstream
+          git remote add origin https://github.com/Swiftgram/Telegram-iOS.git
+          git fetch --depth 1 origin "$rev"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$rev"
+          git submodule update --init --recursive --depth 1 --jobs 4
+      - name: Type-check account and message identity in the deletion branch
+        script: |
+          set -eu
+          cd upstream
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("Telegram/NotificationService/Sources/NotificationService.swift")
+          source = path.read_text()
+          key = "case let .deleteMessage(ids):"
+          if source.count(key) != 1:
+              raise SystemExit("Unexpected Swiftgram deletion branch")
+          check = """
+                                      let _: Int64 = recordId.int64
+                                      for id in ids {
+                                          let _: Int64 = id.peerId.toInt64()
+                                          let _: Int32 = id.id
+                                      }"""
+          path.write_text(source.replace(key, key + check))
+          PY
+          python3 build-system/Make/Make.py --cacheDir="$HOME/mx-sim-cache" build \
+            --configurationPath=build-system/template_minimal_development_configuration.json \
+            --xcodeManagedCodesigning --disableProvisioningProfiles \
+            --configuration=debug_sim_arm64 --buildNumber=100001 \
+            --target=//Telegram/NotificationService:NotificationServiceExtensionLib
