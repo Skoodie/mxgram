@@ -37,30 +37,121 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 
 static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 
-static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
+static NSCache<NSString *, UIImage *> *mxIconCache(void) {
+  static NSCache<NSString *, UIImage *> *cache = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    cache = [[NSCache alloc] init];
+    cache.countLimit = 128;
+  });
+  return cache;
+}
+
+static NSString *mxSymbolFallbackName(NSString *symbolName) {
+  static NSDictionary<NSString *, NSString *> *fallbacks = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    fallbacks = @{
+      @"checkmark.circle.fill": @"checkmark.circle",
+      @"record.circle.fill": @"smallcircle.fill.circle.fill",
+      @"play.circle.fill": @"play.fill",
+      @"sparkles": @"star.fill",
+      @"hand.thumbsup.fill": @"hand.thumbsup",
+      @"gamecontroller.fill": @"gamecontroller",
+      @"person.crop.circle.fill": @"person.fill",
+      @"eye.slash.fill": @"eye.slash",
+      @"ellipsis.bubble.fill": @"bubble.left.fill",
+      @"arrowshape.turn.up.left.fill": @"arrowshape.turn.up.left",
+      @"arrow.up.circle.fill": @"arrow.up.circle",
+      @"wifi.slash": @"wifi",
+      @"doc.fill": @"doc",
+      @"photo.fill": @"photo",
+      @"video.fill": @"video",
+      @"mic.fill": @"mic",
+      @"phone.fill": @"phone",
+      @"location.fill": @"location",
+      @"person.2.fill": @"person.2",
+      @"face.smiling": @"face.smiling.fill",
+      @"slider.horizontal.3": @"line.3.horizontal.decrease.circle.fill",
+    };
+  });
+  return fallbacks[symbolName] ?: @"circle.fill";
+}
+
+static UIImage *mxResolveSymbol(NSString *symbolName, UIImageSymbolConfiguration *cfg) {
+  UIImage *sym = [UIImage systemImageNamed:symbolName withConfiguration:cfg];
+  if (sym) return sym;
+  NSString *fb = mxSymbolFallbackName(symbolName);
+  sym = [UIImage systemImageNamed:fb withConfiguration:cfg];
+  if (sym) return sym;
+  if ([fb isEqualToString:@"smallcircle.fill.circle.fill"]) {
+    sym = [UIImage systemImageNamed:@"circle.fill" withConfiguration:cfg];
+    if (sym) return sym;
+  }
+  return [UIImage systemImageNamed:@"circle.fill" withConfiguration:cfg];
+}
+
+static UIImage *mxBadgedIconStyled(NSString *symbolName,
+                                   UIColor *bgColor,
+                                   CGFloat size,
+                                   CGFloat cornerRadius,
+                                   CGFloat symbolPointSize,
+                                   BOOL useGradient,
+                                   UITraitCollection *traits) {
   BOOL monochrome = [[NSUserDefaults standardUserDefaults] boolForKey:kMonochromeIcons];
-  CGFloat size = 22.0;
+  UITraitCollection *effTraits = traits ?: [UITraitCollection currentTraitCollection];
+  BOOL isDark = (effTraits.userInterfaceStyle == UIUserInterfaceStyleDark);
+  UIColor *resolvedBg = bgColor ? [bgColor resolvedColorWithTraitCollection:effTraits] : UIColor.systemBlueColor;
+  CGFloat r = 0, g = 0, b = 0, a = 1;
+  if (![resolvedBg getRed:&r green:&g blue:&b alpha:&a]) {
+    CGFloat w = 0.5;
+    [resolvedBg getWhite:&w alpha:&a];
+    r = g = b = w;
+  }
+  CGFloat scale = UIScreen.mainScreen.scale;
+  NSString *cacheKey = [NSString stringWithFormat:@"%@|%.2f,%.2f,%.2f,%.2f|%.1f|%.1f|%.1f|%d|%d|%d|%.1f",
+                        symbolName ?: @"", r, g, b, a,
+                        size, cornerRadius, symbolPointSize,
+                        useGradient ? 1 : 0, isDark ? 1 : 0, monochrome ? 1 : 0, scale];
+  UIImage *cached = [mxIconCache() objectForKey:cacheKey];
+  if (cached) return cached;
+
+  UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+  fmt.scale = scale;
+  fmt.opaque = NO;
   UIGraphicsImageRenderer *renderer =
-      [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
-  return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+      [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size) format:fmt];
+  UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
     if (!monochrome) {
-      UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size, size)
-                                                      cornerRadius:5.0];
-      [bgColor setFill];
-      [path fill];
+      CGRect rect = CGRectMake(0, 0, size, size);
+      UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect
+                                                      cornerRadius:cornerRadius];
+      [path addClip];
+      if (useGradient) {
+        CGFloat topR = MIN(1.0, r + 0.08), topG = MIN(1.0, g + 0.08), topB = MIN(1.0, b + 0.08);
+        CGFloat botR = MAX(0.0, r - 0.07), botG = MAX(0.0, g - 0.07), botB = MAX(0.0, b - 0.07);
+        UIColor *topColor = [UIColor colorWithRed:topR green:topG blue:topB alpha:a];
+        UIColor *botColor = [UIColor colorWithRed:botR green:botG blue:botB alpha:a];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CFArrayRef colors = (__bridge CFArrayRef)@[(__bridge id)topColor.CGColor, (__bridge id)botColor.CGColor];
+        CGFloat locs[2] = {0.0, 1.0};
+        CGGradientRef grad = CGGradientCreateWithColors(cs, colors, locs);
+        CGContextDrawLinearGradient(ctx.CGContext, grad, CGPointMake(0, 0), CGPointMake(0, size), 0);
+        if (grad) CGGradientRelease(grad);
+        if (cs) CGColorSpaceRelease(cs);
+      } else {
+        [resolvedBg setFill];
+        [path fill];
+      }
     }
 
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
-        configurationWithPointSize:(monochrome ? 14.5 : 12.0)
+        configurationWithPointSize:(monochrome ? symbolPointSize + 1.5 : symbolPointSize)
                             weight:(monochrome ? UIImageSymbolWeightMedium : UIImageSymbolWeightSemibold)];
-    UIImage *sym = [UIImage systemImageNamed:symbolName withConfiguration:cfg];
+    UIImage *sym = mxResolveSymbol(symbolName ?: @"circle.fill", cfg);
     if (sym) {
       UIColor *tint = monochrome
-          ? [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
-              return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
-                  ? [UIColor colorWithWhite:0.72 alpha:1.0]
-                  : [UIColor colorWithWhite:0.25 alpha:1.0];
-            }]
+          ? (isDark ? [UIColor colorWithWhite:0.78 alpha:1.0] : [UIColor colorWithWhite:0.25 alpha:1.0])
           : [UIColor whiteColor];
       UIImage *tinted = [sym imageWithTintColor:tint
                                   renderingMode:UIImageRenderingModeAlwaysOriginal];
@@ -69,6 +160,12 @@ static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
                                     (size - s.height) / 2.0, s.width, s.height)];
     }
   }];
+  if (img) [mxIconCache() setObject:img forKey:cacheKey];
+  return img;
+}
+
+static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
+  return mxBadgedIconStyled(symbolName, bgColor, 26.0, 6.5, 14.5, YES, nil);
 }
 
 // Shown in the settings footer and compared against an announcement's

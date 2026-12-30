@@ -28,3 +28,55 @@ class GhostPanelTests(unittest.TestCase):
         self.assertIn("page.menuRoute = @(GHOST_EXCEPTIONS)", panel)
         self.assertIn("child[1] localizedCaseInsensitiveContainsString:q", panel)
         self.assertIn("mxSyncSettingsToSharedGroup()", panel)
+
+    def test_all_nested_and_category_items_have_icons(self):
+        groups_block = panel.split("self.groups = @[")[1].split("self.keys =")[0]
+        # 4 category headers with symbol + color
+        headers = re.findall(r"@\[@\d+,\s*MxTxt\([^)]+\),\s*@\"([^\"]+)\",\s*UIColor\.", groups_block)
+        self.assertEqual(len(headers), 4)
+        # 15 nested options, each with SF Symbol + UIColor
+        nested = re.findall(r"@\[(kDisable\w+),\s*MxTxt\([^)]+\),\s*@\"([^\"]+)\",\s*UIColor\.", groups_block)
+        self.assertEqual(len(nested), 15)
+        keys = [k for k, _ in nested]
+        self.assertEqual(len(keys), len(set(keys)), "Duplicate nested keys found")
+        expected_symbols = {
+            "kDisableRecordingVoiceStatus": "mic.fill",
+            "kDisableRecordingVideoStatus": "video.fill",
+            "kDisableRecordingRoundVideoStatus": "record.circle.fill",
+            "kDisableSpeakingInGroupCallStatus": "phone.fill",
+            "kDisableUploadingPhotoStatus": "photo.fill",
+            "kDisableUploadingVideoStatus": "video.fill",
+            "kDisableUploadingVoiceStatus": "waveform",
+            "kDisableUploadingRoundVideoStatus": "play.circle.fill",
+            "kDisableUploadingFileStatus": "doc.fill",
+            "kDisableChoosingStickerStatus": "face.smiling",
+            "kDisableEmojiInteractionStatus": "sparkles",
+            "kDisableEmojiAcknowledgementStatus": "hand.thumbsup.fill",
+            "kDisableChoosingLocationStatus": "location.fill",
+            "kDisableChoosingContactStatus": "person.crop.circle.fill",
+            "kDisablePlayingGameStatus": "gamecontroller.fill",
+        }
+        for k, sym in expected_symbols.items():
+            self.assertIn((k, sym), nested)
+
+    def test_icon_cache_fallback_and_mx61_layout_invariants(self):
+        self.assertIn("mxBadgedIconStyled", host)
+        self.assertIn("mxIconCache", host)
+        self.assertIn("cache.countLimit = 128", host)
+        self.assertIn("mxSymbolFallbackName", host)
+        self.assertIn("mxResolveSymbol", host)
+        self.assertIn("CGGradientCreateWithColors", host)
+        self.assertIn("kMonochromeIcons", host)
+
+        # No legacy double-padding hack
+        self.assertNotIn("row.count == 2 ? 52 : 14", panel)
+        self.assertIn("MXGhostRowCell", panel)
+        self.assertIn("separatorInset = UIEdgeInsetsMake(0, 56.0, 0, 0)", panel)
+        self.assertIn("insertRowsAtIndexPaths:", panel)
+        self.assertIn("deleteRowsAtIndexPaths:", panel)
+        self.assertIn("isUpdatingCategories", panel)
+        self.assertIn("UIAccessibilityIsReduceMotionEnabled()", panel)
+        self.assertIn("allTargets].count", panel)
+        self.assertIn("UIBlurEffectStyleSystemChromeMaterial", panel)
+        self.assertIn("updateBottomBarVisible:self.host.hasPendingChanges", panel)
+        self.assertIn("traitCollectionDidChange:", panel)

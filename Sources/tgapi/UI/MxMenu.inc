@@ -67,15 +67,15 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
     [_panel.leadingAnchor constraintEqualToAnchor:body.leadingAnchor constant:14],
     [_panel.trailingAnchor constraintEqualToAnchor:body.trailingAnchor constant:-14],
     minimum,
-    [_badge.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:13],
+    [_badge.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:16],
     [_badge.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
-    [_badge.widthAnchor constraintEqualToConstant:26],
-    [_badge.heightAnchor constraintEqualToConstant:26],
-    [arrow.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-13],
+    [_badge.widthAnchor constraintEqualToConstant:28],
+    [_badge.heightAnchor constraintEqualToConstant:28],
+    [arrow.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-16],
     [arrow.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
     [arrow.widthAnchor constraintEqualToConstant:9],
     [arrow.heightAnchor constraintEqualToConstant:13],
-    [labels.leadingAnchor constraintEqualToAnchor:_badge.trailingAnchor constant:14],
+    [labels.leadingAnchor constraintEqualToAnchor:_badge.trailingAnchor constant:12],
     [labels.trailingAnchor constraintEqualToAnchor:arrow.leadingAnchor constant:-9],
     [labels.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
     [labels.topAnchor constraintGreaterThanOrEqualToAnchor:_panel.topAnchor constant:10],
@@ -141,7 +141,7 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   cell.caption.text = row[4];
   cell.accessibilityLabel = row[3];
   cell.accessibilityValue = row[4];
-  cell.badge.image = mxBadgedIcon(row[1], row[2]);
+  cell.badge.image = mxBadgedIconStyled(row[1], row[2], 28.0, 7.0, 15.5, YES, cell.traitCollection);
   BOOL last = path.row + 1 == (NSInteger)self.groups[path.section].count;
   cell.panel.layer.maskedCorners = (path.row == 0 ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 0)
                                  | (last ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0);
