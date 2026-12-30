@@ -60,6 +60,34 @@ class TestMx62UnifiedUI(unittest.TestCase):
             if "sectionHeaderTopPadding" in src:
                 self.assertIn("@available(iOS 15.0, *)", src, path)
 
+    def test_real_component_wiring_across_controllers(self):
+        # prepareForReuse must reset state cleanly
+        design = read("Sources/tgapi/UI/MxDesignSystem.m")
+        self.assertIn("- (void)prepareForReuse", design)
+        self.assertIn("removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged", design)
+
+        # MXSettingsApplyBar must be wired into Mx.m (no duplicate nav checkmark)
+        mx = read("Sources/tgapi/UI/Mx.m")
+        self.assertIn("self.applyBar = [[MXSettingsApplyBar alloc]", mx)
+        self.assertIn("[self.applyBar setVisible:YES animated:YES]", mx)
+        self.assertNotIn("switchCellFromTableView", mx)
+        self.assertNotIn("normalCellFromTableView", mx)
+
+        # Real MXSettingsRowCell registration & dequeue across all screens
+        for path, reuse_id in (
+            ("Sources/tgapi/UI/Mx.m", '"mxRow"'),
+            ("Sources/tgapi/UI/LanguageSelector.m", '"langRow"'),
+            ("Sources/tgapi/UI/MxProfileTrackingViewController.m", '"profRow"'),
+            ("Sources/tgapi/UI/MxProfileTrackingViewController.m", '"profPickRow"'),
+            ("Sources/tgapi/UI/MxMessageProtectionViewController.m", '"protRow"'),
+            ("Sources/tgapi/UI/MxMessageProtectionViewController.m", '"protMainRow"'),
+            ("Sources/tgapi/UI/MxDebugLogViewController.m", '"dbgRow"'),
+        ):
+            src = read(path)
+            self.assertIn(f"registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@{reuse_id}", src, f"{path} {reuse_id}")
+            self.assertIn(f"dequeueReusableCellWithIdentifier:@{reuse_id}", src, f"{path} {reuse_id}")
+
+
 
 if __name__ == "__main__":
     unittest.main()

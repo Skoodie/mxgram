@@ -63,6 +63,9 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
     self.definesPresentationContext = YES;
 
+    self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"profPickRow"];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
                              target:self
@@ -106,22 +109,19 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
         empty.selectionStyle = UITableViewCellSelectionStyleNone;
         return empty;
     }
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"mxProfPick"];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"mxProfPick"];
-    }
+    MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profPickRow" forIndexPath:indexPath];
     NSDictionary *u = self.filteredUsers[indexPath.row];
-    cell.imageView.image = [UIImage systemImageNamed:@"person.circle.fill"];
-    cell.imageView.tintColor = [UIColor systemTealColor];
-    cell.textLabel.text = u[@"name"] ?: @"?";
+    [cell configureIconSymbol:@"person.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    cell.titleLabel.text = u[@"name"] ?: @"?";
+    cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
     NSString *uname = u[@"username"];
     int64_t uid = [u[@"peerId"] longLongValue];
-    if ([uname isKindOfClass:[NSString class]] && uname.length > 0) {
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"@%@ · ID %lld", uname, uid];
-    } else {
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"ID %lld", uid];
-    }
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.subtitleLabel.text = ([uname isKindOfClass:[NSString class]] && uname.length > 0)
+        ? [NSString stringWithFormat:@"@%@ · ID %lld", uname, uid]
+        : [NSString stringWithFormat:@"ID %lld", uid];
+    cell.subtitleLabel.hidden = NO;
+    [cell hideAllAccessories];
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
 
@@ -268,31 +268,31 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
         }
         NSNumber *uidNum = self.selectedUsers[indexPath.row - 1];
         NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum];
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profUser"];
-        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"profUser"];
-        cell.imageView.image = [UIImage systemImageNamed:@"person.circle.fill"];
-        cell.imageView.tintColor = [UIColor systemTealColor];
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
+        [cell configureIconSymbol:@"person.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
         NSString *name = info[@"name"];
-        cell.textLabel.text = name.length ? name : [NSString stringWithFormat:@"ID %@", uidNum];
+        cell.titleLabel.text = name.length ? name : [NSString stringWithFormat:@"ID %@", uidNum];
         NSString *uname = info[@"username"];
-        cell.detailTextLabel.text = (uname.length > 0)
+        cell.subtitleLabel.text = (uname.length > 0)
             ? [NSString stringWithFormat:@"@%@ · ID %@", uname, uidNum]
             : [NSString stringWithFormat:@"ID %@", uidNum];
-        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+        cell.subtitleLabel.hidden = NO;
+        [cell hideAllAccessories];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
 
-    UITableViewCell *logCell = [tableView dequeueReusableCellWithIdentifier:@"profLog"];
-    if (!logCell) logCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"profLog"];
-    logCell.imageView.image = [UIImage systemImageNamed:@"person.crop.circle.badge.clock"];
-    logCell.imageView.tintColor = [UIColor systemTealColor];
-    logCell.textLabel.text = MxPrTxt(@"Журнал изменений профиля", @"Profile Changes Log");
-    logCell.detailTextLabel.text = self.logCount > 0
+    MXSettingsRowCell *logCell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
+    [logCell configureIconSymbol:@"person.crop.circle.badge.clock" color:UIColor.systemTealColor size:28.0 cornerRadius:7.0 symbolSize:15.0];
+    logCell.titleLabel.text = MxPrTxt(@"Журнал изменений профиля", @"Profile Changes Log");
+    logCell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+    logCell.subtitleLabel.text = self.logCount > 0
         ? [NSString stringWithFormat:MxPrTxt(@"Записей (текущий аккаунт): %lu", @"Entries (current account): %lu"), (unsigned long)self.logCount]
         : MxPrTxt(@"Записей пока нет", @"No entries yet");
-    logCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-    logCell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    logCell.subtitleLabel.hidden = NO;
+    [logCell showLinkAccessoryWithText:(self.logCount > 0 ? [NSString stringWithFormat:@"%lu", (unsigned long)self.logCount] : nil)
+                              expanded:NO
+                           showChevron:YES];
     return logCell;
 }
 

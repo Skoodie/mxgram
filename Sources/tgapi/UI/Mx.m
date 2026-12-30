@@ -61,6 +61,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, assign) BOOL hasPendingChanges;
 @property(nonatomic, assign) uint64_t lastAccountStateVersion;
 @property(nonatomic, strong) UIBarButtonItem *applyBarItem;
+@property(nonatomic, strong) MXSettingsApplyBar *applyBar;
 @property(nonatomic, strong) UISearchBar *searchBar;
 @property(nonatomic, strong) UILabel *statusBadgeLabel;
 @property(nonatomic, copy) NSString *searchQuery;
@@ -795,6 +796,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)viewWillAppear:(BOOL)animated {
   [super viewWillAppear:animated];
+  if (self.menuParent && self.menuParent.hasPendingChanges && !self.hasPendingChanges) {
+    self.hasPendingChanges = YES;
+  }
+  if (self.applyBar) {
+    [self.applyBar setVisible:self.hasPendingChanges animated:NO];
+    [self updateApplyBarInset];
+  }
   if (self.menuSource) {
     [self.menuSource refresh];
     [self.tableView reloadData];
@@ -906,6 +914,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.tableView.rowHeight = UITableViewAutomaticDimension;
   self.tableView.estimatedRowHeight = 64.0;
   self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+  [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"mxRow"];
 
   [self.view addSubview:self.tableView];
 
@@ -1382,35 +1391,50 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)setupApplyButton {
-  UIButton *applyChangesButton = [UIButton buttonWithType:UIButtonTypeSystem];
-  UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
-      configurationWithPointSize:16.0
-                          weight:UIImageSymbolWeightSemibold];
-  UIImage *applyImage = [[UIImage systemImageNamed:@"checkmark" withConfiguration:cfg]
-      imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-  applyChangesButton.tintColor = [UIColor systemBlueColor];
-  [applyChangesButton setImage:applyImage forState:UIControlStateNormal];
-  [applyChangesButton sizeToFit];
-  [applyChangesButton addTarget:self
-                         action:@selector(applyChanges)
-               forControlEvents:UIControlEventTouchUpInside];
-  self.applyBarItem =
-      [[UIBarButtonItem alloc] initWithCustomView:applyChangesButton];
-  self.navigationItem.rightBarButtonItems = self.hasPendingChanges ? @[ self.applyBarItem ] : nil;
+  if (!self.applyBar) {
+    self.applyBar = [[MXSettingsApplyBar alloc]
+        initWithTitle:MxTxt(@"Применить и перезапустить", @"Apply and restart")
+               target:self
+               action:@selector(applyChanges)];
+    [self.view addSubview:self.applyBar];
+    [NSLayoutConstraint activateConstraints:@[
+      [self.applyBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+      [self.applyBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+      [self.applyBar.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+  }
+  if (!self.menuSource) {
+    self.navigationItem.rightBarButtonItems = nil;
+  } else if (self.menuSearch) {
+    self.navigationItem.rightBarButtonItems = @[self.menuSearch];
+  }
+  [self updateApplyBarInset];
+  [self.applyBar setVisible:self.hasPendingChanges animated:NO];
+}
+
+- (void)updateApplyBarInset {
+  if (!self.tableView) return;
+  CGFloat barH = (self.applyBar && self.hasPendingChanges) ? (66.0 + self.view.safeAreaInsets.bottom + 8.0) : 0.0;
+  UIEdgeInsets inset = self.tableView.contentInset;
+  if (fabs(inset.bottom - barH) > 0.5) {
+    inset.bottom = barH;
+    self.tableView.contentInset = inset;
+    self.tableView.scrollIndicatorInsets = inset;
+  }
+}
+
+- (void)viewSafeAreaInsetsDidChange {
+  [super viewSafeAreaInsetsDidChange];
+  [self updateApplyBarInset];
 }
 
 - (void)markPendingChanges {
   if (self.hasPendingChanges) return;
   self.hasPendingChanges = YES;
-  if (self.menuSource) {
-    [self setupApplyButton];
-    self.navigationItem.rightBarButtonItems = @[self.menuSearch, self.applyBarItem];
-    return;
-  }
   [self.menuParent markPendingChanges];
-  if (self.applyBarItem) {
-    [self.navigationItem setRightBarButtonItems:@[ self.applyBarItem ] animated:YES];
-  }
+  if (!self.applyBar) [self setupApplyButton];
+  [self.applyBar setVisible:YES animated:YES];
+  [self updateApplyBarInset];
 }
 
 - (void)applyChanges { [self presentApplyFrom:self]; }
@@ -1550,109 +1574,91 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   return 6.0;
 }
 
-- (UITableViewCell *)switchCellFromTableView:(UITableView *)tableView {
-  UITableViewCell *switchCell =
-      [tableView dequeueReusableCellWithIdentifier:@"switchCell"];
-  if (!switchCell) {
-    switchCell =
-        [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
-                               reuseIdentifier:@"switchCell"];
-  }
-  switchCell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium];
-  switchCell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
-  switchCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-  switchCell.textLabel.numberOfLines = 0;
-  switchCell.detailTextLabel.numberOfLines = 0;
-  switchCell.selectionStyle = UITableViewCellSelectionStyleNone;
-  return switchCell;
+- (MXSettingsRowCell *)mxSwitchRowFromTableView:(UITableView *)tableView {
+  MXSettingsRowCell *row = [tableView dequeueReusableCellWithIdentifier:@"mxRow"];
+  if (!row) row = [[MXSettingsRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"mxRow"];
+  row.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+  row.subtitleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:12.5]];
+  row.subtitleLabel.textColor = UIColor.secondaryLabelColor;
+  row.subtitleLabel.hidden = NO;
+  [row showToggleAccessory];
+  return row;
 }
 
-- (UITableViewCell *)normalCellFromTableView:(UITableView *)tableView {
-  UITableViewCell *normalCell =
-      [tableView dequeueReusableCellWithIdentifier:@"normalCell"];
-  if (!normalCell) {
-    normalCell =
-        [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
-                               reuseIdentifier:@"normalCell"];
-  }
-  normalCell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium];
-  normalCell.textLabel.textColor = [UIColor labelColor];
-  normalCell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
-  normalCell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-  normalCell.textLabel.numberOfLines = 0;
-  normalCell.detailTextLabel.numberOfLines = 0;
-  normalCell.accessoryView = nil;
-  normalCell.accessoryType = UITableViewCellAccessoryNone;
-  return normalCell;
+- (MXSettingsRowCell *)mxNormalRowFromTableView:(UITableView *)tableView {
+  MXSettingsRowCell *row = [tableView dequeueReusableCellWithIdentifier:@"mxRow"];
+  if (!row) row = [[MXSettingsRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"mxRow"];
+  row.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+  row.titleLabel.textColor = UIColor.labelColor;
+  row.subtitleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:12.5]];
+  row.subtitleLabel.textColor = UIColor.secondaryLabelColor;
+  row.subtitleLabel.hidden = NO;
+  [row hideAllAccessories];
+  row.selectionStyle = UITableViewCellSelectionStyleDefault;
+  return row;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-  UITableViewCell *cell = nil;
+  MXSettingsRowCell *cell = nil;
 
   if (self.searchQuery.length > 0) {
     NSDictionary *item = self.filteredRows[indexPath.row];
     NSString *key = item[@"key"];
     if (key) {
-      cell = [self switchCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(item[@"icon"], item[@"color"]);
-      cell.textLabel.text = item[@"title"];
-      cell.detailTextLabel.text = item[@"sub"];
-      cell.accessoryType = UITableViewCellAccessoryNone;
-      UISwitch *toggle = (UISwitch *)cell.accessoryView;
-      if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
+      cell = [self mxSwitchRowFromTableView:tableView];
+      [cell configureIconSymbol:item[@"icon"] color:item[@"color"] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = item[@"title"];
+      cell.subtitleLabel.text = item[@"sub"];
+            UISwitch *toggle = cell.toggleSwitch;
       toggle.on = [key isEqualToString:FAKE_LOCATION_ENABLED_KEY]
           ? mxIsFakeLocationEffectivelyEnabled([NSUserDefaults standardUserDefaults])
           : [[NSUserDefaults standardUserDefaults] boolForKey:key];
       toggle.enabled = YES;
       objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, key, OBJC_ASSOCIATION_COPY_NONATOMIC);
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
-      cell.accessoryView = toggle;
     } else {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(item[@"icon"], item[@"color"]);
-      cell.textLabel.text = item[@"title"];
-      cell.detailTextLabel.text = item[@"sub"];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-    }
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:item[@"icon"] color:item[@"color"] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = item[@"title"];
+      cell.subtitleLabel.text = item[@"sub"];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+          }
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
   }
 
   if (indexPath.section == GHOST_MODE) {
     NSInteger subCount = self.isGhostModeExpanded ? 19 : 0;
     if (indexPath.row == 1) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.textLabel.text = TGLoc(@"GHOST_MODE_DETAILS_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"GHOST_MODE_DETAILS_SUBTITLE");
-      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemTealColor]);
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell = [self mxNormalRowFromTableView:tableView];
+      cell.titleLabel.text = TGLoc(@"GHOST_MODE_DETAILS_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"GHOST_MODE_DETAILS_SUBTITLE");
+      [cell configureIconSymbol:@"slider.horizontal.3" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
 
-    cell = [self switchCellFromTableView:tableView];
-    cell.imageView.image = nil;
-    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell = [self mxSwitchRowFromTableView:tableView];
+    [cell configureIconSymbol:nil color:nil size:26.0 cornerRadius:6.5 symbolSize:14.0];
 
     if (indexPath.row == 0) {
-      cell.imageView.image = mxBadgedIcon(@"theatermasks.fill", [UIColor systemIndigoColor]);
-      cell.textLabel.text = TGLoc(@"GHOST_MODE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"GHOST_MODE_SUBTITLE");
+      [cell configureIconSymbol:@"theatermasks.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"GHOST_MODE_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"GHOST_MODE_SUBTITLE");
     } else if (indexPath.row >= 2 + subCount) {
       NSInteger extraRow = indexPath.row - (2 + subCount);
       if (extraRow == 0) {
-        cell.imageView.image = mxBadgedIcon(@"arrowshape.turn.up.left.fill", [UIColor systemIndigoColor]);
-        cell.textLabel.text = MxTxt(@"Читать при ответе", @"Read on Reply");
-        cell.detailTextLabel.text = MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply.");
+        [cell configureIconSymbol:@"arrowshape.turn.up.left.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = MxTxt(@"Читать при ответе", @"Read on Reply");
+        cell.subtitleLabel.text = MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply.");
       } else {
-        cell.imageView.image = mxBadgedIcon(@"waveform.badge.minus", [UIColor systemIndigoColor]);
-        cell.textLabel.text = MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed");
-        cell.detailTextLabel.text = MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played.");
+        [cell configureIconSymbol:@"waveform.badge.minus" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed");
+        cell.subtitleLabel.text = MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played.");
       }
     } else {
       NSInteger ghostRow = indexPath.row - 2;
@@ -1683,16 +1689,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       });
       if (ghostRow >= 0 && ghostRow < (NSInteger)ghostMeta.count) {
         NSArray *m = ghostMeta[ghostRow];
-        cell.imageView.image = mxBadgedIcon(m[2], m[3]);
-        cell.textLabel.text = TGLoc(m[0]);
-        cell.detailTextLabel.text = TGLoc(m[1]);
+        [cell configureIconSymbol:m[2] color:m[3] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = TGLoc(m[0]);
+        cell.subtitleLabel.text = TGLoc(m[1]);
       }
     }
 
-    UISwitch *toggle = (UISwitch *)cell.accessoryView;
-    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) {
-      toggle = [[UISwitch alloc] init];
-    }
+    UISwitch *toggle = cell.toggleSwitch;
 
     NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
@@ -1701,26 +1704,23 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                   action:@selector(switchChanged:)
         forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
-    cell.accessoryView = toggle;
 
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
 
   } else if (indexPath.section == GHOST_EXCEPTIONS) {
-    cell = [self normalCellFromTableView:tableView];
-    cell.accessoryView = nil;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell = [self mxNormalRowFromTableView:tableView];
+        cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
+    cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
 
     NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
     if (exceptions.count == 0) {
-      cell.imageView.image = mxBadgedIcon(@"eye.slash.fill", [UIColor systemGrayColor]);
-      cell.textLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_SUBTITLE");
-      cell.accessoryType = UITableViewCellAccessoryNone;
-      cell.selectionStyle = UITableViewCellSelectionStyleNone;
+      [cell configureIconSymbol:@"eye.slash.fill" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_SUBTITLE");
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
       return cell;
     }
 
@@ -1739,11 +1739,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       }
     }
 
-    cell.imageView.image = mxBadgedIcon(@"eye.fill", [UIColor systemGreenColor]);
-    cell.textLabel.text = [MxGhostExceptions displayNameForEntry:entry];
+    [cell configureIconSymbol:@"eye.fill" color:[UIColor systemGreenColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    cell.titleLabel.text = [MxGhostExceptions displayNameForEntry:entry];
 
     NSString *handle = entry[kMxGhostExceptionUsername];
-    cell.detailTextLabel.text = handle.length
+    cell.subtitleLabel.text = handle.length
         ? [NSString stringWithFormat:@"@%@", handle]
         : [NSString stringWithFormat:@"ID %@", peerId];
 
@@ -1753,156 +1753,146 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
   } else if (indexPath.section == MESSAGES) {
     if (indexPath.row == 0) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemPinkColor]);
-      cell.textLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
-      cell.detailTextLabel.text = self.isMessagesExpanded
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"slider.horizontal.3" color:[UIColor systemPinkColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Детали: сообщения и приватность", @"Details: Messages & Privacy");
+      cell.subtitleLabel.text = self.isMessagesExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Анти-удаление, фон. кеш, фильтры, баннер, корзина и журнал (13)", @"Anti-revoke, bg cache, filters, banner, trash button & log (13)");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      return cell;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            return cell;
     }
     NSInteger mIdx = indexPath.row - 1;
     if (mIdx == 10) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"tray.full.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = MxTxt(@"Журнал сообщений", @"Message Log");
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"tray.full.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Журнал сообщений", @"Message Log");
       int64_t activeAcc = [TLParser confirmedActiveAccountId];
       NSUInteger delCount = activeAcc > 0 ? [TLParser deletedMessagesLogForAccountId:activeAcc].count : 0;
       NSUInteger editCount = activeAcc > 0 ? [TLParser editedMessagesLogForAccountId:activeAcc].count : 0;
       NSUInteger count = delCount + editCount;
-      cell.detailTextLabel.text = activeAcc <= 0 ? MxTxt(@"Определяем аккаунт…", @"Identifying account…") : count > 0
+      cell.subtitleLabel.text = activeAcc <= 0 ? MxTxt(@"Определяем аккаунт…", @"Identifying account…") : count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей (текущий аккаунт): %lu", @"Entries (current account): %lu"), (unsigned long)count]
           : MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
     if (mIdx == 11) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"line.3.horizontal.decrease.circle.fill", [UIColor systemPinkColor]);
-      cell.textLabel.text = MxTxt(@"Где сохранять удалённые", @"Keep Deleted In");
-      cell.detailTextLabel.text = [self deletedScopeSubtitle];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"line.3.horizontal.decrease.circle.fill" color:[UIColor systemPinkColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Где сохранять удалённые", @"Keep Deleted In");
+      cell.subtitleLabel.text = [self deletedScopeSubtitle];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
     if (mIdx == 13) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"shield.fill", [UIColor systemIndigoColor]);
-      cell.textLabel.text = MxTxt(@"Защита сообщений", @"Message Protection");
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"shield.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Защита сообщений", @"Message Protection");
       MxAccountProtectionMode pm = MxProtectionGetMode();
-      cell.detailTextLabel.text = (pm == MxAccountProtectionModeSelected)
+      cell.subtitleLabel.text = (pm == MxAccountProtectionModeSelected)
           ? MxTxt(@"Только выбранные аккаунты", @"Selected accounts only")
           : ((pm == MxAccountProtectionModeOff)
               ? MxTxt(@"Выключено", @"Off")
               : MxTxt(@"Все аккаунты", @"All accounts"));
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
 
-    cell = [self switchCellFromTableView:tableView];
-    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell = [self mxSwitchRowFromTableView:tableView];
 
     if (mIdx == 0) {
-      cell.imageView.image = mxBadgedIcon(@"trash.slash.fill", [UIColor systemPinkColor]);
-      cell.textLabel.text = TGLoc(@"ANTI_REVOKE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_REVOKE_SUBTITLE");
+      [cell configureIconSymbol:@"trash.slash.fill" color:[UIColor systemPinkColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"ANTI_REVOKE_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"ANTI_REVOKE_SUBTITLE");
     } else if (mIdx == 1) {
-      cell.imageView.image = mxBadgedIcon(@"pencil.slash", [UIColor systemOrangeColor]);
-      cell.textLabel.text = TGLoc(@"ANTI_EDIT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_EDIT_SUBTITLE");
+      [cell configureIconSymbol:@"pencil.slash" color:[UIColor systemOrangeColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"ANTI_EDIT_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"ANTI_EDIT_SUBTITLE");
     } else if (mIdx == 2) {
-      cell.imageView.image = mxBadgedIcon(@"clock.arrow.circlepath", [UIColor systemPurpleColor]);
-      cell.textLabel.text = TGLoc(@"ANTI_AUTO_DELETE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE");
+      [cell configureIconSymbol:@"clock.arrow.circlepath" color:[UIColor systemPurpleColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"ANTI_AUTO_DELETE_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"ANTI_AUTO_DELETE_SUBTITLE");
     } else if (mIdx == 3) {
-      cell.imageView.image = mxBadgedIcon(@"flame.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE");
+      [cell configureIconSymbol:@"flame.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"ANTI_SELF_DESTRUCT_SUBTITLE");
     } else if (mIdx == 4) {
-      cell.imageView.image = mxBadgedIcon(@"text.badge.xmark", [UIColor systemGrayColor]);
-      cell.textLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE");
+      [cell configureIconSymbol:@"text.badge.xmark" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE");
     } else if (mIdx == 5) {
-      cell.imageView.image = mxBadgedIcon(@"lock.open.fill", [UIColor systemOrangeColor]);
-      cell.textLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE");
+      [cell configureIconSymbol:@"lock.open.fill" color:[UIColor systemOrangeColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE");
     } else if (mIdx == 6) {
-      cell.imageView.image = mxBadgedIcon(@"arrowshape.turn.up.right.fill", [UIColor systemTealColor]);
-      cell.textLabel.text = MxTxt(@"Пересылка без автора", @"Forward Without Author");
-      cell.detailTextLabel.text = MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts.");
+      [cell configureIconSymbol:@"arrowshape.turn.up.right.fill" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Пересылка без автора", @"Forward Without Author");
+      cell.subtitleLabel.text = MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts.");
     } else if (mIdx == 7) {
-      cell.imageView.image = mxBadgedIcon(@"camera.fill", [UIColor systemTealColor]);
-      cell.textLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
+      [cell configureIconSymbol:@"camera.fill" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"ANTI_SCREENSHOT_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"ANTI_SCREENSHOT_SUBTITLE");
     } else if (mIdx == 8) {
-      cell.imageView.image = mxBadgedIcon(@"bell.badge.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = MxTxt(@"Баннер при удалении", @"Delete Banner");
-      cell.detailTextLabel.text = MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds.");
+      [cell configureIconSymbol:@"bell.badge.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Баннер при удалении", @"Delete Banner");
+      cell.subtitleLabel.text = MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds.");
     } else if (mIdx == 9) {
-      cell.imageView.image = mxBadgedIcon(@"bell.and.waves.left.and.right.fill", [UIColor systemIndigoColor]);
-      cell.textLabel.text = MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache");
-      cell.detailTextLabel.text = MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden).");
+      [cell configureIconSymbol:@"bell.and.waves.left.and.right.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache");
+      cell.subtitleLabel.text = MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden).");
     } else if (mIdx == 12) {
-      cell.imageView.image = mxBadgedIcon(@"trash.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
-      cell.detailTextLabel.text = MxTxt(@"Показывать число удалённых сообщений. Нажмите на корзину, чтобы открыть журнал этого чата.", @"Show the deleted message count. Tap the trash button to open this chat’s log.");
+      [cell configureIconSymbol:@"trash.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
+      cell.subtitleLabel.text = MxTxt(@"Показывать число удалённых сообщений. Нажмите на корзину, чтобы открыть журнал этого чата.", @"Show the deleted message count. Tap the trash button to open this chat’s log.");
     }
 
-    UISwitch *toggle = (UISwitch *)cell.accessoryView;
-    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
-    NSString *switchKey = [self switchKeyForIndexPath:indexPath];
+    UISwitch *toggle = cell.toggleSwitch;NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
     toggle.enabled = YES;
     objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
-    cell.accessoryView = toggle;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
 
   } else if (indexPath.section == CONTENT) {
     if (indexPath.row == 0) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemPinkColor]);
-      cell.textLabel.text = MxTxt(@"Детали: контент и профили", @"Details: Content & Profiles");
-      cell.detailTextLabel.text = self.isContentExpanded
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"slider.horizontal.3" color:[UIColor systemPinkColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Детали: контент и профили", @"Details: Content & Profiles");
+      cell.subtitleLabel.text = self.isContentExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Реклама, 18+, скрытые чаты, ID и профили (8)", @"Ads, 18+, restricted chats, ID & profiles (8)");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      return cell;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            return cell;
     }
     NSInteger cRow = indexPath.row - 1;
     if (cRow == 6) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"person.crop.circle.badge.clock", [UIColor systemTealColor]);
-      cell.textLabel.text = MxTxt(@"Журнал изменений профиля", @"Profile Changes Log");
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"person.crop.circle.badge.clock" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Журнал изменений профиля", @"Profile Changes Log");
       int64_t activeAcc = [TLParser confirmedActiveAccountId];
       NSUInteger count = activeAcc > 0 ? [TLParser profileChangesForAccountId:activeAcc].count : 0;
-      cell.detailTextLabel.text = count > 0
+      cell.subtitleLabel.text = count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей: %lu", @"Entries: %lu"), (unsigned long)count]
           : MxTxt(@"История смены имени, @username и фото", @"History of name, @username & photo changes");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
     if (cRow == 7) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"person.2.circle.fill", [UIColor systemTealColor]);
-      cell.textLabel.text = MxTxt(@"Отслеживание профилей", @"Profile Tracking");
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"person.2.circle.fill" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Отслеживание профилей", @"Profile Tracking");
       int64_t activeAcc = [TLParser confirmedActiveAccountId];
       NSInteger mode = activeAcc > 0 ? [TLParser profileTrackingModeForAccountId:activeAcc] : 3;
       NSString *modeDesc = nil;
@@ -1918,167 +1908,151 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       } else {
         modeDesc = MxTxt(@"Выключено", @"Off");
       }
-      cell.detailTextLabel.text = modeDesc;
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.subtitleLabel.text = modeDesc;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
 
-    cell = [self switchCellFromTableView:tableView];
-    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell = [self mxSwitchRowFromTableView:tableView];
 
     if (cRow == 0) {
-      cell.imageView.image = mxBadgedIcon(@"nosign", [UIColor systemRedColor]);
-      cell.textLabel.text = TGLoc(@"DISABLE_ALL_ADS_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"DISABLE_ALL_ADS_SUBTITLE");
+      [cell configureIconSymbol:@"nosign" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"DISABLE_ALL_ADS_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"DISABLE_ALL_ADS_SUBTITLE");
     } else if (cRow == 1) {
-      cell.imageView.image = mxBadgedIcon(@"eye.trianglebadge.exclamationmark", [UIColor systemPinkColor]);
-      cell.textLabel.text = MxTxt(@"Показывать контент 18+", @"Show 18+ Content");
-      cell.detailTextLabel.text = MxTxt(@"Включает показ материалов деликатного характера на iOS.", @"Enable sensitive content display on iOS.");
+      [cell configureIconSymbol:@"eye.trianglebadge.exclamationmark" color:[UIColor systemPinkColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Показывать контент 18+", @"Show 18+ Content");
+      cell.subtitleLabel.text = MxTxt(@"Включает показ материалов деликатного характера на iOS.", @"Enable sensitive content display on iOS.");
     } else if (cRow == 2) {
-      cell.imageView.image = mxBadgedIcon(@"lock.shield.fill", [UIColor systemOrangeColor]);
-      cell.textLabel.text = MxTxt(@"Скрытые App Store чаты", @"Show App Store-Blocked Chats");
-      cell.detailTextLabel.text = MxTxt(@"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"Unlock channels and posts hidden on iOS by App Store rules.");
+      [cell configureIconSymbol:@"lock.shield.fill" color:[UIColor systemOrangeColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Скрытые App Store чаты", @"Show App Store-Blocked Chats");
+      cell.subtitleLabel.text = MxTxt(@"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"Unlock channels and posts hidden on iOS by App Store rules.");
     } else if (cRow == 3) {
-      cell.imageView.image = mxBadgedIcon(@"eye.slash.circle.fill", [UIColor systemGrayColor]);
-      cell.textLabel.text = MxTxt(@"Скрыть панель историй", @"Hide Stories Panel");
-      cell.detailTextLabel.text = MxTxt(@"Убирает полосу историй сверху списка чатов.", @"Hide the stories strip at the top of the chat list.");
+      [cell configureIconSymbol:@"eye.slash.circle.fill" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Скрыть панель историй", @"Hide Stories Panel");
+      cell.subtitleLabel.text = MxTxt(@"Убирает полосу историй сверху списка чатов.", @"Hide the stories strip at the top of the chat list.");
     } else if (cRow == 4) {
-      cell.imageView.image = mxBadgedIcon(@"number", [UIColor systemBlueColor]);
-      cell.textLabel.text = MxTxt(@"ID и год регистрации", @"ID & Sign-up Year");
-      cell.detailTextLabel.text = MxTxt(@"Добавляет кнопку # в профиле: копирование ID и примерный год создания.", @"Adds # button in profiles: copy ID and estimated sign-up year.");
+      [cell configureIconSymbol:@"number" color:[UIColor systemBlueColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"ID и год регистрации", @"ID & Sign-up Year");
+      cell.subtitleLabel.text = MxTxt(@"Добавляет кнопку # в профиле: копирование ID и примерный год создания.", @"Adds # button in profiles: copy ID and estimated sign-up year.");
     } else if (cRow == 5) {
-      cell.imageView.image = mxBadgedIcon(@"person.text.rectangle.fill", [UIColor systemGreenColor]);
-      cell.textLabel.text = MxTxt(@"Отслеживать профили", @"Track Profile Changes");
-      cell.detailTextLabel.text = MxTxt(@"Запоминать смену имени, @username и фото пользователей.", @"Record changes to users' name, @username, and photo.");
+      [cell configureIconSymbol:@"person.text.rectangle.fill" color:[UIColor systemGreenColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Отслеживать профили", @"Track Profile Changes");
+      cell.subtitleLabel.text = MxTxt(@"Запоминать смену имени, @username и фото пользователей.", @"Record changes to users' name, @username, and photo.");
     }
 
-    UISwitch *toggle = (UISwitch *)cell.accessoryView;
-    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
-    NSString *switchKey = [self switchKeyForIndexPath:indexPath];
+    UISwitch *toggle = cell.toggleSwitch;NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
     toggle.enabled = YES;
     objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
-    cell.accessoryView = toggle;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
 
   } else if (indexPath.section == MEDIA) {
     if (indexPath.row == 0) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemBlueColor]);
-      cell.textLabel.text = MxTxt(@"Детали: медиа и звонки", @"Details: Media & Calls");
-      cell.detailTextLabel.text = self.isMediaExpanded
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"slider.horizontal.3" color:[UIColor systemBlueColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Детали: медиа и звонки", @"Details: Media & Calls");
+      cell.subtitleLabel.text = self.isMediaExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Ускорение скачивания, голосовые, звонки и звёзды (5)", @"Download boost, voice notes, calls & stars (5)");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      return cell;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            return cell;
     }
     NSInteger mRow = indexPath.row - 1;
     if (mRow == 0) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"arrow.down.circle.fill", [UIColor systemBlueColor]);
-      cell.textLabel.text = TGLoc(@"DOWNLOAD_BOOST_TITLE");
-      cell.detailTextLabel.text = [self downloadBoostSubtitle];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"arrow.down.circle.fill" color:[UIColor systemBlueColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"DOWNLOAD_BOOST_TITLE");
+      cell.subtitleLabel.text = [self downloadBoostSubtitle];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
     if (mRow == 4) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.imageView.image = mxBadgedIcon(@"star.fill", [UIColor systemYellowColor]);
-      cell.textLabel.text = TGLoc(@"CUSTOM_STARS_TITLE");
-      cell.detailTextLabel.text = [self customStarsSubtitle];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"star.fill" color:[UIColor systemYellowColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"CUSTOM_STARS_TITLE");
+      cell.subtitleLabel.text = [self customStarsSubtitle];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
 
-    cell = [self switchCellFromTableView:tableView];
-    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell = [self mxSwitchRowFromTableView:tableView];
 
     if (mRow == 1) {
-      cell.imageView.image = mxBadgedIcon(@"waveform.circle.fill", [UIColor systemIndigoColor]);
-      cell.textLabel.text = TGLoc(@"VIDEO_TO_VOICE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"VIDEO_TO_VOICE_SUBTITLE");
+      [cell configureIconSymbol:@"waveform.circle.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"VIDEO_TO_VOICE_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"VIDEO_TO_VOICE_SUBTITLE");
     } else if (mRow == 2) {
-      cell.imageView.image = mxBadgedIcon(@"mic.circle.fill", [UIColor systemPurpleColor]);
-      cell.textLabel.text = MxTxt(@"Аудио как голосовое", @"Send Audio as Voice");
-      cell.detailTextLabel.text = MxTxt(@"Отправлять аудиофайлы как голосовые сообщения.", @"Send picked audio files as voice messages.");
+      [cell configureIconSymbol:@"mic.circle.fill" color:[UIColor systemPurpleColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Аудио как голосовое", @"Send Audio as Voice");
+      cell.subtitleLabel.text = MxTxt(@"Отправлять аудиофайлы как голосовые сообщения.", @"Send picked audio files as voice messages.");
     } else if (mRow == 3) {
-      cell.imageView.image = mxBadgedIcon(@"phone.badge.checkmark", [UIColor systemGreenColor]);
-      cell.textLabel.text = TGLoc(@"CONFIRM_CALLS_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"CONFIRM_CALLS_SUBTITLE");
+      [cell configureIconSymbol:@"phone.badge.checkmark" color:[UIColor systemGreenColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"CONFIRM_CALLS_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"CONFIRM_CALLS_SUBTITLE");
     }
 
-    UISwitch *toggle = (UISwitch *)cell.accessoryView;
-    if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
-    NSString *switchKey = [self switchKeyForIndexPath:indexPath];
+    UISwitch *toggle = cell.toggleSwitch;NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
     toggle.enabled = YES;
     objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
-    cell.accessoryView = toggle;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
 
   } else if (indexPath.section == TOOLS) {
     if (indexPath.row == 0) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.accessoryView = nil;
-      cell.imageView.image = mxBadgedIcon(@"checkmark.shield.fill", [UIColor systemGreenColor]);
-      cell.textLabel.text = MxTxt(@"Проверка совместимости", @"Compatibility Check");
-      cell.detailTextLabel.text = MxTxt(@"Проверка работы хуков Mx в этой версии Telegram.", @"Check Mx hooks and live counters on this Telegram version.");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell = [self mxNormalRowFromTableView:tableView];
+            [cell configureIconSymbol:@"checkmark.shield.fill" color:[UIColor systemGreenColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Проверка совместимости", @"Compatibility Check");
+      cell.subtitleLabel.text = MxTxt(@"Проверка работы хуков Mx в этой версии Telegram.", @"Check Mx hooks and live counters on this Telegram version.");
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
       return cell;
     }
     if (indexPath.row == 1) {
-      cell = [self normalCellFromTableView:tableView];
-      cell.accessoryView = nil;
-      cell.imageView.image = mxBadgedIcon(@"slider.horizontal.3", [UIColor systemIndigoColor]);
-      cell.textLabel.text = MxTxt(@"Детали: инструменты", @"Details: Tools");
-      cell.detailTextLabel.text = self.isToolsExpanded
+      cell = [self mxNormalRowFromTableView:tableView];
+            [cell configureIconSymbol:@"slider.horizontal.3" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Детали: инструменты", @"Details: Tools");
+      cell.subtitleLabel.text = self.isToolsExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Файлы, локация, устройство, бэкап, иконки, логи и сброс (10)", @"Files, location, device, backup, icons, logs & reset (10)");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
       return cell;
     }
 
     NSInteger tRow = indexPath.row - 2;
     if (tRow == 0 || tRow == 2 || tRow == 6 || tRow == 7) {
-      cell = [self switchCellFromTableView:tableView];
-      cell.accessoryType = UITableViewCellAccessoryNone;
-      if (tRow == 0) {
-        cell.imageView.image = mxBadgedIcon(@"folder.fill.badge.gear", [UIColor systemBlueColor]);
-        cell.textLabel.text = TGLoc(@"FIX_FILE_PICKER_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"FIX_FILE_PICKER_SUBTITLE");
+      cell = [self mxSwitchRowFromTableView:tableView];
+            if (tRow == 0) {
+        [cell configureIconSymbol:@"folder.fill.badge.gear" color:[UIColor systemBlueColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = TGLoc(@"FIX_FILE_PICKER_TITLE");
+        cell.subtitleLabel.text = TGLoc(@"FIX_FILE_PICKER_SUBTITLE");
       } else if (tRow == 2) {
-        cell.imageView.image = mxBadgedIcon(@"location.fill", [UIColor systemOrangeColor]);
-        cell.textLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_TITLE");
-        cell.detailTextLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE");
+        [cell configureIconSymbol:@"location.fill" color:[UIColor systemOrangeColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_TITLE");
+        cell.subtitleLabel.text = TGLoc(@"ENABLE_FAKE_LOCATION_SUBTITLE");
       } else if (tRow == 6) {
-        cell.imageView.image = mxBadgedIcon(@"circle.lefthalf.filled", [UIColor systemGrayColor]);
-        cell.textLabel.text = MxTxt(@"Чёрно-серые иконки", @"Monochrome Icons");
-        cell.detailTextLabel.text = MxTxt(@"Цветные или чёрно-серые иконки меню", @"Switch between colored and monochrome menu icons");
+        [cell configureIconSymbol:@"circle.lefthalf.filled" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = MxTxt(@"Чёрно-серые иконки", @"Monochrome Icons");
+        cell.subtitleLabel.text = MxTxt(@"Цветные или чёрно-серые иконки меню", @"Switch between colored and monochrome menu icons");
       } else {
-        cell.imageView.image = mxBadgedIcon(@"tag.slash.fill", [UIColor systemGrayColor]);
-        cell.textLabel.text = MxTxt(@"Скрыть бейдж «Mx User»", @"Hide «Mx User» Badge");
-        cell.detailTextLabel.text = MxTxt(@"Убирает подпись Mx User в настройках и профиле", @"Hide the Mx User badge in settings and profile");
+        [cell configureIconSymbol:@"tag.slash.fill" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = MxTxt(@"Скрыть бейдж «Mx User»", @"Hide «Mx User» Badge");
+        cell.subtitleLabel.text = MxTxt(@"Убирает подпись Mx User в настройках и профиле", @"Hide the Mx User badge in settings and profile");
       }
-      UISwitch *toggle = (UISwitch *)cell.accessoryView;
-      if (!toggle || ![toggle isKindOfClass:[UISwitch class]]) toggle = [[UISwitch alloc] init];
+      UISwitch *toggle = cell.toggleSwitch;
       NSString *switchKey = [self switchKeyForIndexPath:indexPath];
       toggle.on = [switchKey isEqualToString:FAKE_LOCATION_ENABLED_KEY]
           ? mxIsFakeLocationEffectivelyEnabled([NSUserDefaults standardUserDefaults])
@@ -2087,30 +2061,19 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
       toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
-      cell.accessoryView = toggle;
-      cell.textLabel.numberOfLines = 0;
-      cell.detailTextLabel.numberOfLines = 0;
+      cell.titleLabel.numberOfLines = 0;
+      cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
 
-    cell = [self normalCellFromTableView:tableView];
-    cell.accessoryView = nil;
-    if (tRow == 1) {
-      cell.imageView.image = mxBadgedIcon(@"trash.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");
-      cell.detailTextLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE");
-      cell.accessoryType = UITableViewCellAccessoryNone;
-      // Keep identical accessory geometry during the asynchronous measurement.
-      UILabel *sizeLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 72, 26)];
-      sizeLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
-      sizeLabel.textAlignment = NSTextAlignmentRight;
-      sizeLabel.textColor = UIColor.secondaryLabelColor;
-      sizeLabel.adjustsFontSizeToFitWidth = YES;
-      sizeLabel.minimumScaleFactor = 0.72;
-      sizeLabel.text = self.cacheSize ?: @"…";
-      UIView *slot = [[UIView alloc] initWithFrame:sizeLabel.frame];
-      [slot addSubview:sizeLabel];
-      cell.accessoryView = slot;
+    cell = [self mxNormalRowFromTableView:tableView];
+        if (tRow == 1) {
+      [cell configureIconSymbol:@"trash.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");
+      cell.subtitleLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE");
+            // Keep identical accessory geometry during the asynchronous measurement.
+      [cell showValueAccessoryWithText:(self.cacheSize ?: @"…") minWidth:74.0];
+      UILabel *sizeLabel = cell.counterLabel;
       if (!self.cacheSize) {
         __weak typeof(self) weakSelf = self;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -2124,77 +2087,74 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
         });
       }
     } else if (tRow == 3) {
-      cell.imageView.image = mxBadgedIcon(@"map.fill", [UIColor systemGreenColor]);
-      cell.textLabel.text = TGLoc(@"SELECT_FAKE_LOCATION_TITLE");
+      [cell configureIconSymbol:@"map.fill" color:[UIColor systemGreenColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"SELECT_FAKE_LOCATION_TITLE");
       NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
       double savedLatitude = 0.0;
       double savedLongitude = 0.0;
       if (mxReadSavedFakeCoordinate(defaults, &savedLatitude, &savedLongitude)) {
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"lon: %.4f · lat: %.4f", savedLongitude, savedLatitude];
+        cell.subtitleLabel.text = [NSString stringWithFormat:@"lon: %.4f · lat: %.4f", savedLongitude, savedLatitude];
       } else {
-        cell.detailTextLabel.text = MxTxt(@"Точка не выбрана", @"No location selected");
+        cell.subtitleLabel.text = MxTxt(@"Точка не выбрана", @"No location selected");
       }
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     } else if (tRow == 4) {
-      cell.imageView.image = mxBadgedIcon(@"iphone", [UIColor systemIndigoColor]);
-      cell.textLabel.text = MxTxt(@"Своё устройство", @"Custom Device Name");
+      [cell configureIconSymbol:@"iphone" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Своё устройство", @"Custom Device Name");
       BOOL devOn = [[NSUserDefaults standardUserDefaults] boolForKey:kFakeDeviceEnabled];
       NSString *devName = [[NSUserDefaults standardUserDefaults] stringForKey:kFakeDeviceName];
-      cell.detailTextLabel.text = (devOn && devName.length) ? devName : MxTxt(@"Выкл (оригинальное устройство)", @"Off (original device)");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.subtitleLabel.text = (devOn && devName.length) ? devName : MxTxt(@"Выкл (оригинальное устройство)", @"Off (original device)");
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     } else if (tRow == 5) {
-      cell.imageView.image = mxBadgedIcon(@"square.and.arrow.up.on.square.fill", [UIColor systemTealColor]);
-      cell.textLabel.text = MxTxt(@"Экспорт / Импорт настроек", @"Export / Import Settings");
-      cell.detailTextLabel.text = MxTxt(@"Сохранить или загрузить JSON через буфер обмена", @"Save or restore JSON via clipboard");
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      [cell configureIconSymbol:@"square.and.arrow.up.on.square.fill" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Экспорт / Импорт настроек", @"Export / Import Settings");
+      cell.subtitleLabel.text = MxTxt(@"Сохранить или загрузить JSON через буфер обмена", @"Save or restore JSON via clipboard");
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     } else if (tRow == 8) {
-      cell.imageView.image = mxBadgedIcon(@"doc.text.magnifyingglass", [UIColor systemIndigoColor]);
-      cell.textLabel.text = MxTxt(@"Журнал отладки", @"Debug Log");
-      cell.detailTextLabel.text = MxDebugLogIsEnabled()
+      [cell configureIconSymbol:@"doc.text.magnifyingglass" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Журнал отладки", @"Debug Log");
+      cell.subtitleLabel.text = MxDebugLogIsEnabled()
           ? MxTxt(@"Запись активна · открыть просмотр и отчёт", @"Recording active · view logs & report")
           : MxTxt(@"Выключено · диагностика и экспорт TXT", @"Off · diagnostics & TXT export");
-      cell.textLabel.textColor = [UIColor labelColor];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.titleLabel.textColor = [UIColor labelColor];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     } else if (tRow == 9) {
-      cell.imageView.image = mxBadgedIcon(@"arrow.counterclockwise.circle.fill", [UIColor systemRedColor]);
-      cell.textLabel.text = MxTxt(@"Сбросить все настройки", @"Reset All Settings");
-      cell.detailTextLabel.text = MxTxt(@"Вернуть все параметры Mx по умолчанию", @"Restore all Mx settings to defaults");
-      cell.textLabel.textColor = [UIColor systemRedColor];
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      [cell configureIconSymbol:@"arrow.counterclockwise.circle.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Сбросить все настройки", @"Reset All Settings");
+      cell.subtitleLabel.text = MxTxt(@"Вернуть все параметры Mx по умолчанию", @"Restore all Mx settings to defaults");
+      cell.titleLabel.textColor = [UIColor systemRedColor];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     }
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
 
   } else if (indexPath.section == LANGUAGE) {
-    cell = [self normalCellFromTableView:tableView];
-    cell.textLabel.text = MxTxt(@"Сменить язык", @"Change Language");
-    cell.detailTextLabel.text = MxTxt(@"Язык интерфейса Mx", @"Mx interface language");
-    cell.imageView.image = mxBadgedIcon(@"globe", [UIColor systemBlueColor]);
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    cell.accessoryView = nil;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell = [self mxNormalRowFromTableView:tableView];
+    cell.titleLabel.text = MxTxt(@"Сменить язык", @"Change Language");
+    cell.subtitleLabel.text = MxTxt(@"Язык интерфейса Mx", @"Mx interface language");
+    [cell configureIconSymbol:@"globe" color:[UIColor systemBlueColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+        cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
   } else if (indexPath.section == CREDITS) {
-    cell = [self normalCellFromTableView:tableView];
+    cell = [self mxNormalRowFromTableView:tableView];
     if (indexPath.row == 0) {
-      cell.textLabel.text = @"Mx Open Source";
-      cell.detailTextLabel.text = @"m1ronx / tisobaka";
-      cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-      cell.imageView.image = mxBadgedIcon(@"chevron.left.forwardslash.chevron.right", [UIColor systemIndigoColor]);
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-    } else if (indexPath.row == 1) {
-      cell.textLabel.text = TGLoc(@"DISCLAIMER");
-      cell.detailTextLabel.text = MxTxt(@"Примечание разработчика", @"Developer note");
-      cell.imageView.image = mxBadgedIcon(@"note.text", [UIColor systemGrayColor]);
-      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-      cell.accessoryView = nil;
-      cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+      cell.titleLabel.text = @"Mx Open Source";
+      cell.subtitleLabel.text = @"m1ronx / tisobaka";
+      cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
+      [cell configureIconSymbol:@"chevron.left.forwardslash.chevron.right" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+          } else if (indexPath.row == 1) {
+      cell.titleLabel.text = TGLoc(@"DISCLAIMER");
+      cell.subtitleLabel.text = MxTxt(@"Примечание разработчика", @"Developer note");
+      [cell configureIconSymbol:@"note.text" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+            cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
     }
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    cell.titleLabel.numberOfLines = 0;
+    cell.subtitleLabel.numberOfLines = 0;
     return cell;
   }
 
@@ -3280,7 +3240,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       if (![self anyGhostSubFeatureEnabled]) {
         [sender setOn:NO animated:YES];
         [[NSUserDefaults standardUserDefaults] setBool:NO forKey:kGhostModeEnabled];
-        
+
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:TGLoc(@"GHOST_MODE_SECTION_HEADER")
                                                                        message:TGLoc(@"GHOST_MODE_NEEDS_SUBFEATURE")
                                                                 preferredStyle:UIAlertControllerStyleAlert];
@@ -3289,7 +3249,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
         return;
       }
     }
-    
+
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
     if ([switchKey isEqualToString:kAntiRevoke] ||

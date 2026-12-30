@@ -182,6 +182,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 44.0;
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"dbgRow"];
     [self.view addSubview:self.tableView];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -364,81 +365,96 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == MxDbgSecControl) {
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"dbgRow" forIndexPath:indexPath];
         if (indexPath.row == 0) {
-            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-            cell.textLabel.text = MxLTxt(@"Включить отладку", @"Enable Debug Logging");
-            cell.detailTextLabel.text = [self remainingSessionString];
-            cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = [self.cachedStats[@"enabled"] boolValue];
-            [sw addTarget:self action:@selector(enabledSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
+            BOOL en = [self.cachedStats[@"enabled"] boolValue];
+            [cell configureIconSymbol:@"waveform.path.ecg" color:(en ? UIColor.systemGreenColor : UIColor.systemGrayColor) size:28.0 cornerRadius:7.0 symbolSize:15.0];
+            cell.titleLabel.text = MxLTxt(@"Включить отладку", @"Enable Debug Logging");
+            cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold]];
+            cell.subtitleLabel.text = [self remainingSessionString];
+            cell.subtitleLabel.hidden = NO;
+            [cell showToggleAccessory];
+            cell.toggleSwitch.on = en;
+            [cell.toggleSwitch addTarget:self action:@selector(enabledSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             return cell;
         }
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         if (indexPath.row == 1) {
-            cell.textLabel.text = MxLTxt(@"Длительность сессии", @"Session Duration");
-            cell.detailTextLabel.text = [NSString stringWithFormat:MxLTxt(@"%ld мин", @"%ld min"), (long)MxDebugLogGetDurationMinutes()];
+            [cell configureIconSymbol:@"clock.fill" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Длительность сессии", @"Session Duration");
+            [cell showLinkAccessoryWithText:[NSString stringWithFormat:MxLTxt(@"%ld мин", @"%ld min"), (long)MxDebugLogGetDurationMinutes()] expanded:NO showChevron:YES];
         } else if (indexPath.row == 2) {
-            cell.textLabel.text = MxLTxt(@"Уровень детализации", @"Log Level");
-            cell.detailTextLabel.text = MxDebugLogLevelName([self.cachedStats[@"level"] intValue]);
+            int32_t lvl = [self.cachedStats[@"level"] intValue];
+            UIColor *col = lvl == MxLogLevelError ? UIColor.systemRedColor : (lvl == MxLogLevelWarning ? UIColor.systemOrangeColor : (lvl == MxLogLevelInfo ? UIColor.systemBlueColor : UIColor.systemPurpleColor));
+            [cell configureIconSymbol:@"slider.horizontal.3" color:col size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Уровень детализации", @"Log Level");
+            [cell showLinkAccessoryWithText:MxDebugLogLevelName(lvl) expanded:NO showChevron:YES];
         } else {
             uint32_t mask = [self.cachedStats[@"categoryMask"] unsignedIntValue];
             NSInteger enabledCount = 0;
             for (NSNumber *b in mxAllCategoryBits()) {
                 if (mask & b.unsignedIntValue) enabledCount++;
             }
-            cell.textLabel.text = MxLTxt(@"Модули", @"Modules");
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld / %lu", (long)enabledCount, (unsigned long)mxAllCategoryBits().count];
+            [cell configureIconSymbol:@"square.grid.2x2.fill" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Модули", @"Modules");
+            [cell showLinkAccessoryWithText:[NSString stringWithFormat:@"%ld / %lu", (long)enabledCount, (unsigned long)mxAllCategoryBits().count] expanded:NO showChevron:YES];
         }
         return cell;
     }
 
     if (indexPath.section == MxDbgSecStats) {
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"dbgRow" forIndexPath:indexPath];
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         if (indexPath.row == 0) {
-            cell.textLabel.text = MxLTxt(@"Размер журнала", @"Log Size");
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ / %@",
+            [cell configureIconSymbol:@"internaldrive.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Размер журнала", @"Log Size");
+            [cell showValueAccessoryWithText:[NSString stringWithFormat:@"%@ / %@",
                 [self formatBytes:[self.cachedStats[@"diskBytes"] unsignedLongLongValue]],
-                [self formatBytes:[self.cachedStats[@"maxBytes"] unsignedLongLongValue]]];
+                [self formatBytes:[self.cachedStats[@"maxBytes"] unsignedLongLongValue]]] minWidth:0.0];
         } else if (indexPath.row == 1) {
-            cell.textLabel.text = MxLTxt(@"Событий (проп. / спам)", @"Events (drop / spam)");
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%lld (%lld / %lld)",
+            [cell configureIconSymbol:@"list.bullet" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Событий (проп. / спам)", @"Events (drop / spam)");
+            [cell showValueAccessoryWithText:[NSString stringWithFormat:@"%lld (%lld / %lld)",
                 [self.cachedStats[@"totalEvents"] longLongValue],
                 [self.cachedStats[@"droppedOverflow"] longLongValue],
-                [self.cachedStats[@"suppressedSpam"] longLongValue]];
+                [self.cachedStats[@"suppressedSpam"] longLongValue]] minWidth:0.0];
         } else {
-            cell.textLabel.text = MxLTxt(@"Последняя ошибка", @"Last Error");
-            cell.detailTextLabel.text = [self lastErrorString];
+            NSString *err = [self lastErrorString];
+            BOOL hasErr = err.length && ![err isEqualToString:@"none"] && ![err isEqualToString:MxLTxt(@"нет", @"none")];
+            [cell configureIconSymbol:@"exclamationmark.triangle.fill" color:(hasErr ? UIColor.systemRedColor : UIColor.systemGrayColor) size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Последняя ошибка", @"Last Error");
+            [cell showValueAccessoryWithText:err minWidth:0.0];
         }
         return cell;
     }
 
     if (indexPath.section == MxDbgSecActions) {
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"dbgRow" forIndexPath:indexPath];
         if (indexPath.row == 3) {
-            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-            cell.textLabel.text = MxLTxt(@"Приостановить обновление", @"Pause Live Updates");
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = self.isPaused;
-            [sw addTarget:self action:@selector(pauseSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
+            [cell configureIconSymbol:@"pause.circle.fill" color:UIColor.systemOrangeColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Приостановить обновление", @"Pause Live Updates");
+            [cell showToggleAccessory];
+            cell.toggleSwitch.on = self.isPaused;
+            [cell.toggleSwitch addTarget:self action:@selector(pauseSwitchChanged:) forControlEvents:UIControlEventValueChanged];
             return cell;
         }
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.accessoryType = (indexPath.row == 4) ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
         if (indexPath.row == 0) {
-            cell.textLabel.text = MxLTxt(@"Создать диагностический отчёт", @"Generate Diagnostic Report");
+            [cell configureIconSymbol:@"doc.text.fill" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Создать диагностический отчёт", @"Generate Diagnostic Report");
+            [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
         } else if (indexPath.row == 1) {
-            cell.textLabel.text = MxLTxt(@"Экспорт текущей сессии (TXT)", @"Export Current Session (TXT)");
+            [cell configureIconSymbol:@"square.and.arrow.up.fill" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Экспорт текущей сессии (TXT)", @"Export Current Session (TXT)");
+            [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
         } else if (indexPath.row == 2) {
-            cell.textLabel.text = MxLTxt(@"Экспорт всех журналов (TXT)", @"Export All Logs (TXT)");
+            [cell configureIconSymbol:@"archivebox.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Экспорт всех журналов (TXT)", @"Export All Logs (TXT)");
+            [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
         } else {
-            cell.textLabel.text = MxLTxt(@"Очистить журнал", @"Clear Log");
-            cell.textLabel.textColor = [UIColor systemRedColor];
+            [cell configureIconSymbol:@"trash.fill" color:UIColor.systemRedColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Очистить журнал", @"Clear Log");
+            cell.titleLabel.textColor = UIColor.systemRedColor;
+            [cell hideAllAccessories];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         }
         return cell;
     }

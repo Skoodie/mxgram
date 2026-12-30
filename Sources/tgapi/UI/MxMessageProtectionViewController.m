@@ -228,6 +228,7 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
     if (@available(iOS 15.0, *)) {
         self.tableView.sectionHeaderTopPadding = 6.0;
     }
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"protRow"];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reloadPolicy)
                                                  name:@"MxProtectionPolicyDidChange"
@@ -329,31 +330,47 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
         NSString *detail = edit ? MxPTxt(@"Сохраняет предыдущие версии текста в журнале.", @"Keeps earlier versions of the text in the log.")
                                 : MxPTxt(@"Сохраняет в журнале текст, который Mx успел получить до удаления.", @"Keeps text that Mx received before deletion.");
         if (!mxProtGlobalFlag(edit)) detail = [detail stringByAppendingString:MxPTxt(@" Сейчас выключено в общих настройках.", @" Currently off in general settings.")];
-        UITableViewCell *cell = mxProtCell(tableView, @"accountFeature", label, detail);
-        UISwitch *sw = [[UISwitch alloc] init];
-        sw.tag = indexPath.row;
-        sw.on = mxProtAccountFlag(MxProtectionGetAccountRule(self.accountId), edit);
-        sw.accessibilityLabel = label;
-        sw.accessibilityHint = detail;
-        [sw addTarget:self action:@selector(accountSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = sw;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
+        [cell configureIconSymbol:(edit ? @"pencil" : @"trash.fill")
+                            color:(edit ? UIColor.systemTealColor : UIColor.systemPinkColor)
+                             size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = label;
+        cell.subtitleLabel.text = detail;
+        cell.subtitleLabel.hidden = NO;
+        [cell showToggleAccessory];
+        cell.toggleSwitch.tag = indexPath.row;
+        cell.toggleSwitch.on = mxProtAccountFlag(MxProtectionGetAccountRule(self.accountId), edit);
+        cell.toggleSwitch.accessibilityLabel = label;
+        cell.toggleSwitch.accessibilityHint = detail;
+        [cell.toggleSwitch addTarget:self action:@selector(accountSwitchChanged:) forControlEvents:UIControlEventValueChanged];
         return cell;
     }
     if (indexPath.section == 1) {
         MxChatProtectionMode m = (MxChatProtectionMode)indexPath.row;
-        UITableViewCell *cell = mxProtCell(tableView, @"chatMode", mxProtChatModeLabel(m), nil);
-        cell.accessoryType = self.chatMode == m ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
+        NSString *sym = (m == MxChatProtectionModeSelected) ? @"star.fill"
+                      : (m == MxChatProtectionModeAllExcept) ? @"exclamationmark.shield.fill"
+                      : (m == MxChatProtectionModeOff) ? @"nosign" : @"checkmark.shield.fill";
+        UIColor *col = (m == MxChatProtectionModeSelected) ? UIColor.systemOrangeColor
+                     : (m == MxChatProtectionModeAllExcept) ? UIColor.systemIndigoColor
+                     : (m == MxChatProtectionModeOff) ? UIColor.systemGrayColor : UIColor.systemGreenColor;
+        [cell configureIconSymbol:sym color:col size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = mxProtChatModeLabel(m);
+        cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+        cell.subtitleLabel.hidden = YES;
+        [cell showCheckmarkAccessory:(self.chatMode == m)];
         return cell;
     }
 
     if (indexPath.row == 0) {
-        UITableViewCell *addCell = [tableView dequeueReusableCellWithIdentifier:@"addChat"];
-        if (!addCell) addCell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"addChat"];
-        addCell.imageView.image = [UIImage systemImageNamed:@"plus.circle.fill"];
-        addCell.imageView.tintColor = [UIColor systemBlueColor];
-        addCell.textLabel.text = MxPTxt(@"Добавить чат", @"Add Chat");
-        addCell.textLabel.textColor = [UIColor systemBlueColor];
+        MXSettingsRowCell *addCell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
+        [addCell configureIconSymbol:@"plus" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        addCell.titleLabel.text = MxPTxt(@"Добавить чат", @"Add Chat");
+        addCell.titleLabel.textColor = UIColor.systemBlueColor;
+        addCell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+        addCell.subtitleLabel.hidden = YES;
+        [addCell hideAllAccessories];
+        addCell.selectionStyle = UITableViewCellSelectionStyleDefault;
         return addCell;
     }
 
@@ -363,29 +380,27 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
     NSDictionary *entry = self.peerEntries[pIdx];
     int64_t pid = [entry[@"peerId"] longLongValue];
 
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"peerToggle"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"peerToggle"];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
+    MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
     if (!isEditRow) {
         NSString *ns = entry[@"ns"] ?: @"user";
         NSString *ptype = [ns isEqualToString:@"channel"] ? @"channel" : ([ns isEqualToString:@"group"] ? @"group" : @"private");
-        cell.textLabel.text = entry[@"name"];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(ptype), MxPTxt(@"Удалённые сообщения", @"Deleted messages")];
+        NSString *sym = [ptype isEqualToString:@"channel"] ? @"megaphone.fill"
+                      : ([ptype isEqualToString:@"group"] ? @"person.3.fill" : @"person.fill");
+        [cell configureIconSymbol:sym color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = entry[@"name"];
+        cell.subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(ptype), MxPTxt(@"Удалённые сообщения", @"Deleted messages")];
+        cell.subtitleLabel.hidden = NO;
     } else {
-        cell.textLabel.text = MxPTxt(@"История правок", @"Edit history");
-        cell.detailTextLabel.text = nil;
+        [cell configureIconSymbol:@"pencil" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = MxPTxt(@"История правок", @"Edit history");
+        cell.subtitleLabel.hidden = YES;
     }
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-
-    UISwitch *sw = [[UISwitch alloc] init];
-    sw.accessibilityLabel = [NSString stringWithFormat:@"%@ · %@", entry[@"name"], isEditRow ? MxPTxt(@"Правки", @"Edits") : MxPTxt(@"Удаления", @"Deletions")];
-    sw.on = isEditRow ? [entry[@"antiEdit"] boolValue] : [entry[@"antiDelete"] boolValue];
-    objc_setAssociatedObject(sw, kMxProtPeerIdKey, @(pid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(sw, kMxProtKindKey, isEditRow ? @"edit" : @"delete", OBJC_ASSOCIATION_COPY_NONATOMIC);
-    [sw addTarget:self action:@selector(peerSwitchChanged:) forControlEvents:UIControlEventValueChanged];
-    cell.accessoryView = sw;
+    [cell showToggleAccessory];
+    cell.toggleSwitch.accessibilityLabel = [NSString stringWithFormat:@"%@ · %@", entry[@"name"], isEditRow ? MxPTxt(@"Правки", @"Edits") : MxPTxt(@"Удаления", @"Deletions")];
+    cell.toggleSwitch.on = isEditRow ? [entry[@"antiEdit"] boolValue] : [entry[@"antiDelete"] boolValue];
+    objc_setAssociatedObject(cell.toggleSwitch, kMxProtPeerIdKey, @(pid), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cell.toggleSwitch, kMxProtKindKey, isEditRow ? @"edit" : @"delete", OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [cell.toggleSwitch addTarget:self action:@selector(peerSwitchChanged:) forControlEvents:UIControlEventValueChanged];
     return cell;
 }
 
@@ -457,6 +472,7 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
     if (@available(iOS 15.0, *)) {
         self.tableView.sectionHeaderTopPadding = 6.0;
     }
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"protMainRow"];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reloadDataFromPolicy)
                                                  name:@"MxProtectionPolicyDidChange"
@@ -526,12 +542,22 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
         NSArray *labels = @[MxPTxt(@"Все аккаунты", @"All accounts"), MxPTxt(@"Только выбранные аккаунты", @"Selected accounts only"), MxPTxt(@"Выключено", @"Off")];
-        UITableViewCell *cell = mxProtCell(tableView, @"protMode", labels[indexPath.row], nil);
-        cell.accessoryType = self.mode == indexPath.row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        NSArray *syms = @[@"person.2.fill", @"star.fill", @"nosign"];
+        NSArray *cols = @[UIColor.systemBlueColor, UIColor.systemOrangeColor, UIColor.systemGrayColor];
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protMainRow" forIndexPath:indexPath];
+        [cell configureIconSymbol:syms[indexPath.row] color:cols[indexPath.row] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = labels[indexPath.row];
+        cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+        cell.subtitleLabel.hidden = YES;
+        [cell showCheckmarkAccessory:(self.mode == indexPath.row)];
         return cell;
     }
     if (!self.accountIds.count) {
-        UITableViewCell *empty = mxProtCell(tableView, @"empty", MxPTxt(@"Аккаунты пока не найдены", @"No accounts found yet"), nil);
+        MXSettingsRowCell *empty = [tableView dequeueReusableCellWithIdentifier:@"protMainRow" forIndexPath:indexPath];
+        [empty configureIconSymbol:@"person.crop.circle" color:UIColor.systemGrayColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        empty.titleLabel.text = MxPTxt(@"Аккаунты пока не найдены", @"No accounts found yet");
+        empty.subtitleLabel.hidden = YES;
+        [empty hideAllAccessories];
         empty.selectionStyle = UITableViewCellSelectionStyleNone;
         return empty;
     }
@@ -539,10 +565,15 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
     BOOL current = aid == [TLParser confirmedActiveAccountId];
     NSString *name = mxProtDisplayNameForAccount(aid);
     if (current) name = [name stringByAppendingString:MxPTxt(@" · Текущий", @" · Current")];
-    UITableViewCell *cell = mxProtCell(tableView, @"account", name, mxProtSummary(MxProtectionGetAccountRule(aid)));
-    cell.imageView.image = [UIImage systemImageNamed:current ? @"person.crop.circle.fill" : @"person.crop.circle"];
-    cell.imageView.tintColor = current ? self.view.tintColor : UIColor.secondaryLabelColor;
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protMainRow" forIndexPath:indexPath];
+    [cell configureIconSymbol:(current ? @"person.crop.circle.fill" : @"person.crop.circle")
+                        color:(current ? UIColor.systemBlueColor : UIColor.systemGrayColor)
+                         size:28.0 cornerRadius:7.0 symbolSize:15.0];
+    cell.titleLabel.text = name;
+    cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+    cell.subtitleLabel.text = mxProtSummary(MxProtectionGetAccountRule(aid));
+    cell.subtitleLabel.hidden = NO;
+    [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     return cell;
 }
 

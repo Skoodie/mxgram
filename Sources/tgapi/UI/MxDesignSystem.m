@@ -343,6 +343,40 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     self.backgroundColor = [MXSettingsStyle cardBackgroundColor];
 }
 
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.currentSymbol = nil;
+    self.currentColor = nil;
+    self.currentIconSize = 26.0;
+    self.currentCornerRadius = 6.5;
+    self.currentSymbolSize = 14.0;
+    self.iconView.image = nil;
+    self.iconView.hidden = NO;
+    self.iconSlotWidth.constant = [MXSettingsStyle iconSlotWidth];
+    self.iconWidth.constant = [MXSettingsStyle iconSizeRegular];
+    self.iconHeight.constant = [MXSettingsStyle iconSizeRegular];
+    self.titleLabel.text = nil;
+    self.titleLabel.textColor = UIColor.labelColor;
+    self.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightRegular]];
+    self.subtitleLabel.text = nil;
+    self.subtitleLabel.textColor = UIColor.secondaryLabelColor;
+    self.subtitleLabel.hidden = YES;
+    self.counterLabel.text = nil;
+    self.counterLabel.hidden = YES;
+    self.counterMinWidthConstraint.constant = 0.0;
+    self.chevronView.transform = CGAffineTransformIdentity;
+    self.chevronView.hidden = NO;
+    self.checkmarkView.hidden = YES;
+    [self.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
+    self.toggleSwitch.on = NO;
+    self.toggleSwitch.enabled = YES;
+    self.toggleSwitch.hidden = YES;
+    self.linkStack.hidden = YES;
+    self.separatorInset = [MXSettingsStyle separatorInset];
+    self.selectionStyle = UITableViewCellSelectionStyleDefault;
+    [self applyStandardCardBackground];
+}
+
 - (void)configureIconSymbol:(NSString *)symbol
                       color:(UIColor *)color
                        size:(CGFloat)size

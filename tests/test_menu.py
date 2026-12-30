@@ -34,7 +34,7 @@ class MenuTests(unittest.TestCase):
         self.assertNotIn("initWithCustomView:", button)
         self.assertNotIn("[self.tableView beginUpdates]", source)
         cache = source.split('TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");', 1)[1].split("} else if (tRow == 3)", 1)[0]
-        self.assertIn("cell.accessoryView = slot", cache)
+        self.assertIn("showValueAccessoryWithText:(self.cacheSize ?: @\"…\") minWidth:74.0", cache)
         self.assertNotIn("sizeToFit", cache)
         self.assertNotIn("UIActivityIndicatorView", cache)
 
