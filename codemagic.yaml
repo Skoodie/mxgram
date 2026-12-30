@@ -71,6 +71,6 @@ workflows:
             --configurationPath=build-system/template_minimal_development_configuration.json \
             --xcodeManagedCodesigning --disableProvisioningProfiles \
             --configuration=debug_sim_arm64 --buildNumber=100001 \
-            --target=//Telegram/NotificationService:NotificationServiceExtensionLib 2>&1 | tee "$CM_BUILD_DIR/probe/compiler.txt"
+            --target=//Telegram/NotificationService:NotificationServiceTests 2>&1 | tee "$CM_BUILD_DIR/probe/compiler.txt"
     artifacts:
       - probe/compiler.txt
