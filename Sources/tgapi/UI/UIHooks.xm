@@ -1252,7 +1252,22 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         return;
     }
     UIWindow *window = mxActiveKeyWindow();
-    if (!window) return;
+    if (!window) {
+        MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
+        return;
+    }
+    NSNumber *expectedAccNum = info[@"accountId"];
+    if (expectedAccNum && expectedAccNum.longLongValue > 0) {
+        int64_t activeAcc = [TLParser confirmedActiveAccountId];
+        if (activeAcc > 0 && activeAcc != expectedAccNum.longLongValue) {
+            MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
+            return;
+        }
+    }
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MxDeleteBanner"]) {
+        MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
+        return;
+    }
 
     UIView *old = [window viewWithTag:998877];
     if (old) [old removeFromSuperview];
@@ -1261,14 +1276,12 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     NSString *text = info[@"text"] ?: @"";
     int64_t peerId = [info[@"peer"] longLongValue];
     NSString *username = info[@"username"] ?: @"";
+    BOOL isDeferred = [info[@"deferred"] boolValue];
 
+    MX_LOG_DEBUG(MxLogCatUI, "BannerRequested");
     MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
     banner.tag = 998877;
     banner.peerId = peerId;
-    MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
-    if ([info[@"deferred"] boolValue]) {
-        MX_LOG_DEBUG(MxLogCatUI, "DeferredBannerDisplayed");
-    }
     banner.username = username;
     banner.layer.cornerRadius = 16;
     banner.layer.masksToBounds = YES;
@@ -1327,6 +1340,17 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     [banner addGestureRecognizer:swipeRight];
 
     [window addSubview:banner];
+    if (banner.superview == window) {
+        MX_LOG_DEBUG(MxLogCatUI, "BannerAttached");
+        MX_LOG_DEBUG(MxLogCatUI, "BannerDisplayed");
+        MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
+        if (isDeferred) {
+            MX_LOG_DEBUG(MxLogCatUI, "DeferredBannerDisplayed");
+        }
+    } else {
+        MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
+        return;
+    }
     [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
         banner.alpha = 1.0;
         banner.transform = CGAffineTransformIdentity;

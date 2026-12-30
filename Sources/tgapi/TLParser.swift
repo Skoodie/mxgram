@@ -321,7 +321,8 @@ class TLParser: NSObject {
             let snapshot = _pendingDeletions
             pendingDeletionLock.unlock()
 
-            let knownCount = MxProtectionKnownAccountIds().count
+            let mappedDistinctCount = accountMapQueue.sync { Set(_accountRecordToUserId.values).count }
+            let knownCount = max(MxProtectionKnownAccountIds().count, mappedDistinctCount)
             let now = Date().timeIntervalSince1970
             var doneSeqs = Set<UInt64>()
             var toRecord: [(item: PendingDeletionItem, owner: Int64, peer: Int64)] = []
