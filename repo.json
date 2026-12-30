@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.53",
-      "versionDate": "2026-12-30T01:44:33+01:00",
-      "versionDescription": "Swiftgram 13.5.1 · Mx mx53 (test13) · 3222258\nПри запуске и открытии настроек Mx ищет активный аккаунт на видимом экране. Пока аккаунт не определён, журнал показывает пояснение. Записи обновляются при поступлении данных.\nДля подтверждённых удалений из уведомлений добавлен баннер после запуска. Пустое уведомление без признака удаления не создаёт запись. Улучшена диагностика без записи текста сообщений.\nТестовая версия. Если Swiftgram уже убрал сообщение из ленты, его восстановление в чате не гарантируется.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx53-test13/Swiftgram-13.5.1-Mx-test13.ipa",
-      "size": 95214050,
+      "version": "13.5.1.55",
+      "versionDate": "2026-12-30T03:28:19+01:00",
+      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx55.\n— Включает mx54: последовательная очередь PendingDeletionQueue без deadlock, seq/epoch, DeleteRecordResult, точная диагностика баннера.\n— Строгая изоляция аккаунтов при холодном запуске.\n— Диагностический хук NSE removeDeliveredNotificationsWithIdentifiers (nse_delivered_removed) для проверки MESSAGE_DELETED на iPhone.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx55-test15/Swiftgram-13.5.1-Mx-test15.ipa",
+      "size": 95225812,
       "versions": [
+        {
+          "version": "13.5.1.55",
+          "date": "2026-12-30T03:28:19+01:00",
+          "localizedDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx55.\n— Включает mx54: последовательная очередь PendingDeletionQueue без deadlock, seq/epoch, DeleteRecordResult, точная диагностика баннера.\n— Строгая изоляция аккаунтов при холодном запуске.\n— Диагностический хук NSE removeDeliveredNotificationsWithIdentifiers (nse_delivered_removed) для проверки MESSAGE_DELETED на iPhone.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx55-test15/Swiftgram-13.5.1-Mx-test15.ipa",
+          "size": 95225812
+        },
         {
           "version": "13.5.1.53",
           "date": "2026-12-30T01:44:33+01:00",
