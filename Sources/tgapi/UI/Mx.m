@@ -110,6 +110,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)showLocationSelectorEnablingAfterSelection:(BOOL)enableAfterSelection;
 - (void)showDebugLogScreen;
 + (NSArray<NSString *> *)ghostSubFeatureKeys;
+- (void)markPendingChanges;
+- (BOOL)anyGhostSubFeatureEnabled;
+- (void)presentApplyFrom:(UIViewController *)presenter;
 @end
 
 @interface MxSearchableLogViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
@@ -634,6 +637,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 @end
 
 #include "MxMenu.inc"
+#include "MxGhostPanel.inc"
 
 @implementation Mx
 - (void)closeMenu { [self dismissViewControllerAnimated:YES completion:nil]; }
@@ -686,6 +690,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)openMenuRoute:(NSInteger)route title:(NSString *)title {
   MxHapticLight();
   switch (route) {
+    case GHOST_MODE: {
+      MXGhostPanel *panel = [MXGhostPanel new];
+      panel.host = self;
+      panel.title = title;
+      self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      [self.navigationController pushViewController:panel animated:YES];
+      return;
+    }
     case MXProtection:
       [self.navigationController pushViewController:[MxMessageProtectionViewController new] animated:YES];
       return;
@@ -1428,7 +1440,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   }
 }
 
-- (void)applyChanges {
+- (void)applyChanges { [self presentApplyFrom:self]; }
+
+- (void)presentApplyFrom:(UIViewController *)presenter {
   UIAlertController *alert =
       [UIAlertController alertControllerWithTitle:TGLoc(@"APPLY")
                                           message:TGLoc(@"APPLY_CHANGES")
@@ -1454,7 +1468,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                style:UIAlertActionStyleCancel
                              handler:nil];
   [alert addAction:cancelAction];
-  [self presentViewController:alert animated:YES completion:nil];
+  [presenter presentViewController:alert animated:YES completion:nil];
 }
 
 - (UIColor *)dynamicColorBW {

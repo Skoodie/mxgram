@@ -206,6 +206,7 @@ NSArray<NSString *> *mxResettableSettingKeys(void) {
         // while never being exported and never deleting message/profile logs or migration flags.
         [arr addObject:kBackgroundNotificationCache];
         [arr addObject:kGhostExceptions];
+        [arr addObject:@"MxGhostCustomSelection"];
         [arr addObject:kSkipDeletedPeers];
         keys = [arr copy];
     });
