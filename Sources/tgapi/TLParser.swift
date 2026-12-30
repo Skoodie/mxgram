@@ -3707,118 +3707,224 @@ class TLParser: NSObject {
     private static let profileLogQueue = DispatchQueue(label: "com.mx.profileLog")
     private static let kProfileSnapshotsKey = "MxProfileSnapshots"
     private static let kProfileChangesKey = "MxProfileChanges"
+    private static var _profileCacheLoaded = false
+    private static var _profileSnapshotsCache: [String: [String: String]] = [:]
+    private static var _profileChangesCache: [[String: Any]] = []
 
-    private static func extractPhotoId(_ photo: Api.UserProfilePhoto?) -> String {
-        guard let photo = photo else { return "" }
-        if case let .userProfilePhoto(data) = photo {
+    private static func ensureProfileCacheLocked() {
+        guard !_profileCacheLoaded else { return }
+        let defaults = UserDefaults.standard
+        _profileSnapshotsCache = (defaults.dictionary(forKey: kProfileSnapshotsKey) as? [String: [String: String]]) ?? [:]
+        _profileChangesCache = (defaults.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+        _profileCacheLoaded = true
+    }
+
+    // Returns nil when photo field is absent (unknown), "" when explicitly empty/removed,
+    // or the stringified photoId when present.
+    private static func extractPhotoId(_ photo: Api.UserProfilePhoto?) -> String? {
+        guard let photo = photo else { return nil }
+        switch photo {
+        case let .userProfilePhoto(data):
             return "\(data.photoId)"
+        case .userProfilePhotoEmpty:
+            return ""
         }
-        return ""
     }
 
     private static func recordProfileChanges(in users: [Api.User]) {
-        var entries: [(id: Int64, name: String, username: String, photoId: String)] = []
+        let ownAcc = confirmedActiveAccountId()
+        guard ownAcc > 0 else { return }
+
+        struct ParsedProfile {
+            let id: Int64
+            let name: String?
+            let username: String?
+            let hasExplicitUsernameField: Bool
+            let photoId: String?
+        }
+
+        var entries: [ParsedProfile] = []
         for user in users {
             guard case let .user(data) = user else { continue }
-            let name = [data.firstName, data.lastName]
-                .compactMap { $0 }
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
-            var username = ""
-            if let u = data.username, !u.isEmpty {
+            let flags = Int(data.flags)
+            // Skip `min` (bit 25) partial objects and `deleted` (bit 11) placeholders
+            // so incomplete payloads never trigger false username/photo changes.
+            if (flags & (1 << 25)) != 0 || (flags & (1 << 11)) != 0 {
+                continue
+            }
+            let hasName = (data.firstName != nil || data.lastName != nil)
+            let name: String? = hasName
+                ? [data.firstName, data.lastName]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                : nil
+
+            var username: String? = nil
+            var hasExplicitUsername = false
+            if let u = data.username {
                 username = u
+                hasExplicitUsername = true
             } else if let extra = data.usernames {
+                hasExplicitUsername = true
+                username = ""
                 for case let .username(entry) in extra where !entry.username.isEmpty {
                     username = entry.username
                     break
                 }
             }
             let photoId = extractPhotoId(data.photo)
-            entries.append((data.id, name, username, photoId))
+            guard name != nil || hasExplicitUsername || photoId != nil else { continue }
+            entries.append(ParsedProfile(
+                id: data.id,
+                name: name,
+                username: username,
+                hasExplicitUsernameField: hasExplicitUsername,
+                photoId: photoId
+            ))
         }
         guard !entries.isEmpty else { return }
 
         profileLogQueue.async {
-            let defaults = UserDefaults.standard
-            var snapshots = (defaults.dictionary(forKey: kProfileSnapshotsKey) as? [String: [String: String]]) ?? [:]
-            var changes = (defaults.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
+            ensureProfileCacheLocked()
             var snapshotsDirty = false
             var changesDirty = false
             let now = Date().timeIntervalSince1970
+            let nowStr = String(format: "%.0f", now)
 
             for item in entries {
-                let key = "\(item.id)"
-                let current: [String: String] = [
-                    "name": item.name,
-                    "username": item.username,
-                    "photoId": item.photoId
-                ]
-                if let prev = snapshots[key] {
-                    let oldName = prev["name"] ?? ""
-                    let oldUser = prev["username"] ?? ""
-                    let oldPhoto = prev["photoId"] ?? ""
+                let key = "\(ownAcc):\(item.id)"
+                if var prev = _profileSnapshotsCache[key] {
+                    let oldName = prev["name"]
+                    let oldUser = prev["username"]
+                    let oldPhoto = prev["photoId"]
                     var diffs = [String]()
-                    if oldName != item.name {
-                        let lbl = isRu ? "Имя" : "Name"
-                        diffs.append("\(lbl): \(oldName.isEmpty ? "—" : oldName) → \(item.name.isEmpty ? "—" : item.name)")
-                    }
-                    if oldUser != item.username {
-                        let o = oldUser.isEmpty ? "—" : "@\(oldUser)"
-                        let n = item.username.isEmpty ? "—" : "@\(item.username)"
-                        let lbl = isRu ? "Юзернейм" : "Username"
-                        diffs.append("\(lbl): \(o) → \(n)")
-                    }
-                    if oldPhoto != item.photoId {
-                        diffs.append(item.photoId.isEmpty
-                            ? (isRu ? "Фото профиля удалено" : "Profile photo removed")
-                            : (isRu ? "Новое фото профиля" : "New profile photo"))
-                    }
-                    if !diffs.isEmpty {
-                        let ownAcc = confirmedActiveAccountId()
-                        var entry: [String: Any] = [
-                            "id": item.id,
-                            "name": item.name.isEmpty ? key : item.name,
-                            "username": item.username,
-                            "detail": diffs.joined(separator: "\n"),
-                            "ts": now
-                        ]
-                        if ownAcc > 0 {
-                            entry["accountId"] = ownAcc
+                    var updated = false
+
+                    if let newName = item.name {
+                        if let oN = oldName, oN != newName, !oN.isEmpty || !newName.isEmpty {
+                            if isRu {
+                                diffs.append("Изменил имя: \(oN.isEmpty ? "—" : oN) → \(newName.isEmpty ? "—" : newName)")
+                            } else {
+                                diffs.append("Changed name: \(oN.isEmpty ? "—" : oN) → \(newName.isEmpty ? "—" : newName)")
+                            }
+                            updated = true
                         }
-                        changes.insert(entry, at: 0)
-                        changesDirty = true
-                        snapshots[key] = current
-                        snapshotsDirty = true
+                        if prev["name"] != newName {
+                            prev["name"] = newName
+                            snapshotsDirty = true
+                        }
+                    }
+
+                    if item.hasExplicitUsernameField, let newUser = item.username {
+                        if let oU = oldUser, oU != newUser {
+                            if oU.isEmpty && !newUser.isEmpty {
+                                diffs.append(isRu
+                                    ? "Установил имя пользователя: @\(newUser)"
+                                    : "Set username: @\(newUser)")
+                            } else if !oU.isEmpty && newUser.isEmpty {
+                                diffs.append(isRu
+                                    ? "Удалил имя пользователя: @\(oU)"
+                                    : "Removed username: @\(oU)")
+                            } else {
+                                diffs.append(isRu
+                                    ? "Изменил имя пользователя: @\(oU) → @\(newUser)"
+                                    : "Changed username: @\(oU) → @\(newUser)")
+                            }
+                            updated = true
+                        }
+                        if prev["username"] != newUser {
+                            prev["username"] = newUser
+                            snapshotsDirty = true
+                        }
+                    }
+
+                    if let newPhoto = item.photoId {
+                        if let oP = oldPhoto, oP != newPhoto {
+                            if newPhoto.isEmpty {
+                                diffs.append(isRu ? "Удалил фотографию профиля" : "Removed profile photo")
+                            } else {
+                                diffs.append(isRu ? "Обновил фотографию профиля" : "Updated profile photo")
+                            }
+                            updated = true
+                        }
+                        if prev["photoId"] != newPhoto {
+                            prev["photoId"] = newPhoto
+                            snapshotsDirty = true
+                        }
+                    }
+
+                    prev["ts"] = nowStr
+                    _profileSnapshotsCache[key] = prev
+
+                    if updated && !diffs.isEmpty {
+                        let detail = diffs.joined(separator: "\n")
+                        // Dedup identical consecutive change for same (account, user) within 60s
+                        let isDup = _profileChangesCache.prefix(20).contains { ex in
+                            let exAcc = (ex["accountId"] as? NSNumber)?.int64Value ?? 0
+                            let exId = (ex["id"] as? NSNumber)?.int64Value ?? 0
+                            let exDet = (ex["detail"] as? String) ?? ""
+                            let exTs = (ex["ts"] as? NSNumber)?.doubleValue ?? 0
+                            return exAcc == ownAcc && exId == item.id && exDet == detail && (now - exTs) < 60.0
+                        }
+                        if !isDup {
+                            let dispName = prev["name"] ?? ""
+                            let dispUser = prev["username"] ?? ""
+                            _profileChangesCache.insert([
+                                "accountId": ownAcc,
+                                "id": item.id,
+                                "name": dispName.isEmpty ? "\(item.id)" : dispName,
+                                "username": dispUser,
+                                "detail": detail,
+                                "ts": now
+                            ], at: 0)
+                            changesDirty = true
+                        }
                     }
                 } else {
-                    snapshots[key] = current
+                    var initial: [String: String] = ["ts": nowStr]
+                    if let n = item.name { initial["name"] = n }
+                    if item.hasExplicitUsernameField, let u = item.username { initial["username"] = u }
+                    if let p = item.photoId { initial["photoId"] = p }
+                    _profileSnapshotsCache[key] = initial
                     snapshotsDirty = true
                 }
             }
 
+            let defaults = UserDefaults.standard
             if snapshotsDirty {
-                if snapshots.count > 500 {
-                    let keep = Array(snapshots.keys.prefix(400))
+                if _profileSnapshotsCache.count > 500 {
+                    // Deterministic oldest-first eviction (never random Dictionary.keys order!)
+                    let sorted = _profileSnapshotsCache.sorted {
+                        (Double($0.value["ts"] ?? "0") ?? 0) > (Double($1.value["ts"] ?? "0") ?? 0)
+                    }
                     var trimmed = [String: [String: String]]()
-                    for k in keep { trimmed[k] = snapshots[k] }
-                    snapshots = trimmed
+                    trimmed.reserveCapacity(400)
+                    for (k, v) in sorted.prefix(400) { trimmed[k] = v }
+                    _profileSnapshotsCache = trimmed
                 }
-                defaults.set(snapshots, forKey: kProfileSnapshotsKey)
+                defaults.set(_profileSnapshotsCache, forKey: kProfileSnapshotsKey)
             }
             if changesDirty {
-                if changes.count > 300 {
-                    changes = Array(changes.prefix(300))
+                if _profileChangesCache.count > 300 {
+                    _profileChangesCache = Array(_profileChangesCache.prefix(300))
                 }
-                defaults.set(changes, forKey: kProfileChangesKey)
+                defaults.set(_profileChangesCache, forKey: kProfileChangesKey)
             }
         }
     }
 
     @objc static func profileChanges(forPeerId peerId: NSNumber) -> [[String: Any]] {
         let target = peerId.int64Value
+        let ownId = confirmedActiveAccountId()
+        guard ownId > 0 else { return [] }
         return profileLogQueue.sync {
-            let changes = (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
-            return changes.filter { ($0["id"] as? NSNumber)?.int64Value == target }
+            ensureProfileCacheLocked()
+            return _profileChangesCache.filter {
+                let acc = ($0["accountId"] as? NSNumber)?.int64Value ?? 0
+                let pid = ($0["id"] as? NSNumber)?.int64Value ?? 0
+                return acc == ownId && pid == target
+            }
         }
     }
 
@@ -3830,8 +3936,8 @@ class TLParser: NSObject {
     @objc static func profileChanges(forAccountId accountId: Int64) -> [[String: Any]] {
         guard accountId > 0 else { return [] }
         return profileLogQueue.sync {
-            let changes = (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
-            return changes.filter { entry in
+            ensureProfileCacheLocked()
+            return _profileChangesCache.filter { entry in
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
                 return acc == accountId
             }
@@ -3850,12 +3956,12 @@ class TLParser: NSObject {
     @objc static func clearProfileChanges(forAccountId accountId: Int64) {
         guard accountId > 0 else { return }
         profileLogQueue.async {
-            let changes = (UserDefaults.standard.array(forKey: kProfileChangesKey) as? [[String: Any]]) ?? []
-            let kept = changes.filter { entry in
+            ensureProfileCacheLocked()
+            _profileChangesCache = _profileChangesCache.filter { entry in
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
                 return acc != accountId
             }
-            UserDefaults.standard.set(kept, forKey: kProfileChangesKey)
+            UserDefaults.standard.set(_profileChangesCache, forKey: kProfileChangesKey)
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
         }
     }
