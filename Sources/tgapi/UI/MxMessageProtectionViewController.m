@@ -548,13 +548,14 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
         return empty;
     }
     int64_t aid = self.accountIds[indexPath.row].longLongValue;
-    BOOL current = aid == [TLParser confirmedActiveAccountId];
+    BOOL current = aid > 0 && aid == [TLParser confirmedActiveAccountId];
     NSString *name = mxProtDisplayNameForAccount(aid);
-    if (current) name = [name stringByAppendingString:MxPTxt(@" · Текущий", @" · Current")];
     MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protMainRow" forIndexPath:indexPath];
     [cell configureIconSymbol:(current ? @"person.crop.circle.fill" : @"person.crop.circle")
                         color:(current ? UIColor.systemBlueColor : UIColor.systemGrayColor)
                          size:28.0 cornerRadius:7.0 symbolSize:15.0];
+    [cell setCurrentAccountIndicatorVisible:current];
+    cell.accessibilityValue = current ? MxPTxt(@"Текущий аккаунт", @"Current account") : nil;
     cell.titleLabel.text = name;
     cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
     cell.subtitleLabel.text = mxProtSummary(MxProtectionGetAccountRule(aid));

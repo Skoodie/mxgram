@@ -208,6 +208,15 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
 
 // MARK: - MXSettingsRowCell
 
+@interface MXSettingsRowCell ()
+@property(nonatomic, copy) NSArray<NSLayoutConstraint *> *activeAccessoryConstraints;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *toggleConstraints;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *linkConstraints;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *checkmarkConstraints;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *emptyAccessoryConstraints;
+@property(nonatomic, strong) UIView *currentAccountDot;
+@end
+
 @implementation MXSettingsRowCell
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
@@ -245,19 +254,19 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     _textStack.translatesAutoresizingMaskIntoConstraints = NO;
     _textStack.axis = UILayoutConstraintAxisVertical;
     _textStack.spacing = 2.0;
-    _textStack.alignment = UIStackViewAlignmentLeading;
+    _textStack.alignment = UIStackViewAlignmentFill;
     [self.contentView addSubview:_textStack];
 
     _trailingContainer = [UIView new];
     _trailingContainer.translatesAutoresizingMaskIntoConstraints = NO;
-    [_trailingContainer setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [_trailingContainer setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [self.contentView addSubview:_trailingContainer];
 
     _toggleSwitch = [UISwitch new];
     _toggleSwitch.translatesAutoresizingMaskIntoConstraints = NO;
     _toggleSwitch.hidden = YES;
     [_trailingContainer addSubview:_toggleSwitch];
+    [_toggleSwitch setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_toggleSwitch setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
     _counterLabel = [UILabel new];
     _counterLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular]];
@@ -316,27 +325,64 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
         [_textStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
         _topPadConstraint,
         _bottomPadConstraint,
-        [_textStack.trailingAnchor constraintLessThanOrEqualToAnchor:_trailingContainer.leadingAnchor constant:-10.0],
+        [_textStack.trailingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor constant:-10.0],
 
         [_trailingContainer.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
         [_trailingContainer.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
 
-        [_toggleSwitch.leadingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor],
-        [_toggleSwitch.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
-        [_toggleSwitch.topAnchor constraintEqualToAnchor:_trailingContainer.topAnchor],
-        [_toggleSwitch.bottomAnchor constraintEqualToAnchor:_trailingContainer.bottomAnchor],
+    ]];
 
-        [_linkStack.leadingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor],
-        [_linkStack.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
-        [_linkStack.topAnchor constraintEqualToAnchor:_trailingContainer.topAnchor],
-        [_linkStack.bottomAnchor constraintEqualToAnchor:_trailingContainer.bottomAnchor],
-
-        [_checkmarkView.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
-        [_checkmarkView.centerYAnchor constraintEqualToAnchor:_trailingContainer.centerYAnchor],
+    // Hidden views still participate in Auto Layout. Only the visible
+    // accessory may determine the container's width and height.
+    _toggleConstraints = [self constraintsForAccessory:_toggleSwitch];
+    _linkConstraints = [self constraintsForAccessory:_linkStack];
+    _checkmarkConstraints = [[self constraintsForAccessory:_checkmarkView] arrayByAddingObjectsFromArray:@[
         [_checkmarkView.widthAnchor constraintEqualToConstant:20.0],
         [_checkmarkView.heightAnchor constraintEqualToConstant:20.0],
     ]];
+    _emptyAccessoryConstraints = @[
+        [_trailingContainer.widthAnchor constraintEqualToConstant:0.0],
+        [_trailingContainer.heightAnchor constraintEqualToConstant:0.0],
+    ];
+    [self hideAllAccessories];
     return self;
+}
+
+- (NSArray<NSLayoutConstraint *> *)constraintsForAccessory:(UIView *)view {
+    return @[
+        [view.leadingAnchor constraintEqualToAnchor:self.trailingContainer.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:self.trailingContainer.trailingAnchor],
+        [view.topAnchor constraintEqualToAnchor:self.trailingContainer.topAnchor],
+        [view.bottomAnchor constraintEqualToAnchor:self.trailingContainer.bottomAnchor],
+    ];
+}
+
+- (void)activateAccessoryConstraints:(NSArray<NSLayoutConstraint *> *)constraints {
+    if (self.activeAccessoryConstraints == constraints) return;
+    if (self.activeAccessoryConstraints) {
+        [NSLayoutConstraint deactivateConstraints:self.activeAccessoryConstraints];
+    }
+    self.activeAccessoryConstraints = constraints;
+    [NSLayoutConstraint activateConstraints:constraints];
+}
+
+- (void)setCurrentAccountIndicatorVisible:(BOOL)visible {
+    if (visible && !self.currentAccountDot) {
+        UIView *dot = [UIView new];
+        dot.translatesAutoresizingMaskIntoConstraints = NO;
+        dot.backgroundColor = UIColor.systemGreenColor;
+        dot.layer.cornerRadius = 4.5;
+        dot.userInteractionEnabled = NO;
+        [self.iconSlot addSubview:dot];
+        [NSLayoutConstraint activateConstraints:@[
+            [dot.trailingAnchor constraintEqualToAnchor:self.iconView.trailingAnchor],
+            [dot.bottomAnchor constraintEqualToAnchor:self.iconView.bottomAnchor],
+            [dot.widthAnchor constraintEqualToConstant:9.0],
+            [dot.heightAnchor constraintEqualToConstant:9.0],
+        ]];
+        self.currentAccountDot = dot;
+    }
+    self.currentAccountDot.hidden = !visible;
 }
 
 - (void)applyStandardCardBackground {
@@ -370,8 +416,9 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     [self.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
     self.toggleSwitch.on = NO;
     self.toggleSwitch.enabled = YES;
-    self.toggleSwitch.hidden = YES;
-    self.linkStack.hidden = YES;
+    [self hideAllAccessories];
+    [self setCurrentAccountIndicatorVisible:NO];
+    self.accessibilityValue = nil;
     self.separatorInset = [MXSettingsStyle separatorInset];
     self.selectionStyle = UITableViewCellSelectionStyleDefault;
     [self applyStandardCardBackground];
@@ -403,17 +450,20 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     self.linkStack.hidden = YES;
     self.checkmarkView.hidden = YES;
     self.counterMinWidthConstraint.constant = 0.0;
+    [self activateAccessoryConstraints:self.emptyAccessoryConstraints];
 }
 
 - (void)showToggleAccessory {
     [self hideAllAccessories];
     self.toggleSwitch.hidden = NO;
+    [self activateAccessoryConstraints:self.toggleConstraints];
     self.selectionStyle = UITableViewCellSelectionStyleNone;
 }
 
 - (void)showLinkAccessoryWithText:(NSString *)text expanded:(BOOL)expanded showChevron:(BOOL)showChevron {
     [self hideAllAccessories];
     self.linkStack.hidden = NO;
+    [self activateAccessoryConstraints:self.linkConstraints];
     self.counterLabel.text = text ?: @"";
     self.counterLabel.hidden = (text.length == 0);
     self.chevronView.hidden = !showChevron;
@@ -424,12 +474,14 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
 - (void)showCheckmarkAccessory:(BOOL)selected {
     [self hideAllAccessories];
     self.checkmarkView.hidden = !selected;
+    if (selected) [self activateAccessoryConstraints:self.checkmarkConstraints];
     self.selectionStyle = UITableViewCellSelectionStyleDefault;
 }
 
 - (void)showValueAccessoryWithText:(NSString *)text minWidth:(CGFloat)minWidth {
     [self hideAllAccessories];
     self.linkStack.hidden = NO;
+    [self activateAccessoryConstraints:self.linkConstraints];
     self.counterLabel.text = text ?: @"";
     self.counterLabel.hidden = NO;
     self.counterMinWidthConstraint.constant = minWidth;

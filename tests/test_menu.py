@@ -40,8 +40,15 @@ class MenuTests(unittest.TestCase):
 
     def test_journal_reuse_and_filters(self):
         card = (ui / "MxJournalCard.inc").read_text(encoding="utf-8")
-        self.assertIn("self.beforeText.hidden = self.nowLabel.hidden = !edits", card)
+        self.assertIn("self.beforeText.hidden = !edits || !expanded", card)
         self.assertIn('self.beforeText.text = entry[@"oldText"]', card)
         self.assertIn("self.typeControl.hidden = isProfiles", source)
-        self.assertIn("self.filteredItems[indexPath.row]", source)
+        self.assertEqual(source.count("[self journalEntryAtIndexPath:indexPath]"), 3)
+        self.assertEqual(source.count('@"journalDate": dt'), 3)
+        self.assertIn("[calendar startOfDayForDate:date]", source)
+        self.assertIn("selector:@selector(didChangeAccount:)", source)
+        self.assertIn("account == [TLParser confirmedActiveAccountId]", source)
+        self.assertIn("self.journalSections = @[]", source)
+        self.assertIn("self.expandedEdit = nil", source)
+        self.assertIn("@selector(resetJournalFilters)", source)
         self.assertIn("self.metadata.hidden = !info.count", card)

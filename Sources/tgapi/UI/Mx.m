@@ -101,7 +101,16 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) UITableView *tableView;
 @property(nonatomic, strong) UISearchBar *searchBar;
 @property(nonatomic, strong) UISegmentedControl *sourceControl;
-@property(nonatomic, strong) UISegmentedControl *typeControl;
+@property(nonatomic, strong) UIButton *typeControl;
+@property(nonatomic, strong) UILabel *journalAccountLabel;
+@property(nonatomic, strong) UIView *journalAccountDot;
+@property(nonatomic, strong) UIStackView *journalAccountCard;
+@property(nonatomic) NSInteger journalType;
+@property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *journalSections;
+@property(nonatomic, copy) NSArray<NSString *> *journalSectionTitles;
+@property(nonatomic, copy) NSDictionary *expandedEdit;
+- (void)layoutJournalHeader;
+- (void)applyLogFilter;
 @end
 
 static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
@@ -151,58 +160,56 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   lp.minimumPressDuration = 0.45;
   [self.tableView addGestureRecognizer:lp];
 
-  CGFloat w = self.view.bounds.size.width;
-  if (w <= 0) {
-    w = self.view.window.bounds.size.width;
-  }
-  if (w <= 0 && self.view.window.windowScene) {
-    w = self.view.window.windowScene.screen.bounds.size.width;
-  }
-  if (w <= 0) w = 390.0;
-  CGFloat headerH = self.unifiedMode ? 136.0 : (self.showTypeFilter ? 96.0 : 56.0);
-  UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, headerH)];
-  searchWrap.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-  CGFloat y = 4.0;
-
+  UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 1)];
   if (self.unifiedMode) {
+    UIView *dot = [UIView new];
+    dot.backgroundColor = UIColor.systemGreenColor;
+    dot.layer.cornerRadius = 4;
+    [dot.widthAnchor constraintEqualToConstant:8].active = YES;
+    [dot.heightAnchor constraintEqualToConstant:8].active = YES;
+    self.journalAccountDot = dot;
+    self.journalAccountLabel = [UILabel new];
+    self.journalAccountLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    self.journalAccountLabel.adjustsFontForContentSizeCategory = YES;
+    self.journalAccountLabel.numberOfLines = 0;
+    self.journalAccountCard = [[UIStackView alloc] initWithArrangedSubviews:@[dot, self.journalAccountLabel]];
+    self.journalAccountCard.alignment = UIStackViewAlignmentCenter;
+    self.journalAccountCard.spacing = 10;
+    self.journalAccountCard.layoutMargins = UIEdgeInsetsMake(9, 13, 9, 13);
+    self.journalAccountCard.layoutMarginsRelativeArrangement = YES;
+    self.journalAccountCard.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+    self.journalAccountCard.layer.cornerRadius = 16;
+    self.journalAccountCard.layer.cornerCurve = kCACornerCurveContinuous;
+    [header addSubview:self.journalAccountCard];
+
     self.sourceControl = [[UISegmentedControl alloc] initWithItems:@[
-      MxTxt(@"Удалённые", @"Deleted"),
-      MxTxt(@"Изменённые", @"Edited"),
-      MxTxt(@"Профили", @"Profiles")
+      MxTxt(@"Удалённые", @"Deleted"), MxTxt(@"Изменённые", @"Edited"), MxTxt(@"Профили", @"Profiles")
     ]];
     self.sourceControl.selectedSegmentTintColor = UIColor.systemIndigoColor;
     [self.sourceControl setTitleTextAttributes:@{NSForegroundColorAttributeName:UIColor.whiteColor}
                                       forState:UIControlStateSelected];
     self.sourceControl.selectedSegmentIndex = MAX(0, MIN(2, self.initialTab));
-    self.sourceControl.frame = CGRectMake(16, y, w - 32.0, 32);
-    self.sourceControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.sourceControl addTarget:self action:@selector(sourceTabChanged) forControlEvents:UIControlEventValueChanged];
-    [searchWrap addSubview:self.sourceControl];
-    y += 38.0;
+    [header addSubview:self.sourceControl];
   }
 
-  self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(8, y, w - 16.0, 44)];
-  self.searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+  self.searchBar = [UISearchBar new];
   self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
   self.searchBar.placeholder = MxTxt(@"Поиск по записям…", @"Search entries…");
   self.searchBar.delegate = self;
-  [searchWrap addSubview:self.searchBar];
-  y += 52.0;
+  self.searchBar.hidden = YES;
+  [header addSubview:self.searchBar];
 
   if (self.showTypeFilter || self.unifiedMode) {
-    self.typeControl = [[UISegmentedControl alloc] initWithItems:@[
-      MxTxt(@"Все", @"All"),
-      MxTxt(@"Личные", @"Private"),
-      MxTxt(@"Группы", @"Groups"),
-      MxTxt(@"Каналы", @"Channels")
-    ]];
-    self.typeControl.selectedSegmentIndex = 0;
-    self.typeControl.frame = CGRectMake(16, y, w - 32.0, 32);
-    self.typeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [self.typeControl addTarget:self action:@selector(applyLogFilter) forControlEvents:UIControlEventValueChanged];
-    [searchWrap addSubview:self.typeControl];
+    self.typeControl = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.typeControl.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+    self.typeControl.layer.cornerRadius = 11;
+    self.typeControl.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+    self.typeControl.showsMenuAsPrimaryAction = YES;
+    [header addSubview:self.typeControl];
+    [self updateJournalFilterMenu];
   }
-  self.tableView.tableHeaderView = searchWrap;
+  self.tableView.tableHeaderView = header;
 
   [self.view addSubview:self.tableView];
   [NSLayoutConstraint activateConstraints:@[
@@ -259,6 +266,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.editedItems = @[];
   self.profileItems = @[];
   self.filteredItems = @[];
+  self.journalSections = @[];
+  self.journalSectionTitles = @[];
+  self.expandedEdit = nil;
+  self.journalType = 0;
+  [self updateJournalFilterMenu];
   if (self.searchBar) {
     self.searchBar.text = @"";
   }
@@ -267,11 +279,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
 
   BOOL invalidated = [note.userInfo[@"invalidated"] boolValue];
-  int64_t nextAcc = invalidated ? 0 : [TLParser confirmedActiveAccountId];
-  if (!invalidated && nextAcc <= 0 && note.userInfo[@"accountId"]) {
-    nextAcc = [note.userInfo[@"accountId"] longLongValue];
-  }
-  self.scopedAccountId = nextAcc;
+  self.scopedAccountId = invalidated ? 0 : [TLParser confirmedActiveAccountId];
   if (self.accountReloadHandler) {
     self.accountReloadHandler(self);
   }
@@ -281,28 +289,99 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
-  UIView *hdr = self.tableView.tableHeaderView;
-  CGFloat w = self.tableView.bounds.size.width;
-  if (hdr && w > 0) {
-    if (fabs(hdr.frame.size.width - w) > 0.5) {
-      CGRect f = hdr.frame;
-      f.size.width = w;
-      hdr.frame = f;
-      self.tableView.tableHeaderView = hdr;
-    }
-    CGFloat y = 4.0;
-    if (self.sourceControl) {
-      self.sourceControl.frame = CGRectMake(16.0, y, w - 32.0, 32.0);
-      y += 38.0;
-    }
-    if (self.searchBar) {
-      self.searchBar.frame = CGRectMake(8.0, y, w - 16.0, 44.0);
-      y += 52.0;
-    }
-    if (self.typeControl) {
-      self.typeControl.frame = CGRectMake(16.0, y, w - 32.0, 32.0);
-    }
+  [self layoutJournalHeader];
+}
+
+- (void)layoutJournalHeader {
+  UIView *header = self.tableView.tableHeaderView;
+  CGFloat width = CGRectGetWidth(self.tableView.bounds);
+  if (!header || width <= 32) return;
+  CGFloat y = 8;
+  CGFloat innerWidth = width - 32;
+  if (self.journalAccountCard) {
+    CGRect textRect = [self.journalAccountLabel.text
+        boundingRectWithSize:CGSizeMake(innerWidth - 44, CGFLOAT_MAX)
+                     options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                  attributes:@{NSFontAttributeName: self.journalAccountLabel.font} context:nil];
+    CGFloat height = MAX(44, ceil(textRect.size.height) + 18);
+    self.journalAccountCard.frame = CGRectMake(16, y, innerWidth, height);
+    y += height + 10;
   }
+  if (self.sourceControl) {
+    self.sourceControl.frame = CGRectMake(16, y, innerWidth, 32);
+    y += 40;
+  }
+  if (!self.searchBar.hidden) {
+    self.searchBar.frame = CGRectMake(8, y, width - 16, 44);
+    y += 48;
+  }
+  if (self.typeControl && !self.typeControl.hidden) {
+    CGFloat filterWidth = MIN(innerWidth, MAX(100, [self.typeControl sizeThatFits:CGSizeMake(innerWidth, 34)].width));
+    self.typeControl.frame = CGRectMake(16, y, filterWidth, 34);
+    y += 42;
+  }
+  CGRect frame = CGRectMake(0, 0, width, y);
+  if (!CGRectEqualToRect(header.frame, frame)) {
+    header.frame = frame;
+    self.tableView.tableHeaderView = header;
+  }
+}
+
+- (void)updateJournalFilterMenu {
+  NSArray<NSString *> *titles = @[MxTxt(@"Все чаты", @"All chats"),
+    MxTxt(@"Личные", @"Private"), MxTxt(@"Группы", @"Groups"), MxTxt(@"Каналы", @"Channels")];
+  NSMutableArray<UIAction *> *actions = [NSMutableArray arrayWithCapacity:titles.count];
+  __weak typeof(self) weakSelf = self;
+  for (NSInteger index = 0; index < (NSInteger)titles.count; index++) {
+    UIAction *action = [UIAction actionWithTitle:titles[index] image:nil identifier:nil handler:^(__unused UIAction *sender) {
+      typeof(self) owner = weakSelf;
+      if (!owner) return;
+      owner.journalType = index;
+      [owner updateJournalFilterMenu];
+      [owner layoutJournalHeader];
+      [owner applyLogFilter];
+    }];
+    action.state = self.journalType == index ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [actions addObject:action];
+  }
+  self.typeControl.menu = [UIMenu menuWithTitle:@"" children:actions];
+  [self.typeControl setTitle:[titles[self.journalType] stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];
+}
+
+- (void)resetJournalFilters {
+  self.searchBar.text = @"";
+  self.journalType = 0;
+  [self updateJournalFilterMenu];
+  [self layoutJournalHeader];
+  [self applyLogFilter];
+}
+
+- (void)toggleJournalSearch {
+  self.searchBar.hidden = !self.searchBar.hidden;
+  if (self.searchBar.hidden) {
+    self.searchBar.text = @"";
+    [self.searchBar resignFirstResponder];
+    [self applyLogFilter];
+  } else {
+    [self.searchBar becomeFirstResponder];
+  }
+  [self layoutJournalHeader];
+}
+
+- (void)updateJournalAccountIndicator {
+  if (!self.unifiedMode) return;
+  int64_t account = self.scopedAccountId;
+  BOOL active = account > 0 && account == [TLParser confirmedActiveAccountId];
+  self.journalAccountDot.backgroundColor = active ? UIColor.systemGreenColor : UIColor.systemGrayColor;
+  NSDictionary *info = active ? [TLParser cachedPeerInfoForId:@(account)] : nil;
+  NSString *name = info[@"name"];
+  if (![name isKindOfClass:NSString.class]) name = nil;
+  NSString *status = active ? MxTxt(@"Текущий аккаунт", @"Current account")
+                            : MxTxt(@"Определяем аккаунт…", @"Identifying account…");
+  if (active && !name.length) {
+    name = [NSString stringWithFormat:@"••%04lld", (long long)(account % 10000)];
+  }
+  self.journalAccountLabel.text = name.length ? [NSString stringWithFormat:@"%@ · %@", status, name] : status;
 }
 
 - (NSArray<NSDictionary *> *)activeSourceItems {
@@ -315,27 +394,22 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)syncActiveSourceItems {
   NSArray<NSDictionary *> *src = [self activeSourceItems];
-  if (self.unifiedMode && self.typeControl) {
-    BOOL isProfiles = (self.sourceControl.selectedSegmentIndex == 2);
-    self.typeControl.hidden = isProfiles;
-    UIView *header = self.tableView.tableHeaderView;
-    CGFloat height = isProfiles ? 94 : 136;
-    if (header && fabs(header.bounds.size.height - height) > 0.5) {
-      CGRect rect = header.frame;
-      rect.size.height = height;
-      header.frame = rect;
-      self.tableView.tableHeaderView = header;
-    }
-  }
+  BOOL isProfiles = self.unifiedMode && self.sourceControl.selectedSegmentIndex == 2;
+  self.typeControl.hidden = isProfiles;
+  [self updateJournalAccountIndicator];
+  [self layoutJournalHeader];
+
+  UIBarButtonItem *search = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSearch
+      target:self action:@selector(toggleJournalSearch)];
+  search.accessibilityLabel = MxTxt(@"Поиск по журналу", @"Search journal");
   if (src.count > 0 && (self.clearTabHandler || self.clearHandler)) {
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
-               target:self
-               action:@selector(mxClearTapped)];
-    self.navigationItem.rightBarButtonItem.accessibilityLabel = MxTxt(@"Очистить журнал", @"Clear journal");
-    self.navigationItem.rightBarButtonItem.tintColor = [UIColor systemRedColor];
+    UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
+        target:self action:@selector(mxClearTapped)];
+    clear.accessibilityLabel = MxTxt(@"Очистить журнал", @"Clear journal");
+    clear.tintColor = UIColor.systemRedColor;
+    self.navigationItem.rightBarButtonItems = @[search, clear];
   } else {
-    self.navigationItem.rightBarButtonItem = nil;
+    self.navigationItem.rightBarButtonItems = @[search];
   }
   [self applyLogFilter];
 }
@@ -361,15 +435,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   }
   if (self.clearHandler) self.clearHandler();
   self.allItems = @[];
-  self.filteredItems = @[];
-  self.navigationItem.rightBarButtonItem = nil;
-  [self.tableView reloadData];
+  [self syncActiveSourceItems];
 }
 
 - (void)applyLogFilter {
   NSString *q = [[(self.searchBar.text ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
   BOOL useType = (self.showTypeFilter || (self.unifiedMode && self.sourceControl.selectedSegmentIndex != 2)) && self.typeControl;
-  NSInteger seg = useType ? self.typeControl.selectedSegmentIndex : 0;
+  NSInteger seg = useType ? self.journalType : 0;
   NSString *wantType = nil;
   if (seg == 1) wantType = @"private";
   else if (seg == 2) wantType = @"group";
@@ -386,6 +458,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [res addObject:item];
   }
   self.filteredItems = res;
+  if (self.expandedEdit && ![res containsObject:self.expandedEdit]) self.expandedEdit = nil;
+  [self rebuildJournalSections];
   [self.tableView reloadData];
 }
 
@@ -413,12 +487,62 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [searchBar resignFirstResponder];
 }
 
+- (void)rebuildJournalSections {
+  if (!self.unifiedMode || !self.filteredItems.count) {
+    self.journalSections = self.filteredItems.count ? @[self.filteredItems] : @[];
+    self.journalSectionTitles = @[];
+    return;
+  }
+  NSCalendar *calendar = NSCalendar.currentCalendar;
+  NSDateFormatter *formatter = [NSDateFormatter new];
+  formatter.locale = [NSLocale localeWithLocaleIdentifier:MxTxt(@"ru", @"en")];
+  formatter.dateStyle = NSDateFormatterMediumStyle;
+  NSMutableOrderedSet<NSDate *> *days = [NSMutableOrderedSet orderedSet];
+  NSMutableDictionary<NSDate *, NSMutableArray *> *entriesByDay = [NSMutableDictionary dictionary];
+  for (NSDictionary *entry in self.filteredItems) {
+    NSDate *date = entry[@"journalDate"];
+    NSDate *day = date ? [calendar startOfDayForDate:date] : NSDate.distantPast;
+    [days addObject:day];
+    if (!entriesByDay[day]) entriesByDay[day] = [NSMutableArray array];
+    [entriesByDay[day] addObject:entry];
+  }
+  NSMutableArray *titles = [NSMutableArray array];
+  NSMutableArray *sections = [NSMutableArray array];
+  for (NSDate *day in days) {
+    [sections addObject:entriesByDay[day]];
+    NSString *title;
+    if ([day isEqualToDate:NSDate.distantPast]) title = MxTxt(@"Без даты", @"No date");
+    else if ([calendar isDateInToday:day]) title = MxTxt(@"Сегодня", @"Today");
+    else if ([calendar isDateInYesterday:day]) title = MxTxt(@"Вчера", @"Yesterday");
+    else title = [formatter stringFromDate:day];
+    [titles addObject:title];
+  }
+  self.journalSections = sections;
+  self.journalSectionTitles = titles;
+}
+
+- (NSDictionary *)journalEntryAtIndexPath:(NSIndexPath *)path {
+  if (!path || path.section >= (NSInteger)self.journalSections.count) return nil;
+  NSArray *rows = self.journalSections[path.section];
+  return path.row < (NSInteger)rows.count ? rows[path.row] : nil;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+  return MAX((NSInteger)self.journalSections.count, 1);
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-  return MAX((NSInteger)self.filteredItems.count, 1);
+  return self.journalSections.count ? self.journalSections[section].count : 1;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+  return section < (NSInteger)self.journalSectionTitles.count ? self.journalSectionTitles[section] : nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
   MXJournalCard *cell = [tableView dequeueReusableCellWithIdentifier:@"mx.journal" forIndexPath:indexPath];
+  [cell.resetFiltersButton removeTarget:nil action:NULL forControlEvents:UIControlEventTouchUpInside];
+  cell.resetFiltersButton.hidden = YES;
   if (self.filteredItems.count == 0) {
     NSString *empty = self.emptyMessage ?: MxTxt(@"Записей нет", @"No entries");
     if (self.unifiedMode) {
@@ -426,19 +550,25 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       if (self.scopedAccountId <= 0) {
         empty = MxTxt(@"Определяем аккаунт. Журнал появится после подтверждения.", @"Identifying this account. The log will appear once confirmed.");
       } else if (tab == 1) {
-        empty = MxTxt(@"Изменённых сообщений пока нет. Включите «Анти-редактирование».", @"No edited messages yet. Enable Anti-Edit.");
+        empty = MxTxt(@"Изменённых сообщений пока нет.", @"No edited messages yet.");
       } else if (tab == 2) {
-        empty = MxTxt(@"Изменений профилей пока нет. Включите «Отслеживать профили».", @"No profile changes yet. Enable Track Profile Changes.");
+        empty = MxTxt(@"Изменений профилей пока нет.", @"No profile changes yet.");
       } else {
-        empty = MxTxt(@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений.", @"No deleted messages yet. Enable Save Deleted Messages.");
+        empty = MxTxt(@"Удалённых сообщений пока нет.", @"No deleted messages yet.");
       }
     }
-    if (self.searchBar.text.length || [self activeSourceItems].count) {
+    BOOL visibleFilter = self.typeControl && !self.typeControl.hidden && self.journalType != 0;
+    BOOL filtered = self.searchBar.text.length > 0 || visibleFilter;
+    if (filtered && (!self.unifiedMode || self.scopedAccountId > 0)) {
       empty = MxTxt(@"Ничего не найдено. Измените запрос или фильтр.", @"No results. Try another search or filter.");
+      cell.resetFiltersButton.hidden = NO;
+      [cell.resetFiltersButton addTarget:self action:@selector(resetJournalFilters) forControlEvents:UIControlEventTouchUpInside];
     }
-    [cell configure:nil tab:0 placeholder:empty];
+    [cell configure:nil tab:0 placeholder:empty expanded:NO];
   } else {
-    [cell configure:self.filteredItems[indexPath.row] tab:self.sourceControl.selectedSegmentIndex placeholder:nil];
+    NSDictionary *entry = [self journalEntryAtIndexPath:indexPath];
+    [cell configure:entry tab:self.sourceControl.selectedSegmentIndex placeholder:nil
+          expanded:[entry isEqual:self.expandedEdit]];
   }
   return cell;
 }
@@ -467,9 +597,24 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
   [tableView deselectRowAtIndexPath:indexPath animated:YES];
-  if (self.filteredItems.count == 0) return;
+  NSDictionary *entry = [self journalEntryAtIndexPath:indexPath];
+  if (!entry || (self.unifiedMode && self.scopedAccountId != [TLParser confirmedActiveAccountId])) return;
   MxHapticLight();
-  [self openChatForEntry:self.filteredItems[indexPath.row]];
+  if (entry[@"oldText"] && entry[@"newText"]) {
+    NSDictionary *previous = self.expandedEdit;
+    self.expandedEdit = [previous isEqual:entry] ? nil : entry;
+    NSMutableArray<NSIndexPath *> *affected = [NSMutableArray arrayWithObject:indexPath];
+    if (previous && ![previous isEqual:entry]) {
+      for (NSIndexPath *visible in tableView.indexPathsForVisibleRows) {
+        if ([[self journalEntryAtIndexPath:visible] isEqual:previous]) [affected addObject:visible];
+      }
+    }
+    [UIView performWithoutAnimation:^{
+      [tableView reloadRowsAtIndexPaths:affected withRowAnimation:UITableViewRowAnimationNone];
+    }];
+    return;
+  }
+  [self openChatForEntry:entry];
 }
 
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gr {
@@ -477,10 +622,10 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   if (self.filteredItems.count == 0) return;
   CGPoint pt = [gr locationInView:self.tableView];
   NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:pt];
-  if (!indexPath || indexPath.row >= (NSInteger)self.filteredItems.count) return;
+  NSDictionary *entry = [self journalEntryAtIndexPath:indexPath];
+  if (!entry || (self.unifiedMode && self.scopedAccountId != [TLParser confirmedActiveAccountId])) return;
   MxHapticMedium();
 
-  NSDictionary *entry = self.filteredItems[indexPath.row];
   int64_t peer = [entry[@"peer"] longLongValue];
   NSURL *chatURL = MxLogChatURLForEntry(entry);
 
@@ -2762,10 +2907,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)showUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
   static NSDateFormatter *df = nil;
+  static NSDateFormatter *clock = nil;
   static dispatch_once_t dfOnce;
   dispatch_once(&dfOnce, ^{
     df = [[NSDateFormatter alloc] init];
     df.dateFormat = @"dd.MM.yy HH:mm:ss";
+    clock = [NSDateFormatter new];
+    clock.timeStyle = NSDateFormatterShortStyle;
   });
 
   void (^populateForAccount)(MxSearchableLogViewController *, int64_t) = ^(MxSearchableLogViewController *targetVC, int64_t accId) {
@@ -2795,7 +2943,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       [deletedMapped addObject:@{
         @"title": title,
         @"peerName": pName,
-        @"timeStr": timeStr,
+        @"timeStr": [clock stringFromDate:dt],
+        @"journalDate": dt,
         @"subtitle": entry[@"text"] ?: @"",
         @"type": ptype,
         @"peer": entry[@"peer"] ?: @0,
@@ -2821,7 +2970,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       [editedMapped addObject:@{
         @"title": title,
         @"peerName": pName,
-        @"timeStr": timeStr,
+        @"timeStr": [clock stringFromDate:dt],
+        @"journalDate": dt,
         @"oldText": oldT,
         @"newText": newT,
         @"subtitle": sub,
@@ -2842,7 +2992,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       [profileMapped addObject:@{
         @"title": title,
         @"peerName": pName,
-        @"timeStr": timeStr,
+        @"timeStr": [clock stringFromDate:dt],
+        @"journalDate": dt,
         @"subtitle": entry[@"detail"] ?: @"",
         @"peer": entry[@"id"] ?: @0,
         @"username": entry[@"username"] ?: @""

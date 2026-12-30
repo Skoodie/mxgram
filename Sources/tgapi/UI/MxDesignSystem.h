@@ -73,6 +73,7 @@ NSString *mxSymbolFallbackName(NSString *symbolName);
 - (void)showCheckmarkAccessory:(BOOL)selected;
 - (void)showValueAccessoryWithText:(NSString * _Nullable)text minWidth:(CGFloat)minWidth;
 - (void)hideAllAccessories;
+- (void)setCurrentAccountIndicatorVisible:(BOOL)visible;
 - (void)setChevronExpanded:(BOOL)expanded animated:(BOOL)animated;
 - (void)applyStandardCardBackground;
 @end

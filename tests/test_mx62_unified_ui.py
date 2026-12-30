@@ -87,6 +87,25 @@ class TestMx62UnifiedUI(unittest.TestCase):
             self.assertIn(f"registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@{reuse_id}", src, f"{path} {reuse_id}")
             self.assertIn(f"dequeueReusableCellWithIdentifier:@{reuse_id}", src, f"{path} {reuse_id}")
 
+    def test_only_visible_accessory_controls_row_width(self):
+        design = read("Sources/tgapi/UI/MxDesignSystem.m")
+        self.assertIn("deactivateConstraints:self.activeAccessoryConstraints", design)
+        self.assertIn("activateAccessoryConstraints:self.emptyAccessoryConstraints", design)
+        self.assertIn("activateAccessoryConstraints:self.toggleConstraints", design)
+        self.assertIn("activateAccessoryConstraints:self.linkConstraints", design)
+        self.assertIn("activateAccessoryConstraints:self.checkmarkConstraints", design)
+        self.assertIn("self.contentView.trailingAnchor constant:-16.0", design)
+        self.assertIn("_trailingContainer.leadingAnchor constant:-10.0", design)
+
+    def test_account_marker_uses_confirmed_account_and_resets_on_reuse(self):
+        protection = read("Sources/tgapi/UI/MxMessageProtectionViewController.m")
+        design = read("Sources/tgapi/UI/MxDesignSystem.m")
+        self.assertIn("BOOL current = aid > 0 && aid == [TLParser confirmedActiveAccountId]", protection)
+        self.assertIn("[cell setCurrentAccountIndicatorVisible:current]", protection)
+        self.assertIn('name:@"MxAccountDidChange"', protection)
+        reuse = design.split("- (void)prepareForReuse", 1)[1].split("- (void)configureIconSymbol:", 1)[0]
+        self.assertIn("[self setCurrentAccountIndicatorVisible:NO]", reuse)
+        self.assertIn("self.accessibilityValue = nil", reuse)
 
 
 if __name__ == "__main__":

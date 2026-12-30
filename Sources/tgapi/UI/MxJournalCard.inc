@@ -9,7 +9,8 @@
 @property(nonatomic,strong) UILabel *beforeText;
 @property(nonatomic,strong) UILabel *nowLabel;
 @property(nonatomic,strong) UILabel *message;
-- (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder;
+@property(nonatomic,strong) UIButton *resetFiltersButton;
+- (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder expanded:(BOOL)expanded;
 @end
 
 @implementation MXJournalCard
@@ -45,11 +46,17 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[_icon, title]];
   top.alignment = UIStackViewAlignmentCenter;
   top.spacing = 10;
-  UIStackView *body = [[UIStackView alloc] initWithArrangedSubviews:@[top, _beforeLabel, _beforeText, _nowLabel, _message]];
+  _resetFiltersButton = [UIButton buttonWithType:UIButtonTypeSystem];
+  [_resetFiltersButton setTitle:MxTxt(@"Сбросить фильтры", @"Reset filters") forState:UIControlStateNormal];
+  _resetFiltersButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+  _resetFiltersButton.hidden = YES;
+  UIStackView *body = [[UIStackView alloc] initWithArrangedSubviews:@[
+    top, _nowLabel, _message, _beforeLabel, _beforeText, _resetFiltersButton
+  ]];
   body.axis = UILayoutConstraintAxisVertical;
   body.spacing = 4;
   [body setCustomSpacing:11 afterView:top];
-  [body setCustomSpacing:10 afterView:_beforeText];
+  [body setCustomSpacing:8 afterView:_message];
   body.translatesAutoresizingMaskIntoConstraints = NO;
   [_panel addSubview:body];
   UIView *v = self.contentView;
@@ -67,7 +74,7 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   ]];
   return self;
 }
-- (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder {
+- (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder expanded:(BOOL)expanded {
   BOOL edits = entry[@"oldText"] != nil && entry[@"newText"] != nil;
   UIColor *accent = !entry ? UIColor.systemIndigoColor : tab == 2 ? UIColor.systemGreenColor :
       edits ? UIColor.systemTealColor : UIColor.systemPinkColor;
@@ -84,8 +91,11 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   if ([entry[@"timeStr"] length]) [info addObject:entry[@"timeStr"]];
   self.metadata.text = [info componentsJoinedByString:@"  ·  "];
   self.metadata.hidden = !info.count;
-  self.beforeLabel.hidden = self.beforeText.hidden = self.nowLabel.hidden = !edits;
-  self.beforeLabel.text = MxTxt(@"Было", @"Before");
+  self.beforeLabel.hidden = !edits;
+  self.beforeText.hidden = !edits || !expanded;
+  self.nowLabel.hidden = !edits;
+  self.accessibilityHint = edits ? MxTxt(@"Нажмите, чтобы показать или скрыть прежний текст", @"Tap to show or hide previous text") : nil;
+  self.beforeLabel.text = expanded ? MxTxt(@"Было  ▴", @"Before  ▴") : MxTxt(@"Показать прежний текст  ▾", @"Show previous text  ▾");
   self.beforeText.text = entry[@"oldText"];
   self.nowLabel.text = MxTxt(@"Стало", @"After");
   self.message.text = !entry ? placeholder : edits ? entry[@"newText"] : entry[@"subtitle"];
