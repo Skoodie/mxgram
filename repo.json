@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.58",
-      "versionDate": "2026-12-30T12:38:42+01:00",
-      "versionDescription": "MxGram mx58 — при холодном запуске журнал удалений учитывает аккаунт, явно указанный в том же ответе Telegram. Добавлена диагностика для нескольких аккаунтов. На iPhone пока не проверено. Восстановление сообщения в ленте чата не добавлено.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx58-test18/Swiftgram-13.5.1-Mx-test18.ipa",
-      "size": 95238840,
+      "version": "13.5.1.59",
+      "versionDate": "2026-12-30T13:51:30+01:00",
+      "versionDescription": "MxGram mx59 — добавлен экран «Отслеживание профилей» (Все / Контакты / Выбранные / Выключено) с поиском и разделением по аккаунтам. Исправлены официальные флаги Telegram Api.User и дедупликация A → B → A → B. Подгонка оттенка и прозрачности стеклянных кнопок # и «глаз» под «Изм.» без изменения геометрии, обновление темы без перезапуска и защита от накопления слоёв. Совпадение цвета на iPhone пока не проверено.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx59-test19/Swiftgram-13.5.1-Mx-test19.ipa",
+      "size": 95254658,
       "versions": [
+        {
+          "version": "13.5.1.59",
+          "date": "2026-12-30T13:51:30+01:00",
+          "localizedDescription": "MxGram mx59 — добавлен экран «Отслеживание профилей» (Все / Контакты / Выбранные / Выключено) с поиском и разделением по аккаунтам. Исправлены официальные флаги Telegram Api.User и дедупликация A → B → A → B. Подгонка оттенка и прозрачности стеклянных кнопок # и «глаз» под «Изм.» без изменения геометрии, обновление темы без перезапуска и защита от накопления слоёв. Совпадение цвета на iPhone пока не проверено.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx59-test19/Swiftgram-13.5.1-Mx-test19.ipa",
+          "size": 95254658
+        },
         {
           "version": "13.5.1.58",
           "date": "2026-12-30T12:38:42+01:00",
