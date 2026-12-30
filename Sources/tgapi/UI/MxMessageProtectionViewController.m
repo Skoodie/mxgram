@@ -87,20 +87,6 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     return [NSString stringWithFormat:@"%@ · %@", features, scope];
 }
 
-static UITableViewCell *mxProtCell(UITableView *table, NSString *key, NSString *title, NSString *detail) {
-    UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:key];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:key];
-    cell.textLabel.text = title;
-    cell.detailTextLabel.text = detail;
-    cell.textLabel.numberOfLines = 0;
-    cell.detailTextLabel.numberOfLines = 0;
-    cell.textLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-    cell.textLabel.adjustsFontForContentSizeCategory = YES;
-    cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    return cell;
-}
 static const void *kMxProtKindKey = &kMxProtKindKey;
 static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 
