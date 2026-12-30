@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "Headers.h"
+#import "../Headers.h"
 #import "../Logger/Logger.h"
 #import "../MxProtectionPolicy.h"
 #import <objc/runtime.h>
@@ -951,7 +952,6 @@ static void showWelcomeAlertIfNeeded() {
     }];
 }
 
-#import "../Headers.h"
 
 @interface ASDisplayNode (TGExtra)
 @property (nonatomic, readonly) UIView *view;

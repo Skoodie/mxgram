@@ -10,6 +10,10 @@ log = (src / "UI/Mx.m").read_text(encoding="utf-8")
 
 
 class ColdStart(unittest.TestCase):
+    def test_parser_declared_before_launch_probe(self):
+        self.assertLess(ui.index('#import "../Headers.h"'), ui.index("[TLParser "))
+        self.assertIn("confirmVisibleAccountFromHost:", (src / "Headers.h").read_text(encoding="utf-8"))
+
     def test_owner_requires_real_account(self):
         block = tl.split("static func confirmVisibleAccount", 1)[1].split("@objc static func inspect", 1)[0]
         self.assertIn("findAccountObject(context", block)
