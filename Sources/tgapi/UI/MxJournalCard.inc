@@ -1,0 +1,102 @@
+// A single reusable card for journal entries. Metadata never competes
+// with message text for horizontal space.
+@interface MXJournalCard : UITableViewCell
+@property(nonatomic,strong) UIView *panel;
+@property(nonatomic,strong) UIImageView *icon;
+@property(nonatomic,strong) UILabel *peer;
+@property(nonatomic,strong) UILabel *metadata;
+@property(nonatomic,strong) UILabel *beforeLabel;
+@property(nonatomic,strong) UILabel *beforeText;
+@property(nonatomic,strong) UILabel *nowLabel;
+@property(nonatomic,strong) UILabel *message;
+- (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder;
+@end
+
+@implementation MXJournalCard
+static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color) {
+  UILabel *label = [UILabel new];
+  label.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:size weight:weight]];
+  label.adjustsFontForContentSizeCategory = YES;
+  label.textColor = color;
+  label.numberOfLines = 0;
+  return label;
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)key {
+  if (!(self = [super initWithStyle:style reuseIdentifier:key])) return nil;
+  self.backgroundColor = UIColor.clearColor;
+  self.selectionStyle = UITableViewCellSelectionStyleNone;
+  _panel = [UIView new];
+  _panel.layer.cornerRadius = 19;
+  _panel.layer.cornerCurve = kCACornerCurveContinuous;
+  _panel.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+  _panel.translatesAutoresizingMaskIntoConstraints = NO;
+  [self.contentView addSubview:_panel];
+  _icon = [UIImageView new];
+  _icon.layer.cornerRadius = 11;
+  _icon.contentMode = UIViewContentModeCenter;
+  _icon.clipsToBounds = YES;
+  _peer = MXJournalLabel(15, UIFontWeightSemibold, UIColor.labelColor);
+  _metadata = MXJournalLabel(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
+  _beforeLabel = MXJournalLabel(12, UIFontWeightSemibold, UIColor.secondaryLabelColor);
+  _beforeText = MXJournalLabel(14, UIFontWeightRegular, UIColor.secondaryLabelColor);
+  _nowLabel = MXJournalLabel(12, UIFontWeightSemibold, UIColor.systemTealColor);
+  _message = MXJournalLabel(15, UIFontWeightRegular, UIColor.labelColor);
+  UIStackView *title = [[UIStackView alloc] initWithArrangedSubviews:@[_peer, _metadata]];
+  title.axis = UILayoutConstraintAxisVertical;
+  title.spacing = 2;
+  UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[_icon, title]];
+  top.alignment = UIStackViewAlignmentCenter;
+  top.spacing = 10;
+  UIStackView *body = [[UIStackView alloc] initWithArrangedSubviews:@[top, _beforeLabel, _beforeText, _nowLabel, _message]];
+  body.axis = UILayoutConstraintAxisVertical;
+  body.spacing = 4;
+  [body setCustomSpacing:11 afterView:top];
+  [body setCustomSpacing:10 afterView:_beforeText];
+  body.translatesAutoresizingMaskIntoConstraints = NO;
+  [_panel addSubview:body];
+  UIView *v = self.contentView;
+  [NSLayoutConstraint activateConstraints:@[
+    [_icon.widthAnchor constraintEqualToConstant:34],
+    [_icon.heightAnchor constraintEqualToConstant:34],
+    [_panel.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:14],
+    [_panel.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-14],
+    [_panel.topAnchor constraintEqualToAnchor:v.topAnchor constant:5],
+    [_panel.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-5],
+    [body.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:15],
+    [body.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-15],
+    [body.topAnchor constraintEqualToAnchor:_panel.topAnchor constant:14],
+    [body.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor constant:-14]
+  ]];
+  return self;
+}
+- (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder {
+  BOOL edits = entry[@"oldText"] != nil && entry[@"newText"] != nil;
+  UIColor *accent = !entry ? UIColor.systemIndigoColor : tab == 2 ? UIColor.systemGreenColor :
+      edits ? UIColor.systemTealColor : UIColor.systemPinkColor;
+  NSString *symbol = !entry ? @"tray" : tab == 2 ? @"person.fill" : edits ? @"pencil" : @"trash.fill";
+  self.icon.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium]];
+  self.icon.tintColor = accent;
+  self.icon.backgroundColor = [accent colorWithAlphaComponent:0.14];
+  self.peer.text = entry ? (entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
+  NSString *type = entry[@"type"];
+  NSMutableArray *info = [NSMutableArray array];
+  if (type.length) {
+    [info addObject:[type isEqualToString:@"group"] ? MxTxt(@"Группа", @"Group") :
+      [type isEqualToString:@"channel"] ? MxTxt(@"Канал", @"Channel") : MxTxt(@"Личный чат", @"Private chat")];
+  }
+  if ([entry[@"timeStr"] length]) [info addObject:entry[@"timeStr"]];
+  self.metadata.text = [info componentsJoinedByString:@"  ·  "];
+  self.metadata.hidden = !info.count;
+  self.beforeLabel.hidden = self.beforeText.hidden = self.nowLabel.hidden = !edits;
+  self.beforeLabel.text = MxTxt(@"Было", @"Before");
+  self.beforeText.text = entry[@"oldText"];
+  self.nowLabel.text = MxTxt(@"Стало", @"After");
+  self.message.text = !entry ? placeholder : edits ? entry[@"newText"] : entry[@"subtitle"];
+  self.message.textColor = entry ? UIColor.labelColor : UIColor.secondaryLabelColor;
+  self.accessibilityTraits = entry ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+}
+- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
+  [super setHighlighted:highlighted animated:animated];
+  self.panel.backgroundColor = highlighted ? UIColor.systemGray4Color : UIColor.secondarySystemGroupedBackgroundColor;
+}
+@end

@@ -155,18 +155,24 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   return nil;
 }
 
+#include "MxJournalCard.inc"
+
 @implementation MxSearchableLogViewController
 
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
 
-  self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+  self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
   self.tableView.dataSource = self;
   self.tableView.delegate = self;
   self.tableView.rowHeight = UITableViewAutomaticDimension;
-  self.tableView.estimatedRowHeight = 56.0;
+  self.tableView.estimatedRowHeight = 118.0;
+  self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+  self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+  [self.tableView registerClass:MXJournalCard.class forCellReuseIdentifier:@"mx.journal"];
+  self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
   self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
   UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
@@ -192,12 +198,15 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       MxTxt(@"Изменённые", @"Edited"),
       MxTxt(@"Профили", @"Profiles")
     ]];
+    self.sourceControl.selectedSegmentTintColor = UIColor.systemIndigoColor;
+    [self.sourceControl setTitleTextAttributes:@{NSForegroundColorAttributeName:UIColor.whiteColor}
+                                      forState:UIControlStateSelected];
     self.sourceControl.selectedSegmentIndex = MAX(0, MIN(2, self.initialTab));
     self.sourceControl.frame = CGRectMake(16, y, w - 32.0, 32);
     self.sourceControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [self.sourceControl addTarget:self action:@selector(sourceTabChanged) forControlEvents:UIControlEventValueChanged];
     [searchWrap addSubview:self.sourceControl];
-    y += 40.0;
+    y += 38.0;
   }
 
   self.searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(8, y, w - 16.0, 44)];
@@ -206,7 +215,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.searchBar.placeholder = MxTxt(@"Поиск по записям…", @"Search entries…");
   self.searchBar.delegate = self;
   [searchWrap addSubview:self.searchBar];
-  y += 48.0;
+  y += 52.0;
 
   if (self.showTypeFilter || self.unifiedMode) {
     self.typeControl = [[UISegmentedControl alloc] initWithItems:@[
@@ -336,15 +345,22 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   NSArray<NSDictionary *> *src = [self activeSourceItems];
   if (self.unifiedMode && self.typeControl) {
     BOOL isProfiles = (self.sourceControl.selectedSegmentIndex == 2);
-    self.typeControl.enabled = !isProfiles;
-    self.typeControl.alpha = isProfiles ? 0.45 : 1.0;
+    self.typeControl.hidden = isProfiles;
+    UIView *header = self.tableView.tableHeaderView;
+    CGFloat height = isProfiles ? 94 : 136;
+    if (header && fabs(header.bounds.size.height - height) > 0.5) {
+      CGRect rect = header.frame;
+      rect.size.height = height;
+      header.frame = rect;
+      self.tableView.tableHeaderView = header;
+    }
   }
   if (src.count > 0 && (self.clearTabHandler || self.clearHandler)) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:MxTxt(@"Очистить", @"Clear")
-                style:UIBarButtonItemStylePlain
+        initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
                target:self
                action:@selector(mxClearTapped)];
+    self.navigationItem.rightBarButtonItem.accessibilityLabel = MxTxt(@"Очистить журнал", @"Clear journal");
     self.navigationItem.rightBarButtonItem.tintColor = [UIColor systemRedColor];
   } else {
     self.navigationItem.rightBarButtonItem = nil;
@@ -430,10 +446,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-  UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"logCell"];
-  if (!cell) {
-    cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"logCell"];
-  }
+  MXJournalCard *cell = [tableView dequeueReusableCellWithIdentifier:@"mx.journal" forIndexPath:indexPath];
   if (self.filteredItems.count == 0) {
     NSString *empty = self.emptyMessage ?: MxTxt(@"Записей нет", @"No entries");
     if (self.unifiedMode) {
@@ -448,84 +461,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
         empty = MxTxt(@"Удалённых сообщений пока нет. Включите сохранение удалённых сообщений.", @"No deleted messages yet. Enable Save Deleted Messages.");
       }
     }
-    cell.textLabel.attributedText = nil;
-    cell.textLabel.text = self.searchBar.text.length > 0 ? MxTxt(@"Ничего не найдено", @"Nothing found") : empty;
-    cell.detailTextLabel.attributedText = nil;
-    cell.detailTextLabel.text = nil;
-    cell.accessoryView = nil;
-    cell.textLabel.font = [UIFont systemFontOfSize:14];
-    cell.textLabel.textColor = [UIColor secondaryLabelColor];
-    cell.textLabel.numberOfLines = 0;
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    return cell;
-  }
-  NSDictionary *entry = self.filteredItems[indexPath.row];
-  NSString *ptype = entry[@"type"];
-  NSString *peerName = entry[@"peerName"];
-  if (ptype.length && peerName.length) {
-    UIColor *tagColor = [ptype isEqualToString:@"channel"]
-        ? [UIColor systemOrangeColor]
-        : ([ptype isEqualToString:@"group"] ? [UIColor systemGreenColor] : [UIColor systemBlueColor]);
-    NSString *tagText = [ptype isEqualToString:@"channel"]
-        ? MxTxt(@"Канал", @"Channel")
-        : ([ptype isEqualToString:@"group"] ? MxTxt(@"Группа", @"Group") : MxTxt(@"Личный", @"Private"));
-    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc]
-        initWithString:[NSString stringWithFormat:@"%@  ", tagText]
-            attributes:@{
-              NSFontAttributeName: [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold],
-              NSForegroundColorAttributeName: tagColor
-            }];
-    [attr appendAttributedString:[[NSAttributedString alloc]
-        initWithString:peerName
-            attributes:@{
-              NSFontAttributeName: [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold],
-              NSForegroundColorAttributeName: [UIColor labelColor]
-            }]];
-    cell.textLabel.attributedText = attr;
+    if (self.searchBar.text.length || [self activeSourceItems].count) {
+      empty = MxTxt(@"Ничего не найдено. Измените запрос или фильтр.", @"No results. Try another search or filter.");
+    }
+    [cell configure:nil tab:0 placeholder:empty];
   } else {
-    cell.textLabel.attributedText = nil;
-    cell.textLabel.text = entry[@"title"];
-    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    cell.textLabel.textColor = [UIColor labelColor];
+    [cell configure:self.filteredItems[indexPath.row] tab:self.sourceControl.selectedSegmentIndex placeholder:nil];
   }
-  cell.textLabel.numberOfLines = 2;
-
-  NSString *oldText = entry[@"oldText"];
-  NSString *newText = entry[@"newText"];
-  if (oldText && newText) {
-    NSMutableAttributedString *subAttr = [[NSMutableAttributedString alloc]
-        initWithString:[NSString stringWithFormat:@"%@: %@\n", MxTxt(@"Было", @"Was"), oldText]
-            attributes:@{
-              NSFontAttributeName: [UIFont systemFontOfSize:12.5],
-              NSForegroundColorAttributeName: [UIColor secondaryLabelColor]
-            }];
-    [subAttr appendAttributedString:[[NSAttributedString alloc]
-        initWithString:[NSString stringWithFormat:@"%@: %@", MxTxt(@"Стало", @"Now"), newText]
-            attributes:@{
-              NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightMedium],
-              NSForegroundColorAttributeName: [UIColor labelColor]
-            }]];
-    cell.detailTextLabel.attributedText = subAttr;
-  } else {
-    cell.detailTextLabel.attributedText = nil;
-    cell.detailTextLabel.text = entry[@"subtitle"];
-    cell.detailTextLabel.font = [UIFont systemFontOfSize:13];
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-  }
-  cell.detailTextLabel.numberOfLines = 0;
-
-  NSString *timeStr = entry[@"timeStr"];
-  if (timeStr.length) {
-    UILabel *tLbl = [[UILabel alloc] init];
-    tLbl.text = timeStr;
-    tLbl.font = [UIFont systemFontOfSize:11.5];
-    tLbl.textColor = [UIColor tertiaryLabelColor];
-    [tLbl sizeToFit];
-    cell.accessoryView = tLbl;
-  } else {
-    cell.accessoryView = nil;
-  }
-  cell.selectionStyle = UITableViewCellSelectionStyleDefault;
   return cell;
 }
 
@@ -697,15 +639,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)searchMenu { [self openMenuRoute:MXSearch title:MxTxt(@"Поиск", @"Search")]; }
 
 - (UIBarButtonItem *)menuButton:(NSString *)symbol label:(NSString *)name action:(SEL)action {
-  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-  button.frame = CGRectMake(0, 0, 40, 40);
-  button.layer.cornerRadius = 20;
-  button.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.1];
-  button.tintColor = UIColor.labelColor;
-  button.accessibilityLabel = name;
-  [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
-  [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-  return [[UIBarButtonItem alloc] initWithCustomView:button];
+  UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:symbol]
+      style:UIBarButtonItemStylePlain target:self action:action];
+  item.tintColor = UIColor.labelColor;
+  item.accessibilityLabel = name;
+  return item;
 }
 
 - (void)setupHome {
@@ -867,9 +805,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     self.menuFocusSearch = NO;
     [self.searchBar becomeFirstResponder];
   }
-  [self.view layoutIfNeeded];
-  [self.tableView beginUpdates];
-  [self.tableView endUpdates];
 }
 
 - (void)refreshHeaderStatusBadge {
@@ -1384,6 +1319,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
         14;
   }
   CGFloat totalHeight = 54 + bannerHeight;
+  if (fabs(header.bounds.size.height - totalHeight) < 0.5) return;
   header.frame = CGRectMake(0, 0, self.tableView.frame.size.width, totalHeight);
   self.tableView.tableHeaderView = header;
 }
@@ -2127,30 +2063,26 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");
       cell.detailTextLabel.text = TGLoc(@"CLEAR_FILE_PICKER_CACHE_SUBTITLE");
       cell.accessoryType = UITableViewCellAccessoryNone;
-      if (self.cacheSize) {
-        UILabel *sizeLabel = [[UILabel alloc] init];
-        sizeLabel.font = [UIFont systemFontOfSize:14];
-        sizeLabel.text = self.cacheSize;
-        sizeLabel.textColor = [UIColor secondaryLabelColor];
-        [sizeLabel sizeToFit];
-        cell.accessoryView = sizeLabel;
-      } else {
-        UIActivityIndicatorView *loadingIcon = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        [loadingIcon startAnimating];
-        cell.accessoryView = loadingIcon;
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-          if (!self.cacheSize) self.cacheSize = [self sizeOfUglyFileFixDirectory];
+      // Keep identical accessory geometry during the asynchronous measurement.
+      UILabel *sizeLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 72, 26)];
+      sizeLabel.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightRegular];
+      sizeLabel.textAlignment = NSTextAlignmentRight;
+      sizeLabel.textColor = UIColor.secondaryLabelColor;
+      sizeLabel.adjustsFontSizeToFitWidth = YES;
+      sizeLabel.minimumScaleFactor = 0.72;
+      sizeLabel.text = self.cacheSize ?: @"…";
+      UIView *slot = [[UIView alloc] initWithFrame:sizeLabel.frame];
+      [slot addSubview:sizeLabel];
+      cell.accessoryView = slot;
+      if (!self.cacheSize) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+          NSString *measured = [weakSelf sizeOfUglyFileFixDirectory];
           dispatch_async(dispatch_get_main_queue(), ^{
-            UITableViewCell *currentCell = [tableView cellForRowAtIndexPath:indexPath];
-            if (currentCell == cell) {
-              UILabel *sizeLabel = [[UILabel alloc] init];
-              sizeLabel.font = [UIFont systemFontOfSize:14];
-              sizeLabel.text = self.cacheSize;
-              sizeLabel.textColor = [UIColor secondaryLabelColor];
-              [sizeLabel sizeToFit];
-              cell.accessoryView = sizeLabel;
-              [cell setNeedsLayout];
-            }
+            Mx *owner = weakSelf;
+            if (!owner) return;
+            if (!owner.cacheSize) owner.cacheSize = measured;
+            sizeLabel.text = owner.cacheSize;
           });
         });
       }
@@ -3564,14 +3496,11 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                   NSLog(@"Successfully cleared cache: %@", uglyFixDirectory);
                 }
 
-                __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf) return;
-                strongSelf.cacheSize = @"Cleared";
-
-                // Reload section or row as needed
+                NSString *remaining = error ? nil : @"0.00 MB";
                 dispatch_async(dispatch_get_main_queue(), ^{
                   __strong typeof(weakSelf) innerSelf = weakSelf;
                   if (!innerSelf) return;
+                  innerSelf.cacheSize = remaining;
                   if (innerSelf.searchQuery.length > 0) {
                     [innerSelf rebuildSearchResults];
                     [innerSelf.tableView reloadData];
@@ -3580,7 +3509,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                         [NSIndexSet indexSetWithIndex:TOOLS];
                     [innerSelf.tableView
                           reloadSections:section
-                        withRowAnimation:UITableViewRowAnimationAutomatic];
+                        withRowAnimation:UITableViewRowAnimationNone];
                   }
                 });
               }];

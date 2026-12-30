@@ -27,3 +27,21 @@ class MenuTests(unittest.TestCase):
         self.assertIn("constraintGreaterThanOrEqualToConstant:58", menu)
         self.assertIn("_caption.numberOfLines = 0", menu)
         self.assertIn("adjustsFontForContentSizeCategory", menu)
+
+    def test_native_navigation_and_stable_rows(self):
+        button = source.split("- (UIBarButtonItem *)menuButton:", 1)[1].split("- (void)setupHome", 1)[0]
+        self.assertIn("initWithImage:", button)
+        self.assertNotIn("initWithCustomView:", button)
+        self.assertNotIn("[self.tableView beginUpdates]", source)
+        cache = source.split('TGLoc(@"CLEAR_FILE_PICKER_CACHE_TITLE");', 1)[1].split("} else if (tRow == 3)", 1)[0]
+        self.assertIn("cell.accessoryView = slot", cache)
+        self.assertNotIn("sizeToFit", cache)
+        self.assertNotIn("UIActivityIndicatorView", cache)
+
+    def test_journal_reuse_and_filters(self):
+        card = (ui / "MxJournalCard.inc").read_text(encoding="utf-8")
+        self.assertIn("self.beforeText.hidden = self.nowLabel.hidden = !edits", card)
+        self.assertIn('self.beforeText.text = entry[@"oldText"]', card)
+        self.assertIn("self.typeControl.hidden = isProfiles", source)
+        self.assertIn("self.filteredItems[indexPath.row]", source)
+        self.assertIn("self.metadata.hidden = !info.count", card)
