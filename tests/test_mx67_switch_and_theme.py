@@ -32,6 +32,7 @@ class TestMx67SwitchAndTheme(unittest.TestCase):
         hooks = read("Sources/tgapi/UI/UIHooks.xm")
         self.assertIn("mxResolveClientInterfaceStyle", hdr)
         self.assertIn("mxApplyClientThemeToViewController", hdr)
+        self.assertIn('extern "C"', hdr)
         self.assertIn("mxColorLuminance", impl)
         self.assertIn("overrideUserInterfaceStyle", impl)
         self.assertIn("preferredStatusBarStyle", impl)
