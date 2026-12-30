@@ -26,15 +26,13 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.backgroundColor = UIColor.clearColor;
   self.selectionStyle = UITableViewCellSelectionStyleNone;
   _panel = [UIView new];
-  _panel.layer.cornerRadius = 19;
+  _panel.layer.cornerRadius = 22;
   _panel.layer.cornerCurve = kCACornerCurveContinuous;
-  _panel.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+  _panel.backgroundColor = [MXSettingsStyle cardBackgroundColor];
   _panel.translatesAutoresizingMaskIntoConstraints = NO;
   [self.contentView addSubview:_panel];
   _icon = [UIImageView new];
-  _icon.layer.cornerRadius = 11;
-  _icon.contentMode = UIViewContentModeCenter;
-  _icon.clipsToBounds = YES;
+  _icon.contentMode = UIViewContentModeScaleAspectFit;
   _peer = MXJournalLabel(15, UIFontWeightSemibold, UIColor.labelColor);
   _metadata = MXJournalLabel(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
   _beforeLabel = MXJournalLabel(12, UIFontWeightSemibold, UIColor.secondaryLabelColor);
@@ -58,12 +56,12 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   [NSLayoutConstraint activateConstraints:@[
     [_icon.widthAnchor constraintEqualToConstant:34],
     [_icon.heightAnchor constraintEqualToConstant:34],
-    [_panel.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:14],
-    [_panel.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-14],
+    [_panel.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:16],
+    [_panel.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-16],
     [_panel.topAnchor constraintEqualToAnchor:v.topAnchor constant:5],
     [_panel.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-5],
-    [body.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:15],
-    [body.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-15],
+    [body.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:16],
+    [body.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-16],
     [body.topAnchor constraintEqualToAnchor:_panel.topAnchor constant:14],
     [body.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor constant:-14]
   ]];
@@ -74,9 +72,8 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   UIColor *accent = !entry ? UIColor.systemIndigoColor : tab == 2 ? UIColor.systemGreenColor :
       edits ? UIColor.systemTealColor : UIColor.systemPinkColor;
   NSString *symbol = !entry ? @"tray" : tab == 2 ? @"person.fill" : edits ? @"pencil" : @"trash.fill";
-  self.icon.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium]];
-  self.icon.tintColor = accent;
-  self.icon.backgroundColor = [accent colorWithAlphaComponent:0.14];
+  self.icon.image = mxBadgedIconStyled(symbol, accent, 34.0, 9.0, 16.5, YES, self.traitCollection);
+  self.icon.backgroundColor = UIColor.clearColor;
   self.peer.text = entry ? (entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
   NSString *type = entry[@"type"];
   NSMutableArray *info = [NSMutableArray array];
@@ -97,6 +94,6 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
 }
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
   [super setHighlighted:highlighted animated:animated];
-  self.panel.backgroundColor = highlighted ? UIColor.systemGray4Color : UIColor.secondarySystemGroupedBackgroundColor;
+  self.panel.backgroundColor = highlighted ? UIColor.systemGray4Color : [MXSettingsStyle cardBackgroundColor];
 }
 @end

@@ -1,4 +1,5 @@
 #import "MxProfileTrackingViewController.h"
+#import "MxDesignSystem.h"
 #import "../Headers.h"
 #import "../Constants.h"
 
@@ -153,8 +154,11 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPrTxt(@"Отслеживание профилей", @"Profile Tracking");
+    self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 56.0;
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"profRow"];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reloadState)
                                                  name:@"MxAccountDidChange"
@@ -227,32 +231,35 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profMode"];
-        if (!cell) {
-            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"profMode"];
-        }
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
         NSInteger m = indexPath.row;
-        cell.textLabel.text = mxProfModeTitle(m);
-        cell.detailTextLabel.text = mxProfModeSubtitle(m);
-        cell.detailTextLabel.numberOfLines = 0;
-        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-        cell.accessoryType = (self.trackingMode == m) ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        NSString *sym = m == 0 ? @"person.2.fill" : m == 1 ? @"person.crop.circle.fill" : m == 2 ? @"star.fill" : @"pause.circle.fill";
+        UIColor *col = m == 0 ? UIColor.systemTealColor : m == 1 ? UIColor.systemGreenColor : m == 2 ? UIColor.systemOrangeColor : UIColor.systemGrayColor;
+        [cell configureIconSymbol:sym color:col size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        cell.titleLabel.text = mxProfModeTitle(m);
+        cell.titleLabel.textColor = UIColor.labelColor;
+        cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+        cell.subtitleLabel.text = mxProfModeSubtitle(m);
+        cell.subtitleLabel.hidden = NO;
+        [cell showCheckmarkAccessory:(self.trackingMode == m)];
         return cell;
     }
 
     if (self.trackingMode == 2 && indexPath.section == 1) {
         if (indexPath.row == 0) {
-            UITableViewCell *add = [tableView dequeueReusableCellWithIdentifier:@"profAdd"];
-            if (!add) add = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"profAdd"];
-            add.imageView.image = [UIImage systemImageNamed:@"plus.circle.fill"];
-            add.imageView.tintColor = [UIColor systemBlueColor];
-            add.textLabel.text = MxPrTxt(@"Добавить пользователя", @"Add user");
-            add.textLabel.textColor = [UIColor systemBlueColor];
-            add.accessoryType = UITableViewCellAccessoryNone;
+            MXSettingsRowCell *add = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
+            [add configureIconSymbol:@"plus" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            add.titleLabel.text = MxPrTxt(@"Добавить пользователя", @"Add user");
+            add.titleLabel.textColor = UIColor.systemBlueColor;
+            add.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+            add.subtitleLabel.hidden = YES;
+            [add hideAllAccessories];
+            add.selectionStyle = UITableViewCellSelectionStyleDefault;
             return add;
         }
         if (self.selectedUsers.count == 0) {
             UITableViewCell *empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            empty.backgroundColor = [MXSettingsStyle cardBackgroundColor];
             empty.textLabel.text = MxPrTxt(@"Список пуст — отслеживание не ведётся.", @"List is empty — nothing is tracked.");
             empty.textLabel.numberOfLines = 0;
             empty.textLabel.textColor = [UIColor secondaryLabelColor];

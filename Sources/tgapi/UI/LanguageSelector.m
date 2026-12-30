@@ -1,4 +1,5 @@
 #import "Headers.h"
+#import "MxDesignSystem.h"
 #import <objc/runtime.h>
 #import "EmbeddedLangs.h"
 
@@ -47,7 +48,13 @@
 }
 
 - (void)setupTableView {
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    self.tableView.backgroundColor = UIColor.clearColor;
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 52.0;
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"langRow"];
     self.tableView.delegate = self;
     self.tableView.dataSource = self;
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -71,28 +78,19 @@
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    static NSString *identifier = @"languageCell";
-
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:identifier];
-    } else {
-        cell.imageView.image = nil;
-        cell.accessoryView = nil;
-        cell.alpha = 1.0;
-        cell.userInteractionEnabled = YES;
-        cell.accessoryType = UITableViewCellAccessoryNone;
-    }
-
+    MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"langRow" forIndexPath:indexPath];
     NSDictionary *languageData = self.languages[indexPath.row];
-
-    NSString *title = [NSString stringWithFormat:@"%@ %@", languageData[@"flag"], languageData[@"name"]];
-    cell.textLabel.text = title;
-
-    if ([self.selectedLanguageCode isEqualToString:languageData[@"code"]]) {
-        cell.accessoryType = UITableViewCellAccessoryCheckmark;
-    }
-
+    BOOL isRu = [languageData[@"code"] isEqualToString:@"ru"];
+    [cell configureIconSymbol:@"globe"
+                        color:(isRu ? UIColor.systemBlueColor : UIColor.systemIndigoColor)
+                         size:26.0
+                 cornerRadius:6.5
+                   symbolSize:14.0];
+    cell.titleLabel.text = [NSString stringWithFormat:@"%@ %@", languageData[@"flag"], languageData[@"name"]];
+    cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
+    cell.subtitleLabel.text = isRu ? @"Русский интерфейс MxGram" : @"English MxGram interface";
+    cell.subtitleLabel.hidden = NO;
+    [cell showCheckmarkAccessory:[self.selectedLanguageCode isEqualToString:languageData[@"code"]]];
     return cell;
 }
 

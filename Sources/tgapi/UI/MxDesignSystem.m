@@ -1,0 +1,514 @@
+#import "MxDesignSystem.h"
+#import "../Constants.h"
+
+@implementation MXSettingsStyle
+
++ (UIColor *)pageBackgroundColor {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithRed:0.06 green:0.06 blue:0.07 alpha:1.0]
+            : UIColor.systemGroupedBackgroundColor;
+    }];
+}
+
++ (UIColor *)cardBackgroundColor {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithRed:0.11 green:0.11 blue:0.125 alpha:1.0]
+            : UIColor.secondarySystemGroupedBackgroundColor;
+    }];
+}
+
++ (UIColor *)accentCardBackgroundColor {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithRed:0.15 green:0.125 blue:0.205 alpha:1.0]
+            : [UIColor colorWithRed:0.94 green:0.925 blue:1.0 alpha:1.0];
+    }];
+}
+
++ (UIEdgeInsets)separatorInset { return UIEdgeInsetsMake(0, 56.0, 0, 0); }
++ (UIEdgeInsets)masterSeparatorInset { return UIEdgeInsetsMake(0, 62.0, 0, 0); }
++ (CGFloat)leadingMargin { return 16.0; }
++ (CGFloat)iconSlotWidth { return 28.0; }
++ (CGFloat)iconToTextSpacing { return 12.0; }
++ (CGFloat)trailingMargin { return 16.0; }
++ (CGFloat)iconSizeMaster { return 34.0; }
++ (CGFloat)iconRadiusMaster { return 9.0; }
++ (CGFloat)iconSymbolMaster { return 17.5; }
++ (CGFloat)iconSizeCategory { return 28.0; }
++ (CGFloat)iconRadiusCategory { return 7.0; }
++ (CGFloat)iconSymbolCategory { return 15.0; }
++ (CGFloat)iconSizeRegular { return 26.0; }
++ (CGFloat)iconRadiusRegular { return 6.5; }
++ (CGFloat)iconSymbolRegular { return 14.0; }
+
++ (UIColor *)cyanOrTealColor {
+    if (@available(iOS 15.0, *)) {
+        return UIColor.systemCyanColor;
+    }
+    return UIColor.systemTealColor;
+}
+
+@end
+
+static NSCache<NSString *, UIImage *> *mxSharedIconCache(void) {
+    static NSCache<NSString *, UIImage *> *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 128;
+    });
+    return cache;
+}
+
+NSString *mxSymbolFallbackName(NSString *symbolName) {
+    static NSDictionary<NSString *, NSString *> *fallbacks = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        fallbacks = @{
+            @"checkmark.circle.fill": @"checkmark.circle",
+            @"record.circle.fill": @"smallcircle.fill.circle.fill",
+            @"play.circle.fill": @"play.fill",
+            @"sparkles": @"star.fill",
+            @"hand.thumbsup.fill": @"hand.thumbsup",
+            @"gamecontroller.fill": @"gamecontroller",
+            @"person.crop.circle.fill": @"person.fill",
+            @"eye.slash.fill": @"eye.slash",
+            @"ellipsis.bubble.fill": @"bubble.left.fill",
+            @"arrowshape.turn.up.left.fill": @"arrowshape.turn.up.left",
+            @"arrow.up.circle.fill": @"arrow.up.circle",
+            @"wifi.slash": @"wifi",
+            @"doc.fill": @"doc",
+            @"photo.fill": @"photo",
+            @"video.fill": @"video",
+            @"mic.fill": @"mic",
+            @"phone.fill": @"phone",
+            @"location.fill": @"location",
+            @"person.2.fill": @"person.2",
+            @"person.2.circle.fill": @"person.2.fill",
+            @"face.smiling": @"face.smiling.fill",
+            @"slider.horizontal.3": @"line.3.horizontal.decrease.circle.fill",
+            @"person.crop.circle.badge.clock": @"person.crop.circle",
+            @"bubble.left.and.bubble.right.fill": @"bubble.left.fill",
+            @"wrench.and.screwdriver.fill": @"wrench.fill",
+            @"waveform.path.ecg": @"waveform",
+            @"clock.arrow.circlepath": @"clock.fill",
+            @"lock.shield.fill": @"shield.fill",
+            @"shield.lefthalf.filled": @"shield.fill",
+            @"eye.trianglebadge.exclamationmark": @"exclamationmark.triangle.fill",
+            @"trash.fill": @"trash",
+            @"pencil.circle.fill": @"pencil",
+            @"bell.badge.fill": @"bell.fill",
+            @"camera.fill": @"camera",
+            @"internaldrive.fill": @"folder.fill",
+            @"arrow.up.arrow.down.circle.fill": @"arrow.up.arrow.down",
+            @"arrow.counterclockwise.circle.fill": @"arrow.counterclockwise",
+            @"globe": @"network",
+            @"megaphone.fill": @"megaphone",
+            @"person.3.fill": @"person.2.fill",
+        };
+    });
+    return fallbacks[symbolName] ?: @"circle.fill";
+}
+
+static UIImage *mxResolveSharedSymbol(NSString *symbolName, UIImageSymbolConfiguration *cfg) {
+    UIImage *sym = [UIImage systemImageNamed:symbolName withConfiguration:cfg];
+    if (sym) return sym;
+    NSString *fb = mxSymbolFallbackName(symbolName);
+    sym = [UIImage systemImageNamed:fb withConfiguration:cfg];
+    if (sym) return sym;
+    if ([fb isEqualToString:@"smallcircle.fill.circle.fill"]) {
+        sym = [UIImage systemImageNamed:@"circle.fill" withConfiguration:cfg];
+        if (sym) return sym;
+    }
+    return [UIImage systemImageNamed:@"circle.fill" withConfiguration:cfg];
+}
+
+UIImage *mxBadgedIconStyled(NSString *symbolName,
+                            UIColor *bgColor,
+                            CGFloat size,
+                            CGFloat cornerRadius,
+                            CGFloat symbolPointSize,
+                            BOOL useGradient,
+                            UITraitCollection *traits) {
+    BOOL monochrome = [[NSUserDefaults standardUserDefaults] boolForKey:kMonochromeIcons];
+    UITraitCollection *effTraits = traits ?: [UITraitCollection currentTraitCollection];
+    BOOL isDark = (effTraits.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *resolvedBg = bgColor ? [bgColor resolvedColorWithTraitCollection:effTraits] : UIColor.systemBlueColor;
+    CGFloat r = 0, g = 0, b = 0, a = 1;
+    if (![resolvedBg getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0.5;
+        [resolvedBg getWhite:&w alpha:&a];
+        r = g = b = w;
+    }
+    CGFloat scale = UIScreen.mainScreen.scale;
+    NSString *cacheKey = [NSString stringWithFormat:@"%@|%.2f,%.2f,%.2f,%.2f|%.1f|%.1f|%.1f|%d|%d|%d|%.1f",
+                          symbolName ?: @"", r, g, b, a,
+                          size, cornerRadius, symbolPointSize,
+                          useGradient ? 1 : 0, isDark ? 1 : 0, monochrome ? 1 : 0, scale];
+    UIImage *cached = [mxSharedIconCache() objectForKey:cacheKey];
+    if (cached) return cached;
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = scale;
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size) format:fmt];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        if (!monochrome) {
+            CGRect rect = CGRectMake(0, 0, size, size);
+            UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:rect
+                                                            cornerRadius:cornerRadius];
+            [path addClip];
+            if (useGradient) {
+                CGFloat topR = MIN(1.0, r + 0.08), topG = MIN(1.0, g + 0.08), topB = MIN(1.0, b + 0.08);
+                CGFloat botR = MAX(0.0, r - 0.07), botG = MAX(0.0, g - 0.07), botB = MAX(0.0, b - 0.07);
+                UIColor *topColor = [UIColor colorWithRed:topR green:topG blue:topB alpha:a];
+                UIColor *botColor = [UIColor colorWithRed:botR green:botG blue:botB alpha:a];
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                CFArrayRef colors = (__bridge CFArrayRef)@[(__bridge id)topColor.CGColor, (__bridge id)botColor.CGColor];
+                CGFloat locs[2] = {0.0, 1.0};
+                CGGradientRef grad = CGGradientCreateWithColors(cs, colors, locs);
+                CGContextDrawLinearGradient(ctx.CGContext, grad, CGPointMake(0, 0), CGPointMake(0, size), 0);
+                if (grad) CGGradientRelease(grad);
+                if (cs) CGColorSpaceRelease(cs);
+            } else {
+                [resolvedBg setFill];
+                [path fill];
+            }
+        }
+
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
+            configurationWithPointSize:(monochrome ? symbolPointSize + 1.5 : symbolPointSize)
+                                weight:(monochrome ? UIImageSymbolWeightMedium : UIImageSymbolWeightSemibold)];
+        UIImage *sym = mxResolveSharedSymbol(symbolName ?: @"circle.fill", cfg);
+        if (sym) {
+            UIColor *tint = monochrome
+                ? (isDark ? [UIColor colorWithWhite:0.78 alpha:1.0] : [UIColor colorWithWhite:0.25 alpha:1.0])
+                : [UIColor whiteColor];
+            UIImage *tinted = [sym imageWithTintColor:tint
+                                        renderingMode:UIImageRenderingModeAlwaysOriginal];
+            CGSize s = tinted.size;
+            [tinted drawInRect:CGRectMake((size - s.width) / 2.0,
+                                          (size - s.height) / 2.0, s.width, s.height)];
+        }
+    }];
+    if (img) [mxSharedIconCache() setObject:img forKey:cacheKey];
+    return img;
+}
+
+UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
+    return mxBadgedIconStyled(symbolName, bgColor, 26.0, 6.5, 14.5, YES, nil);
+}
+
+UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitCollection *traits) {
+    return mxBadgedIconStyled(symbolName, bgColor, 26.0, 6.5, 14.5, YES, traits);
+}
+
+// MARK: - MXSettingsRowCell
+
+@implementation MXSettingsRowCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if (!(self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) return nil;
+    self.preservesSuperviewLayoutMargins = NO;
+    self.layoutMargins = UIEdgeInsetsZero;
+    self.contentView.layoutMargins = UIEdgeInsetsZero;
+    self.separatorInset = [MXSettingsStyle separatorInset];
+    [self applyStandardCardBackground];
+
+    _iconSlot = [UIView new];
+    _iconSlot.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.contentView addSubview:_iconSlot];
+
+    _iconView = [UIImageView new];
+    _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+    _iconView.contentMode = UIViewContentModeScaleAspectFit;
+    [_iconSlot addSubview:_iconView];
+
+    _titleLabel = [UILabel new];
+    _titleLabel.numberOfLines = 0;
+    _titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightRegular]];
+    _titleLabel.adjustsFontForContentSizeCategory = YES;
+    [_titleLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+
+    _subtitleLabel = [UILabel new];
+    _subtitleLabel.numberOfLines = 0;
+    _subtitleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular]];
+    _subtitleLabel.textColor = UIColor.secondaryLabelColor;
+    _subtitleLabel.adjustsFontForContentSizeCategory = YES;
+    _subtitleLabel.hidden = YES;
+    [_subtitleLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+
+    _textStack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _subtitleLabel]];
+    _textStack.translatesAutoresizingMaskIntoConstraints = NO;
+    _textStack.axis = UILayoutConstraintAxisVertical;
+    _textStack.spacing = 2.0;
+    _textStack.alignment = UIStackViewAlignmentLeading;
+    [self.contentView addSubview:_textStack];
+
+    _trailingContainer = [UIView new];
+    _trailingContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    [_trailingContainer setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_trailingContainer setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [self.contentView addSubview:_trailingContainer];
+
+    _toggleSwitch = [UISwitch new];
+    _toggleSwitch.translatesAutoresizingMaskIntoConstraints = NO;
+    _toggleSwitch.hidden = YES;
+    [_trailingContainer addSubview:_toggleSwitch];
+
+    _counterLabel = [UILabel new];
+    _counterLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular]];
+    _counterLabel.textColor = UIColor.secondaryLabelColor;
+    _counterLabel.textAlignment = NSTextAlignmentRight;
+    _counterLabel.adjustsFontForContentSizeCategory = YES;
+    [_counterLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    _counterMinWidthConstraint = [_counterLabel.widthAnchor constraintGreaterThanOrEqualToConstant:0.0];
+
+    UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightSemibold];
+    _chevronView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.forward" withConfiguration:chevCfg]];
+    _chevronView.tintColor = UIColor.tertiaryLabelColor;
+    _chevronView.contentMode = UIViewContentModeScaleAspectFit;
+    _chevronView.translatesAutoresizingMaskIntoConstraints = NO;
+    [_chevronView.widthAnchor constraintEqualToConstant:11.0].active = YES;
+    [_chevronView.heightAnchor constraintEqualToConstant:13.0].active = YES;
+
+    _linkStack = [[UIStackView alloc] initWithArrangedSubviews:@[_counterLabel, _chevronView]];
+    _linkStack.translatesAutoresizingMaskIntoConstraints = NO;
+    _linkStack.axis = UILayoutConstraintAxisHorizontal;
+    _linkStack.spacing = 7.0;
+    _linkStack.alignment = UIStackViewAlignmentCenter;
+    _linkStack.hidden = YES;
+    [_trailingContainer addSubview:_linkStack];
+
+    UIImageSymbolConfiguration *chkCfg = [UIImageSymbolConfiguration configurationWithPointSize:15.5 weight:UIImageSymbolWeightSemibold];
+    _checkmarkView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark" withConfiguration:chkCfg]];
+    _checkmarkView.tintColor = UIColor.systemBlueColor;
+    _checkmarkView.contentMode = UIViewContentModeScaleAspectFit;
+    _checkmarkView.translatesAutoresizingMaskIntoConstraints = NO;
+    _checkmarkView.hidden = YES;
+    [_trailingContainer addSubview:_checkmarkView];
+
+    _iconSlotWidth = [_iconSlot.widthAnchor constraintEqualToConstant:28.0];
+    _iconWidth = [_iconView.widthAnchor constraintEqualToConstant:26.0];
+    _iconHeight = [_iconView.heightAnchor constraintEqualToConstant:26.0];
+    _minHeightConstraint = [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:50.0];
+    _minHeightConstraint.priority = 999;
+    _topPadConstraint = [_textStack.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:10.0];
+    _bottomPadConstraint = [_textStack.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-10.0];
+
+    [NSLayoutConstraint activateConstraints:@[
+        _minHeightConstraint,
+        _counterMinWidthConstraint,
+        [_iconSlot.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16.0],
+        [_iconSlot.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+        _iconSlotWidth,
+        [_iconSlot.heightAnchor constraintEqualToAnchor:_iconView.heightAnchor],
+
+        [_iconView.centerXAnchor constraintEqualToAnchor:_iconSlot.centerXAnchor],
+        [_iconView.centerYAnchor constraintEqualToAnchor:_iconSlot.centerYAnchor],
+        _iconWidth,
+        _iconHeight,
+
+        [_textStack.leadingAnchor constraintEqualToAnchor:_iconSlot.trailingAnchor constant:12.0],
+        [_textStack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+        _topPadConstraint,
+        _bottomPadConstraint,
+        [_textStack.trailingAnchor constraintLessThanOrEqualToAnchor:_trailingContainer.leadingAnchor constant:-10.0],
+
+        [_trailingContainer.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
+        [_trailingContainer.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+
+        [_toggleSwitch.leadingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor],
+        [_toggleSwitch.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
+        [_toggleSwitch.topAnchor constraintEqualToAnchor:_trailingContainer.topAnchor],
+        [_toggleSwitch.bottomAnchor constraintEqualToAnchor:_trailingContainer.bottomAnchor],
+
+        [_linkStack.leadingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor],
+        [_linkStack.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
+        [_linkStack.topAnchor constraintEqualToAnchor:_trailingContainer.topAnchor],
+        [_linkStack.bottomAnchor constraintEqualToAnchor:_trailingContainer.bottomAnchor],
+
+        [_checkmarkView.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
+        [_checkmarkView.centerYAnchor constraintEqualToAnchor:_trailingContainer.centerYAnchor],
+        [_checkmarkView.widthAnchor constraintEqualToConstant:20.0],
+        [_checkmarkView.heightAnchor constraintEqualToConstant:20.0],
+    ]];
+    return self;
+}
+
+- (void)applyStandardCardBackground {
+    self.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+}
+
+- (void)configureIconSymbol:(NSString *)symbol
+                      color:(UIColor *)color
+                       size:(CGFloat)size
+               cornerRadius:(CGFloat)cornerRadius
+                 symbolSize:(CGFloat)symbolSize {
+    self.currentSymbol = symbol;
+    self.currentColor = color;
+    self.currentIconSize = size;
+    self.currentCornerRadius = cornerRadius;
+    self.currentSymbolSize = symbolSize;
+    self.iconWidth.constant = size;
+    self.iconHeight.constant = size;
+    if (symbol.length > 0) {
+        self.iconView.image = mxBadgedIconStyled(symbol, color ?: UIColor.systemBlueColor, size, cornerRadius, symbolSize, YES, self.traitCollection);
+        self.iconView.hidden = NO;
+    } else {
+        self.iconView.image = nil;
+        self.iconView.hidden = YES;
+    }
+}
+
+- (void)hideAllAccessories {
+    self.toggleSwitch.hidden = YES;
+    self.linkStack.hidden = YES;
+    self.checkmarkView.hidden = YES;
+    self.counterMinWidthConstraint.constant = 0.0;
+}
+
+- (void)showToggleAccessory {
+    [self hideAllAccessories];
+    self.toggleSwitch.hidden = NO;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+}
+
+- (void)showLinkAccessoryWithText:(NSString *)text expanded:(BOOL)expanded showChevron:(BOOL)showChevron {
+    [self hideAllAccessories];
+    self.linkStack.hidden = NO;
+    self.counterLabel.text = text ?: @"";
+    self.counterLabel.hidden = (text.length == 0);
+    self.chevronView.hidden = !showChevron;
+    [self setChevronExpanded:expanded animated:NO];
+    self.selectionStyle = UITableViewCellSelectionStyleDefault;
+}
+
+- (void)showCheckmarkAccessory:(BOOL)selected {
+    [self hideAllAccessories];
+    self.checkmarkView.hidden = !selected;
+    self.selectionStyle = UITableViewCellSelectionStyleDefault;
+}
+
+- (void)showValueAccessoryWithText:(NSString *)text minWidth:(CGFloat)minWidth {
+    [self hideAllAccessories];
+    self.linkStack.hidden = NO;
+    self.counterLabel.text = text ?: @"";
+    self.counterLabel.hidden = NO;
+    self.counterMinWidthConstraint.constant = minWidth;
+    self.chevronView.hidden = YES;
+}
+
+- (void)setChevronExpanded:(BOOL)expanded animated:(BOOL)animated {
+    CGAffineTransform target = expanded ? CGAffineTransformMakeRotation((CGFloat)M_PI_2) : CGAffineTransformIdentity;
+    if (!animated || UIAccessibilityIsReduceMotionEnabled()) {
+        self.chevronView.transform = target;
+        return;
+    }
+    [UIView animateWithDuration:0.24
+                          delay:0.0
+                        options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+                         self.chevronView.transform = target;
+                     }
+                     completion:nil];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (!self.currentSymbol.length) return;
+    if (@available(iOS 13.0, *)) {
+        if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+            self.iconView.image = mxBadgedIconStyled(self.currentSymbol,
+                                                     self.currentColor ?: UIColor.systemBlueColor,
+                                                     self.currentIconSize,
+                                                     self.currentCornerRadius,
+                                                     self.currentSymbolSize,
+                                                     YES,
+                                                     self.traitCollection);
+        }
+    }
+}
+
+@end
+
+// MARK: - MXSettingsApplyBar
+
+@implementation MXSettingsApplyBar
+
+- (instancetype)initWithTitle:(NSString *)title target:(id)target action:(SEL)action {
+    UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial];
+    if (!(self = [super initWithEffect:blur])) return nil;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIView *topLine = [UIView new];
+    topLine.translatesAutoresizingMaskIntoConstraints = NO;
+    topLine.backgroundColor = UIColor.separatorColor;
+    [self.contentView addSubview:topLine];
+
+    _button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_button setTitle:title forState:UIControlStateNormal];
+    [_button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    _button.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    _button.backgroundColor = UIColor.systemIndigoColor;
+    _button.layer.cornerRadius = 24.0;
+    _button.layer.cornerCurve = kCACornerCurveContinuous;
+    _button.translatesAutoresizingMaskIntoConstraints = NO;
+    [_button addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:_button];
+
+    UILayoutGuide *safe = self.contentView.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [topLine.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+        [topLine.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+        [topLine.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+        [topLine.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale],
+
+        [_button.heightAnchor constraintEqualToConstant:48.0],
+        [_button.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10.0],
+        [_button.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16.0],
+        [_button.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16.0],
+        [_button.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor constant:-8.0],
+    ]];
+    return self;
+}
+
+- (void)setVisible:(BOOL)visible animated:(BOOL)animated {
+    if (!visible) {
+        if (self.hidden) return;
+        if (!animated || UIAccessibilityIsReduceMotionEnabled()) {
+            self.hidden = YES;
+            self.alpha = 0.0;
+            return;
+        }
+        [UIView animateWithDuration:0.2 animations:^{
+            self.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            if (finished && self.alpha == 0.0) self.hidden = YES;
+        }];
+        return;
+    }
+
+    BOOL wasHidden = self.hidden;
+    self.hidden = NO;
+    if (wasHidden && animated && !UIAccessibilityIsReduceMotionEnabled()) {
+        self.alpha = 0.0;
+        self.transform = CGAffineTransformMakeTranslation(0, 12.0);
+        [UIView animateWithDuration:0.24
+                              delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{
+                             self.alpha = 1.0;
+                             self.transform = CGAffineTransformIdentity;
+                         }
+                         completion:nil];
+    } else {
+        self.alpha = 1.0;
+        self.transform = CGAffineTransformIdentity;
+    }
+}
+
+@end

@@ -18,7 +18,10 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
 @property(nonatomic, strong) UIImageView *badge;
 @property(nonatomic, strong) UILabel *heading;
 @property(nonatomic, strong) UILabel *caption;
+@property(nonatomic, strong) UILabel *statusLabel;
 @property(nonatomic, strong) UIView *rule;
+@property(nonatomic, copy) NSString *iconSymbol;
+@property(nonatomic, strong) UIColor *iconColor;
 @end
 
 @implementation MXMenuCell
@@ -29,18 +32,16 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   self.isAccessibilityElement = YES;
   self.accessibilityTraits = UIAccessibilityTraitButton;
   _panel = [UIView new];
-  _panel.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-  _panel.layer.cornerRadius = 24;
+  _panel.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+  _panel.layer.cornerRadius = 22;
   _panel.layer.cornerCurve = kCACornerCurveContinuous;
   _panel.clipsToBounds = YES;
   [self.contentView addSubview:_panel];
   _badge = [UIImageView new];
-  _badge.layer.cornerRadius = 6;
-  _badge.clipsToBounds = YES;
   _badge.contentMode = UIViewContentModeScaleAspectFit;
   _heading = [UILabel new];
   _caption = [UILabel new];
-  _heading.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont systemFontOfSize:14.5]];
+  _heading.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
   _caption.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote] scaledFontForFont:[UIFont systemFontOfSize:12.5]];
   _caption.textColor = UIColor.secondaryLabelColor;
   _heading.numberOfLines = _caption.numberOfLines = 0;
@@ -48,13 +49,20 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   UIStackView *labels = [[UIStackView alloc] initWithArrangedSubviews:@[_heading, _caption]];
   labels.axis = UILayoutConstraintAxisVertical;
   labels.spacing = 2;
-  UIImageView *arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.forward"]];
+  _statusLabel = [UILabel new];
+  _statusLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:13.0]];
+  _statusLabel.textColor = UIColor.secondaryLabelColor;
+  _statusLabel.adjustsFontForContentSizeCategory = YES;
+  [_statusLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+  [_statusLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+  UIImageSymbolConfiguration *chevCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightSemibold];
+  UIImageView *arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.forward" withConfiguration:chevCfg]];
   arrow.tintColor = UIColor.tertiaryLabelColor;
   arrow.contentMode = UIViewContentModeScaleAspectFit;
   _rule = [UIView new];
   _rule.backgroundColor = UIColor.separatorColor;
   _panel.translatesAutoresizingMaskIntoConstraints = NO;
-  for (UIView *v in @[_badge, labels, arrow, _rule]) {
+  for (UIView *v in @[_badge, labels, _statusLabel, arrow, _rule]) {
     v.translatesAutoresizingMaskIntoConstraints = NO;
     [_panel addSubview:v];
   }
@@ -64,8 +72,8 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   [NSLayoutConstraint activateConstraints:@[
     [_panel.topAnchor constraintEqualToAnchor:body.topAnchor],
     [_panel.bottomAnchor constraintEqualToAnchor:body.bottomAnchor],
-    [_panel.leadingAnchor constraintEqualToAnchor:body.leadingAnchor constant:14],
-    [_panel.trailingAnchor constraintEqualToAnchor:body.trailingAnchor constant:-14],
+    [_panel.leadingAnchor constraintEqualToAnchor:body.leadingAnchor constant:16],
+    [_panel.trailingAnchor constraintEqualToAnchor:body.trailingAnchor constant:-16],
     minimum,
     [_badge.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:16],
     [_badge.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
@@ -73,10 +81,12 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
     [_badge.heightAnchor constraintEqualToConstant:28],
     [arrow.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor constant:-16],
     [arrow.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
-    [arrow.widthAnchor constraintEqualToConstant:9],
+    [arrow.widthAnchor constraintEqualToConstant:11],
     [arrow.heightAnchor constraintEqualToConstant:13],
+    [_statusLabel.trailingAnchor constraintEqualToAnchor:arrow.leadingAnchor constant:-7],
+    [_statusLabel.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
     [labels.leadingAnchor constraintEqualToAnchor:_badge.trailingAnchor constant:12],
-    [labels.trailingAnchor constraintEqualToAnchor:arrow.leadingAnchor constant:-9],
+    [labels.trailingAnchor constraintLessThanOrEqualToAnchor:_statusLabel.leadingAnchor constant:-8],
     [labels.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
     [labels.topAnchor constraintGreaterThanOrEqualToAnchor:_panel.topAnchor constant:10],
     [labels.bottomAnchor constraintLessThanOrEqualToAnchor:_panel.bottomAnchor constant:-10],
@@ -89,7 +99,16 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
 }
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
   [super setHighlighted:highlighted animated:animated];
-  self.panel.backgroundColor = highlighted ? UIColor.systemGray4Color : UIColor.secondarySystemGroupedBackgroundColor;
+  self.panel.backgroundColor = highlighted ? UIColor.systemGray4Color : [MXSettingsStyle cardBackgroundColor];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+  [super traitCollectionDidChange:previousTraitCollection];
+  if (!self.iconSymbol.length) return;
+  if (@available(iOS 13.0, *)) {
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+      self.badge.image = mxBadgedIconStyled(self.iconSymbol, self.iconColor, 28.0, 7.0, 15.0, YES, self.traitCollection);
+    }
+  }
 }
 @end
 
@@ -141,7 +160,22 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   cell.caption.text = row[4];
   cell.accessibilityLabel = row[3];
   cell.accessibilityValue = row[4];
-  cell.badge.image = mxBadgedIconStyled(row[1], row[2], 28.0, 7.0, 15.5, YES, cell.traitCollection);
+  cell.iconSymbol = row[1];
+  cell.iconColor = row[2];
+  cell.badge.image = mxBadgedIconStyled(row[1], row[2], 28.0, 7.0, 15.0, YES, cell.traitCollection);
+  NSInteger routeId = [row[0] integerValue];
+  NSString *status = @"";
+  if (routeId == GHOST_MODE) {
+    BOOL on = [[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled];
+    status = on ? MxTxt(@"Вкл.", @"On") : MxTxt(@"Выкл.", @"Off");
+  } else if (routeId == MXDebug) {
+    BOOL on = MxDebugLogIsEnabled();
+    status = on ? MxTxt(@"Активен", @"On") : MxTxt(@"Выкл.", @"Off");
+  } else if (routeId == LANGUAGE) {
+    status = mxIsRussian() ? @"Русский" : @"English";
+  }
+  cell.statusLabel.text = status;
+  cell.statusLabel.hidden = (status.length == 0);
   BOOL last = path.row + 1 == (NSInteger)self.groups[path.section].count;
   cell.panel.layer.maskedCorners = (path.row == 0 ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 0)
                                  | (last ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0);

@@ -60,13 +60,15 @@ class GhostPanelTests(unittest.TestCase):
             self.assertIn((k, sym), nested)
 
     def test_icon_cache_fallback_and_mx61_layout_invariants(self):
-        self.assertIn("mxBadgedIconStyled", host)
-        self.assertIn("mxIconCache", host)
-        self.assertIn("cache.countLimit = 128", host)
-        self.assertIn("mxSymbolFallbackName", host)
-        self.assertIn("mxResolveSymbol", host)
-        self.assertIn("CGGradientCreateWithColors", host)
-        self.assertIn("kMonochromeIcons", host)
+        design = (root / "UI/MxDesignSystem.m").read_text(encoding="utf-8")
+        self.assertIn('#import "MxDesignSystem.h"', host)
+        self.assertIn("mxBadgedIconStyled", design)
+        self.assertIn("mxSharedIconCache", design)
+        self.assertIn("cache.countLimit = 128", design)
+        self.assertIn("mxSymbolFallbackName", design)
+        self.assertIn("mxResolveSharedSymbol", design)
+        self.assertIn("CGGradientCreateWithColors", design)
+        self.assertIn("kMonochromeIcons", design)
 
         # No legacy double-padding hack
         self.assertNotIn("row.count == 2 ? 52 : 14", panel)

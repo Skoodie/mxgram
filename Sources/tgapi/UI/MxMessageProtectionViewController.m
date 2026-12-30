@@ -1,4 +1,5 @@
 #import "MxMessageProtectionViewController.h"
+#import "MxDesignSystem.h"
 #import "../Headers.h"
 #import "../MxProtectionPolicy.h"
 #import "../Constants.h"
@@ -222,6 +223,11 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = self.accountDisplayName.length ? self.accountDisplayName : MxPTxt(@"Чаты аккаунта", @"Account Chats");
+    self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
+    if (@available(iOS 15.0, *)) {
+        self.tableView.sectionHeaderTopPadding = 6.0;
+    }
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reloadPolicy)
                                                  name:@"MxProtectionPolicyDidChange"
@@ -446,6 +452,11 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPTxt(@"Защита сообщений", @"Message Protection");
+    self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
+    if (@available(iOS 15.0, *)) {
+        self.tableView.sectionHeaderTopPadding = 6.0;
+    }
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reloadDataFromPolicy)
                                                  name:@"MxProtectionPolicyDidChange"

@@ -1,4 +1,5 @@
 #import "MxDebugLogViewController.h"
+#import "MxDesignSystem.h"
 #import "Headers.h"
 #import "../Logger/Logger.h"
 
@@ -33,6 +34,8 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxLTxt(@"Модули", @"Modules");
+    self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:MxLTxt(@"Все", @"All")
                 style:UIBarButtonItemStylePlain
@@ -163,11 +166,16 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxLTxt(@"Журнал отладки", @"Debug Log");
-    self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.displayedEntries = @[];
     self.searchText = @"";
 
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
+    self.tableView.backgroundColor = UIColor.clearColor;
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
+    if (@available(iOS 15.0, *)) {
+        self.tableView.sectionHeaderTopPadding = 6.0;
+    }
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
