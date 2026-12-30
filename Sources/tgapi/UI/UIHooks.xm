@@ -1254,8 +1254,10 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         return;
     }
     UIWindow *window = mxActiveKeyWindow();
+    NSString *testOpId = MxTestRecorderIsActive() ? MxTestRecorderNewOpId() : nil;
     if (!window) {
         MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
+        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"no_window"});
         return;
     }
     NSNumber *expectedAccNum = info[@"accountId"];
@@ -1263,12 +1265,20 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         int64_t activeAcc = [TLParser confirmedActiveAccountId];
         if (activeAcc > 0 && activeAcc != expectedAccNum.longLongValue) {
             MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
+            if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"account_mismatch"});
             return;
         }
     }
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MxDeleteBanner"]) {
         MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
+        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"banner_disabled"});
         return;
+    }
+    if (testOpId) {
+        MxTestRecorderRecordEvent("banner_requested", "confirmed", testOpId.UTF8String, @{
+            @"requested": @YES,
+            @"stageDetail": isDeferred ? @"deferred" : @"live",
+        });
     }
 
     UIView *old = [window viewWithTag:998877];
@@ -1349,8 +1359,20 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         if (isDeferred) {
             MX_LOG_DEBUG(MxLogCatUI, "DeferredBannerDisplayed");
         }
+        if (testOpId) {
+            MxTestRecorderRecordEvent("banner_attached", "confirmed", testOpId.UTF8String, @{
+                @"attached": @YES,
+                @"windowVisible": @(!window.hidden && window.alpha > 0.01),
+            });
+        }
     } else {
         MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
+        if (testOpId) {
+            MxTestRecorderRecordEvent("banner_attached", "error", testOpId.UTF8String, @{
+                @"attached": @NO,
+                @"reason": @"superview_mismatch",
+            });
+        }
         return;
     }
     [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{

@@ -144,10 +144,11 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
 // MARK: - Main Debug Log Screen
 
 typedef NS_ENUM(NSInteger, MxDebugSection) {
-    MxDbgSecControl = 0,
-    MxDbgSecStats   = 1,
-    MxDbgSecActions = 2,
-    MxDbgSecLogs    = 3,
+    MxDbgSecTestRec = 0,
+    MxDbgSecControl = 1,
+    MxDbgSecStats   = 2,
+    MxDbgSecActions = 3,
+    MxDbgSecLogs    = 4,
 };
 
 @interface MxDebugLogViewController () <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
@@ -340,11 +341,12 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
+    return 5;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
+    case MxDbgSecTestRec: return MxLTxt(@"Записать тест", @"Record Test");
     case MxDbgSecControl: return MxLTxt(@"Сессия отладки", @"Debug Session");
     case MxDbgSecStats:   return MxLTxt(@"Статистика", @"Statistics");
     case MxDbgSecActions: return MxLTxt(@"Действия", @"Actions");
@@ -355,6 +357,11 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
+    case MxDbgSecTestRec: {
+        NSDictionary *st = MxTestRecorderStatus();
+        BOOL hasReport = ([st[@"completed"] boolValue] || [st[@"active"] boolValue]) && [st[@"sessionId"] length] > 0;
+        return hasReport ? 4 : 3;
+    }
     case MxDbgSecControl: return 4;
     case MxDbgSecStats:   return 3;
     case MxDbgSecActions: return 5;
@@ -364,6 +371,54 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == MxDbgSecTestRec) {
+        MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"dbgRow" forIndexPath:indexPath];
+        NSDictionary *st = MxTestRecorderStatus();
+        BOOL active = [st[@"active"] boolValue];
+        BOOL completed = [st[@"completed"] boolValue];
+        NSInteger evCount = [st[@"eventCount"] integerValue];
+        double remSec = [st[@"remainingSeconds"] doubleValue];
+
+        if (indexPath.row == 0) {
+            [cell configureIconSymbol:@"list.bullet.rectangle" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Сценарий", @"Scenario");
+            cell.subtitleLabel.hidden = YES;
+            [cell showLinkAccessoryWithText:(st[@"scenarioName"] ?: @"") expanded:NO showChevron:YES];
+        } else if (indexPath.row == 1) {
+            UIColor *stCol = active ? UIColor.systemGreenColor : (completed ? UIColor.systemBlueColor : UIColor.systemGrayColor);
+            [cell configureIconSymbol:(active ? @"record.circle.fill" : @"clock.fill") color:stCol size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = active ? MxLTxt(@"Идёт запись теста", @"Recording active")
+                                 : (completed ? MxLTxt(@"Тест завершён", @"Test finished") : MxLTxt(@"Запись выключена", @"Not recording"));
+            if (active) {
+                NSInteger mins = MAX(1, (NSInteger)ceil(remSec / 60.0));
+                cell.subtitleLabel.text = [NSString stringWithFormat:MxLTxt(@"~%ld мин осталось · событий: %ld", @"~%ld min left · events: %ld"), (long)mins, (long)evCount];
+            } else if (completed) {
+                cell.subtitleLabel.text = [NSString stringWithFormat:MxLTxt(@"Готово к экспорту · событий: %ld", @"Ready to export · events: %ld"), (long)evCount];
+            } else {
+                cell.subtitleLabel.text = MxLTxt(@"Выберите сценарий и нажмите «Начать тест»", @"Choose a scenario and tap Start Test");
+            }
+            cell.subtitleLabel.hidden = NO;
+            [cell hideAllAccessories];
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        } else if (indexPath.row == 2) {
+            [cell configureIconSymbol:(active ? @"stop.circle.fill" : @"play.circle.fill")
+                                color:(active ? UIColor.systemRedColor : UIColor.systemGreenColor)
+                                 size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = active ? MxLTxt(@"Закончить и экспортировать", @"Finish and Export")
+                                          : MxLTxt(@"Начать тест", @"Start Test");
+            cell.titleLabel.textColor = active ? UIColor.systemRedColor : UIColor.systemBlueColor;
+            cell.subtitleLabel.hidden = YES;
+            [cell hideAllAccessories];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else {
+            [cell configureIconSymbol:@"square.and.arrow.up.fill" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = MxLTxt(@"Экспорт отчёта теста", @"Export Test Report");
+            cell.subtitleLabel.hidden = YES;
+            [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+        }
+        return cell;
+    }
+
     if (indexPath.section == MxDbgSecControl) {
         MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"dbgRow" forIndexPath:indexPath];
         if (indexPath.row == 0) {
@@ -486,6 +541,63 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == MxDbgSecTestRec) {
+        NSDictionary *st = MxTestRecorderStatus();
+        BOOL active = [st[@"active"] boolValue];
+        __weak typeof(self) weakSelf = self;
+        if (indexPath.row == 0) {
+            UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxLTxt(@"Сценарий теста", @"Test Scenario") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+            for (NSInteger sc = 0; sc <= 2; sc++) {
+                [sheet addAction:[UIAlertAction actionWithTitle:MxTestRecorderScenarioName((MxTestScenario)sc)
+                                                          style:UIAlertActionStyleDefault
+                                                        handler:^(UIAlertAction *a) {
+                    MxTestRecorderSetScenario((MxTestScenario)sc);
+                    [weakSelf reloadDataFromLogger];
+                }]];
+            }
+            [sheet addAction:[UIAlertAction actionWithTitle:MxLTxt(@"Отмена", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+            if (sheet.popoverPresentationController) {
+                sheet.popoverPresentationController.sourceView = tableView;
+                sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
+            }
+            [self presentViewController:sheet animated:YES completion:nil];
+        } else if (indexPath.row == 2) {
+            if (active) {
+                MxTestRecorderFinish();
+                [self reloadDataFromLogger];
+                MxReportPreviewViewController *preview = [[MxReportPreviewViewController alloc] init];
+                preview.title = MxLTxt(@"Отчёт теста", @"Test Report");
+                preview.reportText = MxTestRecorderBuildReport();
+                preview.suggestedFileName = [NSString stringWithFormat:@"mxgram-test-%@.txt", st[@"sessionId"] ?: @"report"];
+                [self.navigationController pushViewController:preview animated:YES];
+            } else {
+                UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxLTxt(@"Длительность теста", @"Test Duration") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+                NSArray<NSNumber *> *durations = @[@5, @15, @30, @60];
+                MxTestScenario sc = MxTestRecorderGetScenario();
+                for (NSNumber *mins in durations) {
+                    [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:MxLTxt(@"%ld минут", @"%ld minutes"), (long)mins.integerValue]
+                                                              style:UIAlertActionStyleDefault
+                                                            handler:^(UIAlertAction *a) {
+                        MxTestRecorderStart(sc, mins.integerValue);
+                        [weakSelf reloadDataFromLogger];
+                    }]];
+                }
+                [sheet addAction:[UIAlertAction actionWithTitle:MxLTxt(@"Отмена", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+                if (sheet.popoverPresentationController) {
+                    sheet.popoverPresentationController.sourceView = tableView;
+                    sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
+                }
+                [self presentViewController:sheet animated:YES completion:nil];
+            }
+        } else if (indexPath.row == 3) {
+            MxReportPreviewViewController *preview = [[MxReportPreviewViewController alloc] init];
+            preview.title = MxLTxt(@"Отчёт теста", @"Test Report");
+            preview.reportText = MxTestRecorderBuildReport();
+            preview.suggestedFileName = [NSString stringWithFormat:@"mxgram-test-%@.txt", st[@"sessionId"] ?: @"report"];
+            [self.navigationController pushViewController:preview animated:YES];
+        }
+        return;
+    }
     if (indexPath.section == MxDbgSecControl) {
         if (indexPath.row == 1) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxLTxt(@"Длительность сессии", @"Session Duration") message:nil preferredStyle:UIAlertControllerStyleActionSheet];

@@ -199,6 +199,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 @property (nonatomic) int64_t editingPeer;
 @property (nonatomic, assign) BOOL hasLoadedOnce;
 @property (nonatomic, assign) MxChatProtectionMode lastRenderedChatMode;
+@property (nonatomic, copy) NSString *activeTestOpId;
 @end
 
 @implementation MxAccountChatProtectionViewController
@@ -340,8 +341,14 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     if (sameStructure) {
         // Avoid reloadData during UISwitch toggle animation: updating visible cells in-place
         // prevents mid-animation switch reuse/bleed artifacts.
+        if (MxTestRecorderIsActive()) {
+            MxTestRecorderRecordEvent("table_update", "confirmed", self.activeTestOpId.UTF8String, @{@"mode": @"in_place"});
+        }
         [self refreshVisibleRowsInPlace];
     } else {
+        if (MxTestRecorderIsActive()) {
+            MxTestRecorderRecordEvent("table_update", "confirmed", self.activeTestOpId.UTF8String, @{@"mode": self.hasLoadedOnce ? @"reload_data" : @"initial_load"});
+        }
         [self.tableView reloadData];
     }
 }
@@ -396,11 +403,69 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     return mxProtGlobalFlag(edit) && mxProtAccountFlag(MxProtectionGetAccountRule(self.accountId), edit);
 }
 
+static NSUInteger mxCountSwitchesInView(UIView *view) {
+    if (!view) return 0;
+    NSUInteger count = [view isKindOfClass:[UISwitch class]] ? 1 : 0;
+    for (UIView *sub in view.subviews) count += mxCountSwitchesInView(sub);
+    return count;
+}
+
+- (void)recordSwitchGeometryForCell:(MXSettingsRowCell *)cell stage:(const char *)stage opId:(NSString *)opId {
+    if (!MxTestRecorderIsActive() || !cell) return;
+    CGRect cellBounds = cell.contentView.bounds;
+    CGRect accFrame = cell.trailingContainer.frame;
+    CGRect swInCell = [cell.toggleSwitch convertRect:cell.toggleSwitch.bounds toView:cell.contentView];
+    BOOL overflow = (CGRectGetMaxX(swInCell) > CGRectGetMaxX(cellBounds) + 1.0) ||
+                    (CGRectGetMinX(swInCell) < -1.0) ||
+                    (CGRectGetMaxY(swInCell) > CGRectGetMaxY(cellBounds) + 1.0);
+    MxTestRecorderRecordEvent(stage,
+                              overflow ? "error" : "confirmed",
+                              opId.UTF8String,
+                              @{
+                                  @"switches": @(mxCountSwitchesInView(cell.contentView)),
+                                  @"cellW": @((NSInteger)round(CGRectGetWidth(cellBounds))),
+                                  @"cellH": @((NSInteger)round(CGRectGetHeight(cellBounds))),
+                                  @"accW": @((NSInteger)round(CGRectGetWidth(accFrame))),
+                                  @"accH": @((NSInteger)round(CGRectGetHeight(accFrame))),
+                                  @"swW": @((NSInteger)round(CGRectGetWidth(swInCell))),
+                                  @"swH": @((NSInteger)round(CGRectGetHeight(swInCell))),
+                                  @"overflow": @(overflow),
+                              });
+}
+
 - (void)accountSwitchChanged:(UISwitch *)sw {
     NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
     BOOL edit = sw.tag == 1;
+    BOOL before = mxProtAccountFlag(rule, edit);
+    BOOL after = sw.isOn;
+    NSString *opId = nil;
+    if (MxTestRecorderIsActive()) {
+        opId = MxTestRecorderNewOpId();
+        self.activeTestOpId = opId;
+        MxTestRecorderRecordEvent("switch_tap",
+                                  "confirmed",
+                                  opId.UTF8String,
+                                  @{
+                                      @"setting": edit ? @"account_edit" : @"account_delete",
+                                      @"before": @(before),
+                                      @"after": @(after),
+                                  });
+        NSIndexPath *ip = [NSIndexPath indexPathForRow:edit ? 1 : 0 inSection:0];
+        MXSettingsRowCell *cell = [self.tableView cellForRowAtIndexPath:ip];
+        if ([cell isKindOfClass:[MXSettingsRowCell class]]) {
+            [self recordSwitchGeometryForCell:cell stage:"switch_geom_before" opId:opId];
+        }
+    }
     MxProtectionSetAccountFlags(self.accountId, edit ? mxProtAccountFlag(rule, NO) : sw.isOn,
                                 edit ? sw.isOn : mxProtAccountFlag(rule, YES));
+    if (MxTestRecorderIsActive() && opId.length) {
+        NSIndexPath *ip = [NSIndexPath indexPathForRow:edit ? 1 : 0 inSection:0];
+        MXSettingsRowCell *cell = [self.tableView cellForRowAtIndexPath:ip];
+        if ([cell isKindOfClass:[MXSettingsRowCell class]]) {
+            [self recordSwitchGeometryForCell:cell stage:"switch_geom_after" opId:opId];
+        }
+        self.activeTestOpId = nil;
+    }
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {

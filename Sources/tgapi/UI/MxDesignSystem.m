@@ -1,5 +1,6 @@
 #import "MxDesignSystem.h"
 #import "../Constants.h"
+#import "../Logger/Logger.h"
 
 @implementation MXSettingsStyle
 
@@ -253,65 +254,136 @@ static UIUserInterfaceStyle mxStyleFromBarsInView(UIView *view, int depth) {
     return UIUserInterfaceStyleUnspecified;
 }
 
-UIUserInterfaceStyle mxResolveClientInterfaceStyle(UIViewController *presenter) {
+static NSString *mxStyleToken(UIUserInterfaceStyle style) {
+    if (style == UIUserInterfaceStyleDark) return @"dark";
+    if (style == UIUserInterfaceStyleLight) return @"light";
+    return @"unspecified";
+}
+
+static UIUserInterfaceStyle mxResolveClientInterfaceStyleDetailed(UIViewController *presenter,
+                                                                  NSString **outSource,
+                                                                  BOOL *outEstimated) {
     // 1. Explicit overrideUserInterfaceStyle on presenter, ancestors, or window.
     UIViewController *vc = presenter;
     for (int i = 0; i < 8 && vc; i++) {
         if (vc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"explicit_override";
+            if (outEstimated) *outEstimated = NO;
             return vc.overrideUserInterfaceStyle;
         }
         if (vc.isViewLoaded && vc.view.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"explicit_override";
+            if (outEstimated) *outEstimated = NO;
             return vc.view.overrideUserInterfaceStyle;
         }
         vc = vc.parentViewController;
     }
     UIWindow *win = (presenter && presenter.isViewLoaded) ? presenter.view.window : nil;
     if (win && win.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        if (outSource) *outSource = @"explicit_override";
+        if (outEstimated) *outEstimated = NO;
         return win.overrideUserInterfaceStyle;
     }
 
     // 2. Actual rendered client background luminance (handles manual Swiftgram Light/Dark theme).
     if (presenter && presenter.isViewLoaded) {
         UIUserInterfaceStyle s = mxStyleFromViewBackground(presenter.view);
-        if (s != UIUserInterfaceStyleUnspecified) return s;
+        if (s != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"luminance_estimate";
+            if (outEstimated) *outEstimated = YES;
+            return s;
+        }
         if (presenter.navigationController.navigationBar) {
             s = mxStyleFromBarsInView(presenter.navigationController.navigationBar, 0);
-            if (s != UIUserInterfaceStyleUnspecified) return s;
+            if (s != UIUserInterfaceStyleUnspecified) {
+                if (outSource) *outSource = @"luminance_estimate";
+                if (outEstimated) *outEstimated = YES;
+                return s;
+            }
         }
         s = mxStyleFromBarsInView(presenter.view, 0);
-        if (s != UIUserInterfaceStyleUnspecified) return s;
+        if (s != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"luminance_estimate";
+            if (outEstimated) *outEstimated = YES;
+            return s;
+        }
     }
     if (win) {
         UIUserInterfaceStyle s = mxStyleFromViewBackground(win.rootViewController.view);
-        if (s != UIUserInterfaceStyleUnspecified) return s;
+        if (s != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"luminance_estimate";
+            if (outEstimated) *outEstimated = YES;
+            return s;
+        }
         s = mxStyleFromViewBackground(win);
-        if (s != UIUserInterfaceStyleUnspecified) return s;
+        if (s != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"luminance_estimate";
+            if (outEstimated) *outEstimated = YES;
+            return s;
+        }
     }
 
     // 3. Status bar style fallback (Telegram sets light/dark content to match active theme).
     if (presenter) {
         UIStatusBarStyle sb = presenter.preferredStatusBarStyle;
-        if (sb == UIStatusBarStyleLightContent) return UIUserInterfaceStyleDark;
+        if (sb == UIStatusBarStyleLightContent) {
+            if (outSource) *outSource = @"status_bar";
+            if (outEstimated) *outEstimated = YES;
+            return UIUserInterfaceStyleDark;
+        }
         if (@available(iOS 13.0, *)) {
-            if (sb == UIStatusBarStyleDarkContent) return UIUserInterfaceStyleLight;
+            if (sb == UIStatusBarStyleDarkContent) {
+                if (outSource) *outSource = @"status_bar";
+                if (outEstimated) *outEstimated = YES;
+                return UIUserInterfaceStyleLight;
+            }
         }
         if (presenter.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            if (outSource) *outSource = @"trait_collection";
+            if (outEstimated) *outEstimated = NO;
             return presenter.traitCollection.userInterfaceStyle;
         }
     }
 
     // 4. Fallback to system iOS theme.
+    if (outSource) *outSource = @"system_fallback";
+    if (outEstimated) *outEstimated = NO;
     if (UIScreen.mainScreen.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
         return UIScreen.mainScreen.traitCollection.userInterfaceStyle;
     }
     return UIUserInterfaceStyleUnspecified;
 }
 
+UIUserInterfaceStyle mxResolveClientInterfaceStyle(UIViewController *presenter) {
+    return mxResolveClientInterfaceStyleDetailed(presenter, NULL, NULL);
+}
+
 void mxApplyClientThemeToViewController(UIViewController *target, UIViewController *presenter) {
     if (!target) return;
-    UIUserInterfaceStyle style = mxResolveClientInterfaceStyle(presenter);
+    UIUserInterfaceStyle beforeStyle = target.overrideUserInterfaceStyle;
+    NSString *source = nil;
+    BOOL estimated = NO;
+    UIUserInterfaceStyle style = mxResolveClientInterfaceStyleDetailed(presenter, &source, &estimated);
     if (style != UIUserInterfaceStyleUnspecified) {
         target.overrideUserInterfaceStyle = style;
+    }
+    if (MxTestRecorderIsActive()) {
+        NSString *op = MxTestRecorderNewOpId();
+        UIUserInterfaceStyle iosStyle = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+        UIUserInterfaceStyle actual = target.traitCollection.userInterfaceStyle;
+        MxTestRecorderRecordEvent("theme_resolve",
+                                  (style != UIUserInterfaceStyleUnspecified) ? "confirmed" : "skipped",
+                                  op.UTF8String,
+                                  @{
+                                      @"iosStyle": mxStyleToken(iosStyle),
+                                      @"source": source ?: @"unknown",
+                                      @"estimated": @(estimated),
+                                      @"beforeStyle": mxStyleToken(beforeStyle),
+                                      @"afterStyle": mxStyleToken(target.overrideUserInterfaceStyle),
+                                      @"applied": @(style != UIUserInterfaceStyleUnspecified),
+                                      @"expected": mxStyleToken(style),
+                                      @"actual": mxStyleToken(actual),
+                                  });
     }
 }
 

@@ -795,6 +795,7 @@ static void mxLoadSessionStateFromDefaults(void) {
 __attribute__((constructor(105))) static void mxInitDebugLoggerCtor(void) {
     @autoreleasepool {
         mxLoadSessionStateFromDefaults();
+        MxTestRecorderOnAppLaunch();
     }
 }
 
@@ -2267,4 +2268,432 @@ NSData *decompressGzip(const void *input, size_t inputLen) {
 
     inflateEnd(&strm);
     return (result.length > 0) ? result : nil;
+}
+
+// MARK: - Test Recorder ("Записать тест")
+// Privacy-safe, session-scoped, bounded off-main buffer, zero background timers.
+
+static NSString *const kMxTestRecActiveKey       = @"MxTestRecActive";
+static NSString *const kMxTestRecCompletedKey    = @"MxTestRecCompleted";
+static NSString *const kMxTestRecSessionIdKey    = @"MxTestRecSessionId";
+static NSString *const kMxTestRecScenarioKey     = @"MxTestRecScenario";
+static NSString *const kMxTestRecStartedAtKey    = @"MxTestRecStartedAt";
+static NSString *const kMxTestRecExpiresAtKey    = @"MxTestRecExpiresAt";
+static NSString *const kMxTestRecFinishedAtKey   = @"MxTestRecFinishedAt";
+static NSString *const kMxTestRecRestartsKey     = @"MxTestRecRestarts";
+static NSString *const kMxTestRecPrevEnabledKey  = @"MxTestRecPrevEnabled";
+static NSString *const kMxTestRecPrevLevelKey    = @"MxTestRecPrevLevel";
+static NSString *const kMxTestRecPrevMaskKey     = @"MxTestRecPrevMask";
+static NSString *const kMxTestRecPrevDurationKey = @"MxTestRecPrevDuration";
+static NSString *const kMxTestRecPrevHasKey      = @"MxTestRecPrevHas";
+
+static const NSUInteger kMxTestRecMaxEvents = 256;
+static atomic_bool sMxTestRecActive = false;
+static dispatch_queue_t sMxTestRecQueue = nil;
+static NSMutableArray<NSDictionary<NSString *, id> *> *sMxTestRecEvents = nil;
+static NSString *sMxTestRecLoadedSessionId = nil;
+static atomic_int_fast64_t sMxTestRecEventCount = 0;
+
+static void mxTestRecEnsureQueue(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sMxTestRecQueue = dispatch_queue_create("com.mx.testrecorder", DISPATCH_QUEUE_SERIAL);
+        sMxTestRecEvents = [NSMutableArray array];
+    });
+}
+
+static NSString *mxTestRecDir(void) {
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSString *base = paths.firstObject ?: NSTemporaryDirectory();
+    NSString *dir = [base stringByAppendingPathComponent:@"MxTestRecorder"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+static NSString *mxTestRecFilePathForSession(NSString *sessionId) {
+    if (!sessionId.length) return nil;
+    return [mxTestRecDir() stringByAppendingPathComponent:[NSString stringWithFormat:@"session_%@.json", sessionId]];
+}
+
+static NSSet<NSString *> *mxTestRecAllowedFieldKeys(void) {
+    static NSSet<NSString *> *allowed = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        allowed = [NSSet setWithArray:@[
+            @"setting", @"before", @"after", @"mode", @"switches",
+            @"cellW", @"cellH", @"accW", @"accH", @"swW", @"swH", @"overflow",
+            @"entry", @"iosStyle", @"source", @"beforeStyle", @"afterStyle",
+            @"applied", @"estimated", @"expected", @"actual",
+            @"reason", @"owner", @"journal", @"requested", @"attached",
+            @"windowVisible", @"stageDetail", @"available",
+        ]];
+    });
+    return allowed;
+}
+
+static id mxTestRecSanitizeValue(id val) {
+    if ([val isKindOfClass:[NSNumber class]]) return val;
+    if (![val isKindOfClass:[NSString class]]) return nil;
+    NSString *s = (NSString *)val;
+    // Allow only short technical tokens (letters, digits, _, -, ., :, /).
+    if (s.length == 0 || s.length > 48) return nil;
+    static NSCharacterSet *forbidden = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableCharacterSet *ok = [NSMutableCharacterSet alphanumericCharacterSet];
+        [ok addCharactersInString:@"_-.:/"];
+        forbidden = [ok invertedSet];
+    });
+    if ([s rangeOfCharacterFromSet:forbidden].location != NSNotFound) {
+        return nil;
+    }
+    return s;
+}
+
+static void mxTestRecLoadSessionLocked(NSString *sessionId) {
+    if (!sessionId.length) {
+        [sMxTestRecEvents removeAllObjects];
+        sMxTestRecLoadedSessionId = nil;
+        atomic_store(&sMxTestRecEventCount, 0);
+        return;
+    }
+    if ([sMxTestRecLoadedSessionId isEqualToString:sessionId]) return;
+    [sMxTestRecEvents removeAllObjects];
+    NSString *path = mxTestRecFilePathForSession(sessionId);
+    NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    if (data.length > 0) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if ([parsed isKindOfClass:[NSArray class]]) {
+            for (id item in (NSArray *)parsed) {
+                if ([item isKindOfClass:[NSDictionary class]]) {
+                    [sMxTestRecEvents addObject:item];
+                }
+            }
+        }
+    }
+    sMxTestRecLoadedSessionId = [sessionId copy];
+    atomic_store(&sMxTestRecEventCount, (int64_t)sMxTestRecEvents.count);
+}
+
+static void mxTestRecPersistLocked(NSString *sessionId) {
+    NSString *path = mxTestRecFilePathForSession(sessionId);
+    if (!path) return;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:sMxTestRecEvents options:0 error:nil];
+    if (data) {
+        [data writeToFile:path options:NSDataWritingAtomic error:nil];
+    }
+}
+
+static void mxTestRecRestorePreviousLoggerSettings(NSUserDefaults *d) {
+    if (![d boolForKey:kMxTestRecPrevHasKey]) return;
+    BOOL prevEn = [d boolForKey:kMxTestRecPrevEnabledKey];
+    int32_t prevLvl = (int32_t)[d integerForKey:kMxTestRecPrevLevelKey];
+    uint32_t prevMask = (uint32_t)[[d objectForKey:kMxTestRecPrevMaskKey] unsignedIntValue];
+    NSInteger prevDur = [d integerForKey:kMxTestRecPrevDurationKey];
+    MxDebugLogSetLevel(prevLvl);
+    MxDebugLogSetCategoryMask(prevMask);
+    MxDebugLogSetEnabled(prevEn, prevDur > 0 ? prevDur : 15);
+    [d removeObjectForKey:kMxTestRecPrevHasKey];
+    [d removeObjectForKey:kMxTestRecPrevEnabledKey];
+    [d removeObjectForKey:kMxTestRecPrevLevelKey];
+    [d removeObjectForKey:kMxTestRecPrevMaskKey];
+    [d removeObjectForKey:kMxTestRecPrevDurationKey];
+}
+
+static void mxTestRecCheckExpiry(void) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if (![d boolForKey:kMxTestRecActiveKey]) {
+        atomic_store(&sMxTestRecActive, false);
+        return;
+    }
+    NSTimeInterval exp = [d doubleForKey:kMxTestRecExpiresAtKey];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (exp > 0 && now >= exp) {
+        atomic_store(&sMxTestRecActive, false);
+        [d setBool:NO forKey:kMxTestRecActiveKey];
+        [d setBool:YES forKey:kMxTestRecCompletedKey];
+        [d setDouble:exp forKey:kMxTestRecFinishedAtKey];
+        mxTestRecRestorePreviousLoggerSettings(d);
+    } else {
+        atomic_store(&sMxTestRecActive, true);
+    }
+}
+
+NSString *MxTestRecorderScenarioName(MxTestScenario scenario) {
+    BOOL isRu = NO;
+    NSString *lang = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
+    if (!lang.length) lang = [NSLocale preferredLanguages].firstObject ?: @"en";
+    isRu = [[lang lowercaseString] hasPrefix:@"ru"];
+    switch (scenario) {
+    case MxTestScenarioTheme:  return isRu ? @"Тема" : @"Theme";
+    case MxTestScenarioBanner: return isRu ? @"Баннер" : @"Banner";
+    default:                   return isRu ? @"Переключатели" : @"Switches";
+    }
+}
+
+MxTestScenario MxTestRecorderGetScenario(void) {
+    NSInteger v = [[NSUserDefaults standardUserDefaults] integerForKey:kMxTestRecScenarioKey];
+    if (v < 0 || v > 2) return MxTestScenarioSwitches;
+    return (MxTestScenario)v;
+}
+
+void MxTestRecorderSetScenario(MxTestScenario scenario) {
+    if (scenario < 0 || scenario > 2) scenario = MxTestScenarioSwitches;
+    [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)scenario forKey:kMxTestRecScenarioKey];
+}
+
+BOOL MxTestRecorderIsActive(void) {
+    if (!atomic_load(&sMxTestRecActive)) {
+        return NO;
+    }
+    mxTestRecCheckExpiry();
+    return atomic_load(&sMxTestRecActive);
+}
+
+void MxTestRecorderOnAppLaunch(void) {
+    mxTestRecEnsureQueue();
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if (![d boolForKey:kMxTestRecActiveKey]) {
+        atomic_store(&sMxTestRecActive, false);
+        return;
+    }
+    mxTestRecCheckExpiry();
+    if ([d boolForKey:kMxTestRecActiveKey]) {
+        NSInteger restarts = [d integerForKey:kMxTestRecRestartsKey] + 1;
+        [d setInteger:restarts forKey:kMxTestRecRestartsKey];
+        NSString *sid = [d stringForKey:kMxTestRecSessionIdKey];
+        if (sid.length) {
+            dispatch_async(sMxTestRecQueue, ^{
+                mxTestRecLoadSessionLocked(sid);
+            });
+        }
+    }
+}
+
+NSString *MxTestRecorderNewOpId(void) {
+    uint32_t rnd = arc4random();
+    return [NSString stringWithFormat:@"op_%04x", (unsigned int)(rnd & 0xFFFF)];
+}
+
+BOOL MxTestRecorderStart(MxTestScenario scenario, NSInteger durationMinutes) {
+    mxTestRecEnsureQueue();
+    if (durationMinutes <= 0) durationMinutes = 15;
+    if (durationMinutes > 120) durationMinutes = 120;
+
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    // Preserve previous logger settings only if not already inside a test.
+    if (![d boolForKey:kMxTestRecPrevHasKey]) {
+        [d setBool:YES forKey:kMxTestRecPrevHasKey];
+        [d setBool:MxDebugLogIsEnabled() forKey:kMxTestRecPrevEnabledKey];
+        [d setInteger:MxDebugLogGetLevel() forKey:kMxTestRecPrevLevelKey];
+        [d setObject:@(MxDebugLogGetCategoryMask()) forKey:kMxTestRecPrevMaskKey];
+        [d setInteger:MxDebugLogGetDurationMinutes() forKey:kMxTestRecPrevDurationKey];
+    }
+
+    NSString *sid = [NSString stringWithFormat:@"t%08x", (unsigned int)arc4random()];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval exp = now + (double)(durationMinutes * 60);
+
+    [d setObject:sid forKey:kMxTestRecSessionIdKey];
+    [d setInteger:(NSInteger)scenario forKey:kMxTestRecScenarioKey];
+    [d setDouble:now forKey:kMxTestRecStartedAtKey];
+    [d setDouble:exp forKey:kMxTestRecExpiresAtKey];
+    [d removeObjectForKey:kMxTestRecFinishedAtKey];
+    [d setInteger:0 forKey:kMxTestRecRestartsKey];
+    [d setBool:NO forKey:kMxTestRecCompletedKey];
+    [d setBool:YES forKey:kMxTestRecActiveKey];
+
+    atomic_store(&sMxTestRecEventCount, 0);
+    atomic_store(&sMxTestRecActive, true);
+
+    MxDebugLogSetLevel(MxLogLevelDebug);
+    MxDebugLogSetCategoryMask(MxLogCatAll);
+    MxDebugLogSetEnabled(YES, durationMinutes);
+
+    dispatch_async(sMxTestRecQueue, ^{
+        [sMxTestRecEvents removeAllObjects];
+        sMxTestRecLoadedSessionId = [sid copy];
+        mxTestRecPersistLocked(sid);
+    });
+    return YES;
+}
+
+void MxTestRecorderFinish(void) {
+    mxTestRecEnsureQueue();
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    BOOL wasActive = [d boolForKey:kMxTestRecActiveKey];
+    atomic_store(&sMxTestRecActive, false);
+    if (wasActive) {
+        [d setBool:NO forKey:kMxTestRecActiveKey];
+        [d setBool:YES forKey:kMxTestRecCompletedKey];
+        [d setDouble:[[NSDate date] timeIntervalSince1970] forKey:kMxTestRecFinishedAtKey];
+    }
+    mxTestRecRestorePreviousLoggerSettings(d);
+    NSString *sid = [d stringForKey:kMxTestRecSessionIdKey];
+    if (sid.length) {
+        dispatch_async(sMxTestRecQueue, ^{
+            mxTestRecLoadSessionLocked(sid);
+            mxTestRecPersistLocked(sid);
+        });
+    }
+}
+
+NSDictionary<NSString *, id> *MxTestRecorderStatus(void) {
+    mxTestRecCheckExpiry();
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    BOOL active = [d boolForKey:kMxTestRecActiveKey];
+    BOOL completed = [d boolForKey:kMxTestRecCompletedKey];
+    NSString *sid = [d stringForKey:kMxTestRecSessionIdKey] ?: @"";
+    NSTimeInterval exp = [d doubleForKey:kMxTestRecExpiresAtKey];
+    NSTimeInterval rem = active ? MAX(0.0, exp - [[NSDate date] timeIntervalSince1970]) : 0.0;
+    return @{
+        @"active": @(active),
+        @"completed": @(completed),
+        @"sessionId": sid,
+        @"scenario": @((NSInteger)MxTestRecorderGetScenario()),
+        @"scenarioName": MxTestRecorderScenarioName(MxTestRecorderGetScenario()),
+        @"startedAt": @([d doubleForKey:kMxTestRecStartedAtKey]),
+        @"expiresAt": @(exp),
+        @"finishedAt": @([d doubleForKey:kMxTestRecFinishedAtKey]),
+        @"remainingSeconds": @(rem),
+        @"restarts": @([d integerForKey:kMxTestRecRestartsKey]),
+        @"eventCount": @(atomic_load(&sMxTestRecEventCount)),
+    };
+}
+
+void MxTestRecorderRecordEvent(const char *stage,
+                               const char *result,
+                               const char *opId,
+                               NSDictionary<NSString *, id> *fields) {
+    if (!atomic_load(&sMxTestRecActive)) return;
+    mxTestRecCheckExpiry();
+    if (!atomic_load(&sMxTestRecActive)) return;
+    if (!stage || !result) return;
+
+    mxTestRecEnsureQueue();
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *sid = [d stringForKey:kMxTestRecSessionIdKey];
+    if (!sid.length) return;
+
+    NSTimeInterval ts = [[NSDate date] timeIntervalSince1970];
+    NSString *stageStr = [NSString stringWithUTF8String:stage] ?: @"event";
+    NSString *resultStr = [NSString stringWithUTF8String:result] ?: @"observed";
+    NSString *opStr = (opId && opId[0] != '\0') ? ([NSString stringWithUTF8String:opId] ?: @"") : @"";
+
+    NSMutableDictionary<NSString *, id> *cleanFields = [NSMutableDictionary dictionary];
+    if (fields.count > 0) {
+        NSSet<NSString *> *allowed = mxTestRecAllowedFieldKeys();
+        for (NSString *k in fields) {
+            if (![allowed containsObject:k]) continue;
+            id safe = mxTestRecSanitizeValue(fields[k]);
+            if (safe) cleanFields[k] = safe;
+        }
+    }
+
+    NSDictionary<NSString *, id> *entry = @{
+        @"ts": @(ts),
+        @"op": opStr,
+        @"stage": stageStr,
+        @"result": resultStr,
+        @"fields": cleanFields,
+    };
+
+    dispatch_async(sMxTestRecQueue, ^{
+        mxTestRecLoadSessionLocked(sid);
+        if (sMxTestRecEvents.count >= kMxTestRecMaxEvents) {
+            [sMxTestRecEvents removeObjectAtIndex:0];
+        }
+        [sMxTestRecEvents addObject:entry];
+        atomic_store(&sMxTestRecEventCount, (int64_t)sMxTestRecEvents.count);
+        mxTestRecPersistLocked(sid);
+    });
+}
+
+NSString *MxTestRecorderBuildReport(void) {
+    mxTestRecEnsureQueue();
+    mxTestRecCheckExpiry();
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *sid = [d stringForKey:kMxTestRecSessionIdKey] ?: @"";
+    MxTestScenario scenario = MxTestRecorderGetScenario();
+    NSTimeInterval started = [d doubleForKey:kMxTestRecStartedAtKey];
+    NSTimeInterval finished = [d doubleForKey:kMxTestRecFinishedAtKey];
+    NSInteger restarts = [d integerForKey:kMxTestRecRestartsKey];
+
+    __block NSArray<NSDictionary *> *snapshot = @[];
+    dispatch_sync(sMxTestRecQueue, ^{
+        mxTestRecLoadSessionLocked(sid);
+        snapshot = [sMxTestRecEvents copy];
+    });
+
+    NSBundle *mb = [NSBundle mainBundle];
+    NSString *sgVer = [mb objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
+    NSString *sgBuild = [mb objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
+    NSString *iosVer = [[UIDevice currentDevice] systemVersion] ?: @"unknown";
+    int64_t knownAccounts = (int64_t)atomic_load(&sMxProtectionStats[0]);
+    NSString *accText = knownAccounts > 0
+        ? [NSString stringWithFormat:@"%lld", (long long)knownAccounts]
+        : @"не определено";
+
+#ifndef MX_BUILD_COMMIT
+#define MX_BUILD_COMMIT "unknown"
+#endif
+
+    static NSDateFormatter *df = nil;
+    static dispatch_once_t dfOnce;
+    dispatch_once(&dfOnce, ^{
+        df = [[NSDateFormatter alloc] init];
+        df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        df.dateFormat = @"HH:mm:ss.SSS";
+    });
+
+    NSUInteger okCount = 0, skipCount = 0, errCount = 0;
+    for (NSDictionary *e in snapshot) {
+        NSString *res = e[@"result"] ?: @"";
+        if ([res isEqualToString:@"confirmed"]) okCount++;
+        else if ([res isEqualToString:@"skipped"]) skipCount++;
+        else if ([res isEqualToString:@"error"]) errCount++;
+    }
+
+    NSMutableString *r = [NSMutableString string];
+    [r appendString:@"=== MxGram Test Report ===\n"];
+    [r appendFormat:@"Swiftgram: %@ (%@)\n", sgVer, sgBuild];
+    [r appendFormat:@"MxGram: 1.2.0 (commit %s)\n", MX_BUILD_COMMIT];
+    [r appendFormat:@"iOS: %@\n", iosVer];
+    [r appendFormat:@"KnownAccounts: %@\n", accText];
+    [r appendFormat:@"SessionId: %@\n", sid.length ? sid : @"none"];
+    [r appendFormat:@"Scenario: %@\n", MxTestRecorderScenarioName(scenario)];
+    if (started > 0) {
+        [r appendFormat:@"Started: %@\n", [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:started]]];
+    }
+    if (finished > 0) {
+        [r appendFormat:@"Finished: %@\n", [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:finished]]];
+    }
+    [r appendFormat:@"Restarts: %ld\n", (long)restarts];
+
+    [r appendString:@"\n--- Summary ---\n"];
+    [r appendFormat:@"Events: %lu | подтверждено событием: %lu | пропущено: %lu | ошибка: %lu\n",
+     (unsigned long)snapshot.count, (unsigned long)okCount, (unsigned long)skipCount, (unsigned long)errCount];
+    [r appendString:@"VisualCheckRequired: белые фрагменты свитчей, фактический контраст темы и видимость баннера требуют проверки глазами на iPhone.\n"];
+
+    [r appendString:@"\n--- Chronology ---\n"];
+    if (snapshot.count == 0) {
+        [r appendString:@"(не наблюдалось)\n"];
+    } else {
+        for (NSDictionary *e in snapshot) {
+            NSString *tStr = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:[e[@"ts"] doubleValue]]];
+            NSString *op = [e[@"op"] length] ? e[@"op"] : @"no_op";
+            NSString *res = e[@"result"] ?: @"";
+            NSString *resLabel = [res isEqualToString:@"confirmed"] ? @"подтверждено событием"
+                : ([res isEqualToString:@"skipped"] ? @"пропущено"
+                : ([res isEqualToString:@"error"] ? @"ошибка" : res));
+            NSDictionary *fields = e[@"fields"];
+            NSMutableArray<NSString *> *parts = [NSMutableArray array];
+            for (NSString *k in [[fields allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+                [parts addObject:[NSString stringWithFormat:@"%@=%@", k, fields[k]]];
+            }
+            NSString *tail = parts.count ? [NSString stringWithFormat:@" (%@)", [parts componentsJoinedByString:@", "]] : @"";
+            [r appendFormat:@"[%@] [%@] %@ -> %@%@\n", tStr, op, e[@"stage"] ?: @"event", resLabel, tail];
+        }
+    }
+    return [r copy];
 }

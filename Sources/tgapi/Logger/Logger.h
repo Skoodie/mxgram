@@ -235,6 +235,28 @@ NSString *MxDebugLogLevelName(int32_t level);
 // Module status hook updated by runtime/init checks.
 void MxDebugLogSetModuleStatus(const char *moduleName, BOOL ok, const char *detail);
 
+// Test Recorder ("Записать тест") — session-scoped, privacy-safe, zero background timers.
+typedef NS_ENUM(NSInteger, MxTestScenario) {
+    MxTestScenarioSwitches = 0,
+    MxTestScenarioTheme    = 1,
+    MxTestScenarioBanner   = 2,
+};
+
+BOOL MxTestRecorderIsActive(void);
+MxTestScenario MxTestRecorderGetScenario(void);
+void MxTestRecorderSetScenario(MxTestScenario scenario);
+NSString *MxTestRecorderScenarioName(MxTestScenario scenario);
+BOOL MxTestRecorderStart(MxTestScenario scenario, NSInteger durationMinutes);
+void MxTestRecorderFinish(void);
+void MxTestRecorderOnAppLaunch(void);
+NSDictionary<NSString *, id> *MxTestRecorderStatus(void);
+NSString *MxTestRecorderNewOpId(void);
+void MxTestRecorderRecordEvent(const char *stage,
+                               const char *result,
+                               const char * _Nullable opId,
+                               NSDictionary<NSString *, id> * _Nullable fields);
+NSString *MxTestRecorderBuildReport(void);
+
 // Shared App Group helpers (implemented in SideloadAppGroupFix.xm).
 NSString *mxSharedAppGroupId(void);
 NSURL *mxSharedAppGroupContainerURL(void);
