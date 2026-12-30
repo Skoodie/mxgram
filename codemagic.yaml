@@ -65,8 +65,12 @@ workflows:
                                       }"""
           path.write_text(source.replace(key, key + check))
           PY
+          set -o pipefail
+          mkdir -p "$CM_BUILD_DIR/probe"
           python3 build-system/Make/Make.py --cacheDir="$HOME/mx-sim-cache" build \
             --configurationPath=build-system/template_minimal_development_configuration.json \
             --xcodeManagedCodesigning --disableProvisioningProfiles \
             --configuration=debug_sim_arm64 --buildNumber=100001 \
-            --target=//Telegram/NotificationService:NotificationServiceExtensionLib
+            --target=//Telegram/NotificationService:NotificationServiceExtensionLib 2>&1 | tee "$CM_BUILD_DIR/probe/compiler.txt"
+    artifacts:
+      - probe/compiler.txt
