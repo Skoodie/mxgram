@@ -102,6 +102,7 @@ class TLParser: NSObject {
                                                     "stateVersion": NSNumber(value: newVer),
                                                     "invalidated": NSNumber(value: false),
                                                 ])
+                if accountStateVersion() == newVer { flushLaunchBanner() }
             }
         }
     }
@@ -131,6 +132,7 @@ class TLParser: NSObject {
                                                 "stateVersion": NSNumber(value: newVer),
                                                 "invalidated": NSNumber(value: true),
                                             ])
+            launchBanner = nil
         }
     }
 
@@ -158,6 +160,10 @@ class TLParser: NSObject {
     @objc static func shouldKeepDeletedId(_ id: Int32, peer: Int64) -> Bool {
         guard id != 0 else { return false }
         let ownId = currentAccountId()
+        guard ownId > 0 else {
+            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "account_unconfirmed")
+            return false
+        }
         let resolved = resolveDeletedPeer(id: id, peer: peer)
         guard MxProtectionShouldProtectDelete(ownId, resolved) else { return false }
         if !isDeletedScopeAllowed(peer: resolved) { return false }
@@ -426,6 +432,39 @@ class TLParser: NSObject {
         }
     }
 
+    // Only keep the key until the UI account is confirmed. Re-read the
+    // scoped journal and policy at display time, including after a clear.
+    private static var launchBanner: (owner: Int64, peer: Int64, id: Int32, ts: Double)?
+    private static func enqueueLaunchBanner(owner: Int64, peer: Int64, id: Int32, ts: Double) {
+        DispatchQueue.main.async {
+            guard UserDefaults.standard.bool(forKey: "MxDeleteBanner"),
+                  ts >= (launchBanner?.ts ?? 0) else { return }
+            launchBanner = (owner, peer, id, ts)
+            flushLaunchBanner()
+        }
+    }
+
+    private static func flushLaunchBanner() {
+        guard let key = launchBanner else { return }
+        let owner = currentAccountId()
+        guard owner > 0 else { return }
+        launchBanner = nil
+        let age = Date().timeIntervalSince1970 - key.ts
+        guard key.owner == owner, age >= 0, age <= 300,
+              UserDefaults.standard.bool(forKey: "MxDeleteBanner"),
+              MxProtectionShouldProtectDelete(owner, key.peer),
+              isDeletedScopeAllowed(peer: key.peer), !isPeerSkippedForDeleted(key.peer),
+              let row = deletedMessagesLog(forPeer: key.peer).first(where: {
+                  ($0["id"] as? NSNumber)?.int32Value == key.id && ($0["status"] as? String) == "resolved"
+              }), let text = row["text"] as? String, currentAccountId() == owner else { return }
+        let info = cachedPeerInfo(forId: NSNumber(value: key.peer))
+        NotificationCenter.default.post(name: NSNotification.Name("MxShowDeleteBanner"), object: nil,
+            userInfo: ["accountId": NSNumber(value: owner), "peer": NSNumber(value: key.peer),
+                       "peerName": info?["name"] ?? (isRu ? "Удалённое сообщение" : "Deleted message"),
+                       "text": text, "username": info?["username"] ?? ""])
+        mxLog(logDebug, catAntiDelete, "Launch deletion banner requested")
+    }
+
     private static func recordDeletedLogEntry(id: Int32, peer: Int64, owner ownId: Int64, deletedAt: TimeInterval? = nil) {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
@@ -553,7 +592,7 @@ class TLParser: NSObject {
             "pendingText": isPending,
             "ts": now,
             "deletionTimestamp": now,
-            "timestampSource": "deletion"
+            "timestampSource": deletedAt == nil ? "deletion" : "notification_delete"
         ]
         var inserted = false
         var dupReason: String?
@@ -631,6 +670,9 @@ class TLParser: NSObject {
                       reconciliationSucceeded: false, chatHistoryEntryAvailable: false,
                       localPreviewDisplayed: false)
         }
+        if (inserted || dupReason == "upgraded_pending"), let ts = deletedAt, !isPending {
+            enqueueLaunchBanner(owner: ownId, peer: resolvedPeer, id: id, ts: ts)
+        }
         if inserted && deletedAt == nil && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
             let bName = baseName
             let bText = textValue
@@ -669,6 +711,7 @@ class TLParser: NSObject {
             return false
         }
         var reconciled = false
+        var markerTime: Double?
         var ambiguous = false
         deletedQueue.sync(flags: .barrier) {
             for idx in _deletedLogCache.indices {
@@ -696,11 +739,15 @@ class TLParser: NSObject {
                 item["pendingText"] = false
                 _deletedLogCache[idx] = item
                 mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                if item["timestampSource"] as? String == "notification_delete" {
+                    markerTime = (item["deletionTimestamp"] as? NSNumber)?.doubleValue
+                }
                 reconciled = true
                 break
             }
         }
         if reconciled {
+            if let ts = markerTime { enqueueLaunchBanner(owner: accountId, peer: peer, id: id, ts: ts) }
             MxDebugLogRecordNSEStat(nseStatLateReconciliations, 1)
             mxLog(logInfo, catAntiDelete, "Local history entry restored", reason: source)
             mxLog(logInfo, catNSE, "Reconciliation completed", reason: source)
@@ -995,6 +1042,20 @@ class TLParser: NSObject {
         return extractSignedRecordId(fromAccount: acc)
     }
 
+    // A settings/profile controller can have its own peerId. Only the
+    // account inside its context identifies the user of the visible screen.
+    @objc(confirmVisibleAccountFromHost:) static func confirmVisibleAccount(fromHost host: Any) -> Bool {
+        guard Thread.isMainThread, let context = findAccountContextByMirror(host),
+              let account = findAccountObject(context, depth: 0),
+              let uid = findOwnPeerId(account, depth: 0)?.int64Value, uid > 0 else { return false }
+        if confirmedActiveAccountId() != uid {
+            sharedContext = context
+            registerAccountContext(context)
+            mxLog(logDebug, catNSE, "Visible account context resolved")
+        }
+        return confirmedActiveAccountId() == uid
+    }
+
     @objc static func inspectAndRegisterAccountContext(_ host: Any?) {
         guard let host = host else { return }
         if let ctx = findAccountContextByMirror(host) {
@@ -1032,7 +1093,7 @@ class TLParser: NSObject {
         MxDebugLogRecordNSEStat(nseStatAccountObjectResolved, 1)
         mxLog(logDebug, catNSE, "Account object resolved")
 
-        guard let userIdNum = findOwnPeerId(ctx, depth: 0), userIdNum.int64Value > 0 else {
+        guard let userIdNum = findOwnPeerId(account, depth: 0), userIdNum.int64Value > 0 else {
             mxLog(logDebug, catNSE, "User ID extraction failed")
             return
         }
@@ -1042,6 +1103,7 @@ class TLParser: NSObject {
 
         let prevOwn = confirmedActiveAccountId()
         if prevOwn != userId {
+            sharedContext = ctx
             setConfirmedActiveAccountId(userId, reason: prevOwn == 0 ? "context_initial" : "context_switched")
             mxCorrLog(logInfo, catNSE, "Account identity resolved", reason: prevOwn == 0 ? "context_initial" : "context_switched",
                       accountResolved: true, namespaceResolved: true, accountMatches: true,
@@ -1401,6 +1463,9 @@ class TLParser: NSObject {
                     if isDeletedScopeAllowed(peer: entry.peer) && !isPeerSkippedForDeleted(entry.peer) {
                         let stored = cacheMessageSnapshotIfMissing(id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification", accountId: targetAcc)
                         let reconciled = reconcileDeletedLogEntry(accountId: targetAcc, id: entry.msgId, peer: entry.peer, text: entry.text, source: "notification")
+                        if stored && !reconciled {
+                            mxLog(logDebug, catNSE, "Preview cached without pending deletion", reason: "no_pending_match")
+                        }
                         if stored || reconciled {
                             used = true
                         }
@@ -3091,7 +3156,8 @@ class TLParser: NSObject {
     }
 
     @objc static func getCurrentUserId() -> NSNumber? {
-        if let context = sharedContext, let id = findOwnPeerId(context, depth: 0), id.int64Value > 0 {
+        if let context = sharedContext, let account = findAccountObject(context, depth: 0),
+           let id = findOwnPeerId(account, depth: 0), id.int64Value > 0 {
             let prev = confirmedActiveAccountId()
             if prev != id.int64Value {
                 setConfirmedActiveAccountId(id.int64Value, reason: prev == 0 ? "context_initial" : "context_switched")

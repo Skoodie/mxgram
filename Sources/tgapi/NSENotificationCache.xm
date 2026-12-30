@@ -523,9 +523,16 @@ static BOOL mxNSEHandleDeletion(NSUserDefaults *shared, UNNotificationContent *c
     NSDictionary *custom = [top[@"custom"] isKindOfClass:[NSDictionary class]] ? top[@"custom"] : @{};
     NSDictionary *aps = [top[@"aps"] isKindOfClass:[NSDictionary class]] ? top[@"aps"] : @{};
     NSDictionary *alert = [aps[@"alert"] isKindOfClass:[NSDictionary class]] ? aps[@"alert"] : @{};
-    if (![@"MESSAGE_DELETED" isEqual:top[@"loc_key"]] &&
-        ![@"MESSAGE_DELETED" isEqual:custom[@"loc_key"]] &&
-        ![@"MESSAGE_DELETED" isEqual:alert[@"loc-key"]]) return NO;
+    BOOL explicitDelete = NO;
+    for (NSDictionary *part in @[top, custom, aps, alert]) {
+        if ([@"MESSAGE_DELETED" isEqual:part[@"loc_key"]] ||
+            [@"MESSAGE_DELETED" isEqual:part[@"loc-key"]]) {
+            explicitDelete = YES;
+            break;
+        }
+    }
+    if (!explicitDelete) return NO;
+    mxNSERecordDiagEx(MxLogLevelDebug, "Deletion marker detected", "explicit_type", -1, 1, corrId);
     if (![shared boolForKey:@"MxAntiRevoke"]) return YES;
     int64_t account = 0, peer = 0;
     int32_t ignored = 0;
@@ -536,9 +543,27 @@ static BOOL mxNSEHandleDeletion(NSUserDefaults *shared, UNNotificationContent *c
         mxNSERecordDiagEx(MxLogLevelDebug, "Deletion marker skipped", "scope_or_policy", -1, 0, corrId);
         return YES;
     }
-    id raw = top[@"msg_id"] ?: custom[@"msg_id"] ?: top[@"messages"] ?: custom[@"messages"];
-    if ([raw isKindOfClass:[NSNumber class]]) raw = [raw stringValue];
-    if (![raw isKindOfClass:[NSString class]] || [raw length] > 4096) return YES;
+    id raw = top[@"messages"] ?: custom[@"messages"] ?: top[@"msg_id"] ?: custom[@"msg_id"];
+    if (!raw) raw = top[@"message_id"] ?: custom[@"message_id"] ?: top[@"mid"] ?: custom[@"mid"] ?: top[@"messageId"] ?: custom[@"messageId"];
+    if ([raw isKindOfClass:NSArray.class]) {
+        NSArray *values = raw;
+        if (!values.count || values.count > 200) return YES;
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (id value in values) {
+            if (![value isKindOfClass:NSString.class] && ![value isKindOfClass:NSNumber.class]) return YES;
+            if ([value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return YES;
+            [parts addObject:[value description]];
+        }
+        raw = [parts componentsJoinedByString:@","];
+    }
+    if ([raw isKindOfClass:[NSNumber class]]) {
+        if (CFGetTypeID((__bridge CFTypeRef)raw) == CFBooleanGetTypeID()) return YES;
+        raw = [raw stringValue];
+    }
+    if (![raw isKindOfClass:[NSString class]] || [raw length] > 4096) {
+        mxNSERecordDiagEx(MxLogLevelDebug, "Deletion marker skipped", "missing_or_invalid_ids", -1, 0, corrId);
+        return YES;
+    }
     NSMutableOrderedSet<NSNumber *> *ids = [NSMutableOrderedSet orderedSet];
     NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
     for (NSString *part in [raw componentsSeparatedByString:@","]) {
@@ -585,7 +610,21 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
         mxNSEHandleDeletion(shared, originalReq, startMs, corrId)) return;
     NSString *body = delivered.body;
     if (!body.length) {
-        mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_empty", "empty_notification_body", -1.0, 0, corrId);
+        // Diagnostic categories only. No raw fields, text, account or message IDs.
+        BOOL hasType = NO, hasIds = NO, hasEnvelope = NO;
+        for (NSDictionary *payload in @[delivered.userInfo ?: @{}, originalReq.userInfo ?: @{}]) {
+            NSDictionary *custom = [payload[@"custom"] isKindOfClass:NSDictionary.class] ? payload[@"custom"] : @{};
+            NSDictionary *aps = [payload[@"aps"] isKindOfClass:NSDictionary.class] ? payload[@"aps"] : @{};
+            NSDictionary *alert = [aps[@"alert"] isKindOfClass:NSDictionary.class] ? aps[@"alert"] : @{};
+            for (NSDictionary *part in @[payload, custom, aps, alert]) {
+                if (part[@"loc_key"] || part[@"loc-key"]) hasType = YES;
+                if (part[@"msg_id"] || part[@"messages"] || part[@"message_id"]) hasIds = YES;
+            }
+            if (payload[@"p"]) hasEnvelope = YES;
+        }
+        const char *reason = hasType ? "other_notification_type" : (hasIds ? "ids_without_type" :
+                             (hasEnvelope ? "opaque_payload" : "no_action_metadata"));
+        mxNSERecordDiagEx(MxLogLevelDebug, "nse_skipped_empty", reason, -1.0, 0, corrId);
         return;
     }
     if (mxNSEIsPrivacyPlaceholder(body)) {

@@ -24,6 +24,7 @@
 + (void)clearProfileChangesForAccountId:(int64_t)accountId;
 + (void)registerAccountContext:(id)context;
 + (void)inspectAndRegisterAccountContext:(id)host;
++ (BOOL)confirmVisibleAccountFromHost:(id)host;
 + (void)clearAccountMappingForUserId:(int64_t)userId;
 + (NSNumber *)getPeerIdFromNode:(id)node;
 + (NSNumber *)getChatPeerKeyFromController:(id)controller;

@@ -442,11 +442,57 @@ static void tryAttachMxGesture(void) {
 
 static UIViewController *mxTopViewController(void);
 
+// Inspect only the visible controller path. Never walk hidden account tabs.
+static BOOL mxProbeVisibleAccount(UIViewController *vc, NSUInteger depth) {
+    if (!vc || depth >= 10 || !vc.viewIfLoaded.window || vc.viewIfLoaded.hidden) return NO;
+    UIViewController *child = nil;
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        child = ((UINavigationController *)vc).topViewController;
+    } else if ([vc isKindOfClass:UITabBarController.class]) {
+        child = ((UITabBarController *)vc).selectedViewController;
+    } else {
+        for (UIViewController *candidate in vc.childViewControllers) {
+            UIView *v = candidate.viewIfLoaded;
+            if (!v.window || v.hidden || v.alpha < 0.01 || candidate.isMovingFromParentViewController) continue;
+            if (child) { child = nil; break; }
+            child = candidate;
+        }
+    }
+    if (mxProbeVisibleAccount(child, depth + 1)) return YES;
+    return [TLParser confirmVisibleAccountFromHost:vc];
+}
+
+static void mxRefreshVisibleAccount(void) {
+    if (!NSThread.isMainThread) return;
+    @try {
+        UIViewController *top = mxTopViewController();
+        if (!mxProbeVisibleAccount(top, 0) && top.presentingViewController)
+            mxProbeVisibleAccount(top.presentingViewController, 0);
+    } @catch (NSException *exception) {
+        MX_LOG_DEBUG(MxLogCatUI, "Visible account lookup unavailable");
+    }
+}
+
+static void mxResolveLaunchAccount(void) {
+    mxRefreshVisibleAccount();
+    if ([TLParser confirmedActiveAccountId] > 0) return;
+    uint64_t version = [TLParser accountStateVersion];
+    for (NSNumber *wait in @[@0.35, @1.2, @3.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+                [TLParser accountStateVersion] == version && [TLParser confirmedActiveAccountId] == 0)
+                mxRefreshVisibleAccount();
+        });
+    }
+}
+
 void showUI() {
 	// Attaching the gesture and the menu actually appearing are two different
 	// claims, and only the first one used to leave a trace.
 	MX_LOG_INFO(MxLogCatUI, "Mx menu opened");
 	dispatch_async(dispatch_get_main_queue(), ^{
+		mxResolveLaunchAccount();
 		Mx *ui = [Mx new];
 		UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:ui];
 		UIViewController *topVC = mxTopViewController();
@@ -552,6 +598,13 @@ void showUI() {
 %new(v@:@)
 - (void)__handleMxLongPress:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan) {
+        @try {
+            UIResponder *responder = gesture.view;
+            for (NSUInteger i = 0; responder && i < 32; i++, responder = responder.nextResponder) {
+                if ([responder isKindOfClass:UIViewController.class] &&
+                    [TLParser confirmVisibleAccountFromHost:responder]) break;
+            }
+        } @catch (NSException *ignored) {}
         showUI();
     }
 }
@@ -2148,9 +2201,12 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     return instance;
 }
 - (void)mxAccountSwitched:(NSNotification *)note {
-    self.pendingBanner = nil;
+    if ([note.userInfo[@"invalidated"] boolValue] ||
+        [self.pendingBanner[@"accountId"] longLongValue] != [TLParser confirmedActiveAccountId])
+        self.pendingBanner = nil;
 }
 - (void)mxAppBecameActive:(NSNotification *)note {
+    mxResolveLaunchAccount();
     NSDictionary *info = self.pendingBanner;
     self.pendingBanner = nil;
     int64_t account = [TLParser confirmedActiveAccountId];
@@ -3171,6 +3227,7 @@ static void hook() {
             _TtC10TelegramUI18ChatControllerImpl = mxChatControllerClass()
         );
 
+        if ([TLParser confirmedActiveAccountId] == 0) mxResolveLaunchAccount();
         @try {
             Class asControlNodeClass = objc_getClass("ASControlNode");
             if (asControlNodeClass) {

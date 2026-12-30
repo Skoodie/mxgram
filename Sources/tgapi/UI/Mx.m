@@ -226,6 +226,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   ]];
 
   [self syncActiveSourceItems];
+  [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mxRefreshScopedLog:)
+                                               name:@"MxDeletedLogUpdated" object:nil];
 
   [[NSNotificationCenter defaultCenter] addObserver:self
                                            selector:@selector(didChangeAccount:)
@@ -235,6 +237,18 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)dealloc {
   [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)mxRefreshScopedLog:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self mxRefreshScopedLog:note]; });
+    return;
+  }
+  int64_t owner = [note.userInfo[@"accountId"] longLongValue];
+  if (!self.unifiedMode || !self.accountReloadHandler || self.scopedAccountId <= 0 ||
+      self.scopedAccountId != [TLParser confirmedActiveAccountId] || (owner && owner != self.scopedAccountId)) return;
+  self.accountReloadHandler(self);
+  [self syncActiveSourceItems];
 }
 
 - (void)didChangeAccount:(NSNotification *)note {
@@ -418,7 +432,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     NSString *empty = self.emptyMessage ?: MxTxt(@"Записей нет", @"No entries");
     if (self.unifiedMode) {
       NSInteger tab = self.sourceControl ? self.sourceControl.selectedSegmentIndex : 0;
-      if (tab == 1) {
+      if (self.scopedAccountId <= 0) {
+        empty = MxTxt(@"Определяем аккаунт. Журнал появится после подтверждения.", @"Identifying this account. The log will appear once confirmed.");
+      } else if (tab == 1) {
         empty = MxTxt(@"Изменённых сообщений пока нет. Включите «Анти-редактирование».", @"No edited messages yet. Enable Anti-Edit.");
       } else if (tab == 2) {
         empty = MxTxt(@"Изменений профилей пока нет. Включите «Отслеживать профили».", @"No profile changes yet. Enable Track Profile Changes.");
@@ -1691,7 +1707,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       NSUInteger delCount = activeAcc > 0 ? [TLParser deletedMessagesLogForAccountId:activeAcc].count : 0;
       NSUInteger editCount = activeAcc > 0 ? [TLParser editedMessagesLogForAccountId:activeAcc].count : 0;
       NSUInteger count = delCount + editCount;
-      cell.detailTextLabel.text = count > 0
+      cell.detailTextLabel.text = activeAcc <= 0 ? MxTxt(@"Определяем аккаунт…", @"Identifying account…") : count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей (текущий аккаунт): %lu", @"Entries (current account): %lu"), (unsigned long)count]
           : MxTxt(@"Удалённые, изменённые и профили", @"Deleted, edited & profiles");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
