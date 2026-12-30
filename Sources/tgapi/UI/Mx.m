@@ -74,7 +74,13 @@ static UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor) {
 // target_version. The URLs it is checked against live in Constants.h.
 static NSString *const kMxTweakVersion = @"1.2.0";
 
+@class MXMenuSource;
 @interface Mx () <UISearchBarDelegate>
+@property(nonatomic, strong) MXMenuSource *menuSource;
+@property(nonatomic, strong) UIBarButtonItem *menuSearch;
+@property(nonatomic, weak) Mx *menuParent;
+@property(nonatomic, strong) NSNumber *menuRoute;
+@property(nonatomic) BOOL menuFocusSearch;
 @property(nonatomic, strong) UITableView *tableView;
 @property(nonatomic, strong) NSString *cacheSize;
 @property(nonatomic, strong) UIView *announcementsContainer;
@@ -684,9 +690,94 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 @end
 
+#include "MxMenu.inc"
+
 @implementation Mx
+- (void)closeMenu { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)searchMenu { [self openMenuRoute:MXSearch title:MxTxt(@"Поиск", @"Search")]; }
+
+- (UIBarButtonItem *)menuButton:(NSString *)symbol label:(NSString *)name action:(SEL)action {
+  UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+  button.frame = CGRectMake(0, 0, 40, 40);
+  button.layer.cornerRadius = 20;
+  button.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.1];
+  button.tintColor = UIColor.labelColor;
+  button.accessibilityLabel = name;
+  [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+  [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+  return [[UIBarButtonItem alloc] initWithCustomView:button];
+}
+
+- (void)setupHome {
+  self.title = @"MxGram";
+  self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+  self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+  self.navigationItem.leftBarButtonItem = [self menuButton:@"chevron.backward" label:MxTxt(@"Закрыть", @"Close") action:@selector(closeMenu)];
+  self.menuSearch = [self menuButton:@"magnifyingglass" label:MxTxt(@"Поиск", @"Search") action:@selector(searchMenu)];
+  self.navigationItem.rightBarButtonItem = self.menuSearch;
+  UINavigationBarAppearance *style = [UINavigationBarAppearance new];
+  [style configureWithDefaultBackground];
+  style.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+    return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+        ? [UIColor colorWithRed:0.10 green:0.075 blue:0.21 alpha:0.92]
+        : [UIColor colorWithRed:0.93 green:0.92 blue:1 alpha:0.92];
+  }];
+  style.shadowColor = [UIColor.systemIndigoColor colorWithAlphaComponent:0.35];
+  self.navigationItem.standardAppearance = style;
+  self.navigationItem.scrollEdgeAppearance = style;
+  self.menuSource = [MXMenuSource new];
+  self.menuSource.owner = self;
+  [self.menuSource refresh];
+  UITableView *table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
+  table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  table.backgroundColor = UIColor.systemGroupedBackgroundColor;
+  table.rowHeight = UITableViewAutomaticDimension;
+  table.estimatedRowHeight = 60;
+  table.sectionFooterHeight = CGFLOAT_MIN;
+  table.estimatedSectionFooterHeight = 0;
+  if (@available(iOS 15.0, *)) table.sectionHeaderTopPadding = 0;
+  table.separatorStyle = UITableViewCellSeparatorStyleNone;
+  [table registerClass:MXMenuCell.class forCellReuseIdentifier:@"mx.menu"];
+  table.dataSource = self.menuSource;
+  table.delegate = self.menuSource;
+  self.tableView = table;
+  [self.view addSubview:table];
+}
+
+- (void)openMenuRoute:(NSInteger)route title:(NSString *)title {
+  MxHapticLight();
+  switch (route) {
+    case MXProtection:
+      [self.navigationController pushViewController:[MxMessageProtectionViewController new] animated:YES];
+      return;
+    case MXJournal: [self showDeletedMessagesLog]; return;
+    case MXDebug: [self showDebugLogScreen]; return;
+    case LANGUAGE: [self showLanguageSelector]; return;
+    default: break;
+  }
+  Mx *page = [Mx new];
+  page.menuParent = self;
+  page.menuRoute = @(route);
+  page.hasPendingChanges = self.hasPendingChanges;
+  page.title = title;
+  [self.navigationController pushViewController:page animated:YES];
+}
+
+- (BOOL)showsMenuSection:(NSInteger)section {
+  NSInteger route = self.menuRoute.integerValue;
+  return route == MXAll || route == MXSearch || section == route ||
+         (route == GHOST_MODE && section == GHOST_EXCEPTIONS);
+}
+
+
 
 - (void)viewDidLoad {
+  [super viewDidLoad];
+  if (!self.menuRoute) {
+    [self setupHome];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(didChangeLanguage) name:@"LanguageChangedNotification" object:nil];
+    return;
+  }
   mxSyncFakeLocationFlagWithSavedCoordinate([NSUserDefaults standardUserDefaults]);
   self.isGhostModeExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:kGhostDetailsToggle];
   self.isMessagesExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxMessagesExpanded"];
@@ -694,17 +785,24 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.isMediaExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxMediaExpanded"];
   self.isToolsExpanded = [[NSUserDefaults standardUserDefaults] boolForKey:@"MxToolsExpanded"];
 
+  NSInteger route = self.menuRoute.integerValue;
+  if (route == GHOST_MODE) self.isGhostModeExpanded = YES;
+  if (route == MESSAGES) self.isMessagesExpanded = YES;
+  if (route == CONTENT) self.isContentExpanded = YES;
+  if (route == MEDIA) self.isMediaExpanded = YES;
+  if (route == TOOLS) self.isToolsExpanded = YES;
+  self.menuFocusSearch = route == MXSearch;
   [self setupTableView];
-  [self setupIconAsHeader];
-  [self setupFooterView];
+  if (route == MXAll || route == MXSearch) [self setupIconAsHeader];
+  if (route == MXAll) [self setupFooterView];
   [self refreshHeaderStatusBadge];
   [self setupApplyButton];
-  self.title = nil;
+  self.navigationItem.titleView = nil;
   if (@available(iOS 11.0, *)) {
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
   }
 
-  [self fetchAnnouncement];
+  if (route == MXAll) [self fetchAnnouncement];
 
   [[NSNotificationCenter defaultCenter]
       addObserver:self
@@ -756,11 +854,19 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (void)viewWillAppear:(BOOL)animated {
   [super viewWillAppear:animated];
+  if (self.menuSource) {
+    [self.menuSource refresh];
+    [self.tableView reloadData];
+  }
   [self refreshHeaderStatusBadge];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  if (self.menuFocusSearch) {
+    self.menuFocusSearch = NO;
+    [self.searchBar becomeFirstResponder];
+  }
   [self.view layoutIfNeeded];
   [self.tableView beginUpdates];
   [self.tableView endUpdates];
@@ -829,6 +935,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 - (void)didChangeLanguage {
+  [self.menuSource refresh];
   [self.tableView reloadData];
 }
 
@@ -1350,6 +1457,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)markPendingChanges {
   if (self.hasPendingChanges) return;
   self.hasPendingChanges = YES;
+  if (self.menuSource) {
+    [self setupApplyButton];
+    self.navigationItem.rightBarButtonItems = @[self.menuSearch, self.applyBarItem];
+    return;
+  }
+  [self.menuParent markPendingChanges];
   if (self.applyBarItem) {
     [self.navigationItem setRightBarButtonItems:@[ self.applyBarItem ] animated:YES];
   }
@@ -1409,6 +1522,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (NSInteger)tableView:(UITableView *)tableView
     numberOfRowsInSection:(NSInteger)section {
+  if (!self.searchQuery.length && ![self showsMenuSection:section]) return 0;
   if (self.searchQuery.length > 0) {
     return (NSInteger)self.filteredRows.count;
   }
@@ -1436,6 +1550,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (NSString *)tableView:(UITableView *)tableView
     titleForHeaderInSection:(NSInteger)section {
+  if (!self.searchQuery.length && ![self showsMenuSection:section]) return nil;
   if (self.searchQuery.length > 0) {
     return self.filteredRows.count > 0
         ? MxTxt(@"Результаты поиска", @"Search Results")
@@ -1465,6 +1580,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (NSString *)tableView:(UITableView *)tableView
     titleForFooterInSection:(NSInteger)section {
+  if (!self.searchQuery.length && ![self showsMenuSection:section]) return nil;
   if (self.searchQuery.length > 0) return nil;
   if (section == GHOST_EXCEPTIONS) {
     return TGLoc(@"GHOST_EXCEPTIONS_SECTION_FOOTER");
@@ -1474,11 +1590,13 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (CGFloat)tableView:(UITableView *)tableView
     heightForHeaderInSection:(NSInteger)section {
+  if (!self.searchQuery.length && ![self showsMenuSection:section]) return CGFLOAT_MIN;
   return 30.0;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView
     heightForFooterInSection:(NSInteger)section {
+  if (!self.searchQuery.length && ![self showsMenuSection:section]) return CGFLOAT_MIN;
   if (self.searchQuery.length == 0 && section == GHOST_EXCEPTIONS) {
     return UITableViewAutomaticDimension;
   }
