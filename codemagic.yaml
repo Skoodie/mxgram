@@ -53,6 +53,13 @@ workflows:
           cd upstream
           python3 - <<'PY'
           from pathlib import Path
+          import json
+          template = Path("build-system/template_minimal_development_configuration.json")
+          config = json.loads(template.read_text())
+          # Inert values for compilation only. Never sign or distribute this target.
+          config.update(bundle_id="org.example.MxProbe", api_id="0",
+                        api_hash="0" * 32, team_id="0000000000")
+          Path("probe-config.json").write_text(json.dumps(config))
           path = Path("Telegram/NotificationService/Sources/NotificationService.swift")
           source = path.read_text()
           key = "case let .deleteMessage(ids):"
@@ -69,7 +76,7 @@ workflows:
           set -o pipefail
           mkdir -p "$CM_BUILD_DIR/probe"
           python3 build-system/Make/Make.py --cacheDir="$HOME/mx-sim-cache" build \
-            --configurationPath=build-system/template_minimal_development_configuration.json \
+            --configurationPath=probe-config.json \
             --xcodeManagedCodesigning --disableProvisioningProfiles \
             --configuration=debug_sim_arm64 --buildNumber=100001 \
             --target=//Telegram/NotificationService:NotificationServiceTests 2>&1 | tee "$CM_BUILD_DIR/probe/compiler.txt"
