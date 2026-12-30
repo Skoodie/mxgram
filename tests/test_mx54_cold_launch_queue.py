@@ -217,12 +217,13 @@ class TestMx54ColdLaunchQueue(unittest.TestCase):
         sim.confirm_account(100, now=105.0)
         self.assertEqual(len(sim.deleted_log), 0)
         # TTL expired
-        sim.receive_delete(8, 0, ts=100.0)
-        sim.flush(now=200.0, reason="later")
-        self.assertIn("PendingDeletionExpired", sim.events)
+        sim2 = PendingDeletionSim()
+        sim2.receive_delete(8, 0, ts=100.0)
+        sim2.confirm_account(100, now=200.0)
+        self.assertIn("PendingDeletionExpired", sim2.events)
         # Normal message without deletion creates no log
-        sim.import_preview(100, 500, 9, "normal", now=201.0)
-        self.assertEqual(len(sim.deleted_log), 0)
+        sim2.import_preview(100, 500, 9, "normal", now=201.0)
+        self.assertEqual(len(sim2.deleted_log), 0)
 
 
 if __name__ == "__main__":
