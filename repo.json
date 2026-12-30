@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.55",
-      "versionDate": "2026-12-30T03:28:19+01:00",
-      "versionDescription": "Тестовая версия Swiftgram 13.5.1 с Mx mx55.\n— Включает mx54: последовательная очередь PendingDeletionQueue без deadlock, seq/epoch, DeleteRecordResult, точная диагностика баннера.\n— Строгая изоляция аккаунтов при холодном запуске.\n— Диагностический хук NSE removeDeliveredNotificationsWithIdentifiers (nse_delivered_removed) для проверки MESSAGE_DELETED на iPhone.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx55-test15/Swiftgram-13.5.1-Mx-test15.ipa",
-      "size": 95225812,
+      "version": "13.5.1.56",
+      "versionDate": "2026-12-30T11:41:29+01:00",
+      "versionDescription": "MxGram mx56 — новое меню настроек с цветными значками, поиском и описаниями. Быстрый доступ к журналу и защите сообщений. Прежний список доступен в разделе «Все настройки».",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx56-test16/Swiftgram-13.5.1-Mx-test16.ipa",
+      "size": 95234611,
       "versions": [
+        {
+          "version": "13.5.1.56",
+          "date": "2026-12-30T11:41:29+01:00",
+          "localizedDescription": "MxGram mx56 — новое меню настроек с цветными значками, поиском и описаниями. Быстрый доступ к журналу и защите сообщений. Прежний список доступен в разделе «Все настройки».",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx56-test16/Swiftgram-13.5.1-Mx-test16.ipa",
+          "size": 95234611
+        },
         {
           "version": "13.5.1.55",
           "date": "2026-12-30T03:28:19+01:00",
