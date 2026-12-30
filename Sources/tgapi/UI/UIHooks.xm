@@ -1274,6 +1274,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"banner_disabled"});
         return;
     }
+    BOOL isDeferred = [info[@"deferred"] boolValue];
     if (testOpId) {
         MxTestRecorderRecordEvent("banner_requested", "confirmed", testOpId.UTF8String, @{
             @"requested": @YES,
@@ -1288,7 +1289,6 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     NSString *text = info[@"text"] ?: @"";
     int64_t peerId = [info[@"peer"] longLongValue];
     NSString *username = info[@"username"] ?: @"";
-    BOOL isDeferred = [info[@"deferred"] boolValue];
 
     MX_LOG_DEBUG(MxLogCatUI, "BannerRequested");
     MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
