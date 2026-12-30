@@ -48,6 +48,7 @@ BOOL MxProtectionShouldProtectEdit(int64_t accountId, int64_t peerId);
 BOOL MxProtectionShouldCacheMessage(int64_t accountId, int64_t peerId);
 void MxProtectionRegisterKnownAccountId(int64_t accountId);
 void MxProtectionRemoveKnownAccountId(int64_t accountId);
+NSArray<NSNumber *> *MxProtectionKnownAccountIds(void);
 void MxProtectionReloadCache(void);
 void MxProtectionSyncToSharedGroup(void);
 void MxDebugLogNSEEvent(int32_t level,
