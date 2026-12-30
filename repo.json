@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.66",
-      "versionDate": "2026-12-30T22:56:43+01:00",
-      "versionDescription": "MxGram 13.5.1.66. Срок хранения удалений и правок, очистка журнала чата с подтверждением, отдельные правила чатов и обновлённое окно ID и регистрации.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx66-test26/Swiftgram-13.5.1-Mx-test26.ipa",
-      "size": 95307588,
+      "version": "13.5.1.67",
+      "versionDate": "2026-12-30T23:33:02+01:00",
+      "versionDescription": "MxGram mx67 (коммит 6c527ce) — исправлены белые артефакты переключателей в «Защите сообщений» (обновление видимых строк на месте без reloadData во время анимации UISwitch + сброс анимаций слоя в prepareForReuse). Добавлена автоматическая синхронизация светлой и тёмной темы MxGram с активной темой Swiftgram для меню, окна # и шторки журнала чата. Сохранены все изменения mx66.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx67-test27/Swiftgram-13.5.1-Mx-test27.ipa",
+      "size": 95309916,
       "versions": [
+        {
+          "version": "13.5.1.67",
+          "date": "2026-12-30T23:33:02+01:00",
+          "localizedDescription": "MxGram mx67 (коммит 6c527ce) — исправлены белые артефакты переключателей в «Защите сообщений» (обновление видимых строк на месте без reloadData во время анимации UISwitch + сброс анимаций слоя в prepareForReuse). Добавлена автоматическая синхронизация светлой и тёмной темы MxGram с активной темой Swiftgram для меню, окна # и шторки журнала чата. Сохранены все изменения mx66.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx67-test27/Swiftgram-13.5.1-Mx-test27.ipa",
+          "size": 95309916
+        },
         {
           "version": "13.5.1.66",
           "date": "2026-12-30T22:56:43+01:00",
