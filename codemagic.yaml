@@ -39,6 +39,7 @@ workflows:
         script: |
           set -eu
           rev=25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f
+          brew install ccache gperf
           git init upstream
           cd upstream
           git remote add origin https://github.com/Swiftgram/Telegram-iOS.git
