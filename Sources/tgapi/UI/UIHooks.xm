@@ -1266,6 +1266,9 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     banner.tag = 998877;
     banner.peerId = peerId;
     MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
+    if ([info[@"deferred"] boolValue]) {
+        MX_LOG_DEBUG(MxLogCatUI, "DeferredBannerDisplayed");
+    }
     banner.username = username;
     banner.layer.cornerRadius = 16;
     banner.layer.masksToBounds = YES;

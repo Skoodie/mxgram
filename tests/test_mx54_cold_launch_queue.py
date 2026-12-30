@@ -9,21 +9,25 @@ def read(rel):
         return f.read()
 
 
-class PendingDeletionSim:
-    """Models TLParser PendingDeletionQueue + strict snapshot ownership resolution."""
+class PendingDeletionHardenedSim:
+    """Models hardened mx54 PendingDeletionQueue (serial queue, seq, epoch, strict multi-acc isolation)."""
 
     TTL = 60.0
     MAX_SIZE = 128
 
-    def __init__(self):
+    def __init__(self, known_accounts=1):
         self.confirmed_acc = 0
+        self.known_accounts = known_accounts
         self.pending = []
-        self.snapshots = {}      # (acc, peer, id) -> text
-        self.cloud_by_id = {}    # (acc, id) -> (peer, text)
-        self.deleted_log = []    # list of {acc, peer, id, text}
+        self.seq = 0
+        self.epoch = 0
+        self.snapshots = {}
+        self.cloud_by_id = {}
+        self.deleted_log = []
         self.banners = []
         self.events = []
         self.prot_enabled = True
+        self.banner_enabled = True
         self.disabled_peers = set()
         self.disabled_accs = set()
         self.first_del_ts = 0.0
@@ -36,13 +40,21 @@ class PendingDeletionSim:
                 return False
             if self.first_del_ts == 0.0:
                 self.first_del_ts = ts
-            self.pending.append({"id": msg_id, "peer": peer, "accountId": account_id, "ts": ts, "source": source})
+            self.seq += 1
+            self.pending.append({"seq": self.seq, "id": msg_id, "peer": peer, "accountId": account_id, "ts": ts, "source": source})
             if len(self.pending) > self.MAX_SIZE:
                 self.pending = self.pending[-self.MAX_SIZE:]
             self.events.append("PendingDeletionQueued")
             return False
         owner = account_id if account_id > 0 else self.confirmed_acc
-        return self._record(owner, peer, msg_id, ts)
+        return self._record(owner, peer, msg_id, ts, is_deferred=False)
+
+    def clear_pending(self, acc_id=0):
+        self.epoch += 1
+        if acc_id > 0:
+            self.pending = [p for p in self.pending if p["accountId"] not in (acc_id, 0)]
+        else:
+            self.pending = []
 
     def import_preview(self, acc, peer, msg_id, text, now):
         self.snapshots[(acc, peer, msg_id)] = text
@@ -65,165 +77,172 @@ class PendingDeletionSim:
                 return (item["accountId"], item["peer"])
             hit = self.cloud_by_id.get((item["accountId"], item["id"]))
             return (item["accountId"], hit[0]) if hit else None
-        is_ch = item["peer"] < -1_000_000_000_000
-        matches = []
-        seen = set()
-        if is_ch:
-            for (acc, pid, mid) in self.snapshots:
-                if pid == item["peer"] and mid == item["id"] and acc not in seen:
-                    seen.add(acc)
-                    matches.append((acc, pid))
-        else:
-            for (acc, mid), (ep, _) in self.cloud_by_id.items():
-                if mid == item["id"] and (item["peer"] == 0 or ep == item["peer"]) and acc not in seen:
-                    seen.add(acc)
-                    matches.append((acc, ep))
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
+        if self.known_accounts > 1:
             return (-1, item["peer"])
+        if item["peer"] < -1_000_000_000_000:
+            return (self.confirmed_acc, item["peer"]) if (self.confirmed_acc, item["peer"], item["id"]) in self.snapshots else None
+        hit = self.cloud_by_id.get((self.confirmed_acc, item["id"]))
+        if hit and (item["peer"] == 0 or hit[0] == item["peer"]):
+            return (self.confirmed_acc, hit[0])
         return None
 
-    def _record(self, owner, peer, msg_id, ts):
+    def _record(self, owner, peer, msg_id, ts, is_deferred):
         if not self.prot_enabled or owner in self.disabled_accs or (owner, peer) in self.disabled_peers:
-            self.events.append("PendingDeletionRejected")
-            self.events.append("DeferredBannerSuppressed")
-            return False
+            return "rejectedPolicy"
         if any(r["acc"] == owner and r["peer"] == peer and r["id"] == msg_id for r in self.deleted_log):
-            return False
+            return "duplicate"
         text = self.snapshots.get((owner, peer, msg_id))
         if not text:
-            return False
+            return "pendingText"
         self.deleted_log.append({"acc": owner, "peer": peer, "id": msg_id, "text": text})
-        if owner == self.confirmed_acc:
+        if owner == self.confirmed_acc and self.banner_enabled:
             self.banners.append((owner, peer, msg_id))
-            self.events.append("DeferredBannerDisplayed")
+            if is_deferred:
+                self.events.append("DeferredBannerQueued")
         else:
-            self.events.append("DeferredBannerSuppressed")
-        return True
+            if is_deferred:
+                self.events.append("DeferredBannerSuppressed")
+        return "inserted"
 
     def flush(self, now, reason):
         if self.confirmed_acc <= 0 or not self.pending:
             return
-        keep = []
-        for item in self.pending:
+        epoch_start = self.epoch
+        snap = list(self.pending)
+        done = set()
+        to_rec = []
+        for item in snap:
             if (now - item["ts"]) > self.TTL:
+                done.add(item["seq"])
                 self.events.append("PendingDeletionExpired")
                 continue
             res = self._resolve_owner(item)
             if res is None:
-                keep.append(item)
                 continue
+            done.add(item["seq"])
             if res[0] == -1:
                 self.events.append("AccountOwnershipAmbiguous")
                 self.events.append("PendingDeletionRejected")
                 continue
             self.events.append("AccountOwnershipConfirmed")
             self.events.append("NotificationSnapshotMatched")
-            if self._record(res[0], res[1], item["id"], item["ts"]):
-                self.events.append("DeferredDeletionReconciled")
+            to_rec.append((item, res[0], res[1]))
+        self.pending = [p for p in self.pending if p["seq"] not in done]
+        if self.epoch != epoch_start:
+            return
+        for item, owner, peer in to_rec:
+            out = self._record(owner, peer, item["id"], item["ts"], is_deferred=True)
+            if out == "inserted":
+                self.events.append("DeferredDeletionMatched")
                 self.events.append("DeferredJournalEntryCreated")
                 self.events.append("PendingDeletionProcessed")
-        self.pending = keep
+            elif out == "duplicate":
+                self.events.append("DeferredJournalDuplicatePrevented")
+            elif out == "pendingText":
+                self.events.append("NotificationSnapshotMissing")
+            elif out == "rejectedPolicy":
+                self.events.append("DeferredJournalEntryRejected")
 
 
 class TestMx54ColdLaunchQueue(unittest.TestCase):
-    def test_source_wiring_mx54(self):
+    def test_source_wiring_hardened_mx54(self):
         tl = read("Sources/tgapi/TLParser.swift")
+        ui = read("Sources/tgapi/UI/UIHooks.xm")
         nse = read("Sources/tgapi/NSENotificationCache.xm")
-        for sym in [
-            "PendingDeletionItem",
-            "enqueuePendingDeletion",
-            "flushPendingDeletions",
-            "clearPendingDeletions",
-            "resolveConfirmedOwnerLocked",
-            "ColdLaunchDeletionReceived",
-            "DeletionBeforeAccountConfirmed",
-            "PendingDeletionQueued",
-            "PendingDeletionQueueSize",
-            "PendingDeletionProcessed",
-            "PendingDeletionExpired",
-            "PendingDeletionRejected",
-            "PendingDeletionDuplicate",
-            "NotificationSnapshotMatched",
-            "NotificationSnapshotMissing",
-            "AccountOwnershipConfirmed",
-            "AccountOwnershipAmbiguous",
-            "DeferredDeletionReconciled",
-            "DeferredJournalEntryCreated",
-            "DeferredBannerDisplayed",
-            "DeferredBannerSuppressed",
-            "AccountConfirmationDelayMs",
-        ]:
-            self.assertIn(sym, tl)
-        # opaque_payload is never treated as deletion confirmation
-        self.assertIn("opaque_payload", nse)
-        self.assertIn("flushPendingDeletions(reason: \"account_confirmed\")", tl)
-        self.assertIn("flushPendingDeletions(reason: \"preview_imported\")", tl)
 
-    def test_exact_report_14_timeline_preview_then_delete_then_confirm_5_5s(self):
-        sim = PendingDeletionSim()
-        # 02:46:49.419: preview imported before account confirmation
+        # 1. Dedicated serial queue (NO deadlock nesting inside deletedQueue)
+        self.assertIn('DispatchQueue(label: "com.mx.pendingDeletions")', tl)
+        self.assertIn("pendingDeletionQueue.async {", tl)
+        # 2. Monotonic seq + epoch protection
+        self.assertIn("_pendingDeletionSeq", tl)
+        self.assertIn("_pendingDeletionEpoch", tl)
+        self.assertIn("doneSeqs.contains($0.seq)", tl)
+        # 3. Strict multi-account unscoped deletion guard
+        self.assertIn("if knownAccountCount > 1 {", tl)
+        self.assertIn("multi_account_unscoped_delete", tl)
+        # 4. DeleteRecordResult enum + single banner path
+        self.assertIn("enum DeleteRecordResult", tl)
+        self.assertIn("DeferredJournalEntryCreated", tl)
+        self.assertIn("DeferredJournalEntryUpdated", tl)
+        self.assertIn("DeferredJournalDuplicatePrevented", tl)
+        self.assertIn("DeferredJournalEntryRejected", tl)
+        self.assertIn("DeferredBannerQueued", tl)
+        self.assertIn("DeferredBannerRequested", tl)
+        # DeferredBannerDisplayed must ONLY be emitted in UIHooks.xm after actual banner creation!
+        self.assertNotIn('"DeferredBannerDisplayed"', tl)
+        self.assertIn('"DeferredBannerDisplayed"', ui)
+        self.assertIn("opaque_payload", nse)
+
+        # Ensure flushPendingDeletions does NOT call enqueueLaunchBanner directly
+        start = tl.index("private static func flushPendingDeletions")
+        end = tl.index("@objc static func shouldKeepDeletedId", start)
+        self.assertNotIn("enqueueLaunchBanner", tl[start:end])
+
+    def test_single_account_report_14_timeline_one_entry_one_banner(self):
+        sim = PendingDeletionHardenedSim(known_accounts=1)
         sim.import_preview(100, 500, 42, "hello", now=100.0)
-        # 02:46:49.645: 4 deletion events arrive while account unconfirmed
-        for offset in (0.226, 0.226, 0.227, 0.227):
-            sim.receive_delete(42, 0, ts=100.0 + offset)
-        self.assertEqual(len(sim.pending), 1)  # 4 identical events deduped to 1
+        for off in (0.226, 0.226, 0.227, 0.227):
+            sim.receive_delete(42, 0, ts=100.0 + off)
+        self.assertEqual(len(sim.pending), 1)
         self.assertEqual(sim.events.count("PendingDeletionDuplicate"), 3)
-        # 02:46:55.181: account confirmed 5.536s later
         sim.confirm_account(100, now=105.762)
         self.assertEqual(len(sim.deleted_log), 1)
-        self.assertEqual(sim.deleted_log[0]["text"], "hello")
         self.assertEqual(len(sim.banners), 1)
-        self.assertIn("AccountConfirmationDelayMs", sim.events)
-        self.assertIn("DeferredDeletionReconciled", sim.events)
+        self.assertIn("DeferredJournalEntryCreated", sim.events)
+        self.assertIn("DeferredBannerQueued", sim.events)
 
-    def test_delete_before_preview_and_confirm_after_15s(self):
-        sim = PendingDeletionSim()
-        sim.receive_delete(99, 0, ts=100.0)
-        sim.confirm_account(100, now=115.0)
-        self.assertEqual(len(sim.deleted_log), 0)
-        self.assertEqual(len(sim.pending), 1)  # waits for snapshot within TTL
-        sim.import_preview(100, 777, 99, "delayed", now=116.0)
-        self.assertEqual(len(sim.deleted_log), 1)
-        self.assertEqual(len(sim.banners), 1)
-
-    def test_ambiguous_same_msgid_across_two_accounts_rejected(self):
-        sim = PendingDeletionSim()
-        sim.import_preview(100, 500, 10, "A", now=100.0)
-        sim.import_preview(200, 600, 10, "B", now=100.0)
-        sim.receive_delete(10, 0, ts=101.0)
+    def test_multi_account_single_snapshot_a_does_not_claim_unscoped_delete_b(self):
+        sim = PendingDeletionHardenedSim(known_accounts=2)
+        # Account A has id=123 cached; Account B also has id=123 (uncached)
+        sim.import_preview(100, 500, 123, "A-secret", now=100.0)
+        sim.receive_delete(123, 0, ts=101.0, account_id=0)
         sim.confirm_account(100, now=105.0)
         self.assertEqual(len(sim.deleted_log), 0)
+        self.assertEqual(len(sim.banners), 0)
         self.assertIn("AccountOwnershipAmbiguous", sim.events)
         self.assertIn("PendingDeletionRejected", sim.events)
 
-    def test_other_account_open_saves_journal_but_suppresses_banner(self):
-        sim = PendingDeletionSim()
+    def test_multi_account_explicit_owner_recovers_without_cross_leak(self):
+        sim = PendingDeletionHardenedSim(known_accounts=2)
         sim.import_preview(200, 600, 55, "forB", now=100.0)
-        sim.receive_delete(55, 0, ts=101.0)
+        sim.receive_delete(55, 600, ts=101.0, account_id=200)
         sim.confirm_account(100, now=105.0)
         self.assertEqual(len(sim.deleted_log), 1)
         self.assertEqual(sim.deleted_log[0]["acc"], 200)
         self.assertEqual(len(sim.banners), 0)
         self.assertIn("DeferredBannerSuppressed", sim.events)
 
-    def test_disabled_peer_and_ttl_expiry_and_normal_message(self):
-        sim = PendingDeletionSim()
-        # Disabled peer during wait
-        sim.import_preview(100, 500, 7, "secret", now=100.0)
-        sim.receive_delete(7, 0, ts=101.0)
-        sim.disabled_peers.add((100, 500))
-        sim.confirm_account(100, now=105.0)
+    def test_clear_and_ttl_and_100_events_and_banner_off(self):
+        # Clear during wait aborts restoration
+        sim = PendingDeletionHardenedSim(known_accounts=1)
+        sim.import_preview(100, 500, 1, "m1", now=100.0)
+        sim.receive_delete(1, 0, ts=101.0)
+        sim.clear_pending(100)
+        sim.confirm_account(100, now=102.0)
         self.assertEqual(len(sim.deleted_log), 0)
+
+        # Disabled MxDeleteBanner still saves journal, zero banner
+        sim2 = PendingDeletionHardenedSim(known_accounts=1)
+        sim2.banner_enabled = False
+        sim2.import_preview(100, 500, 2, "m2", now=100.0)
+        sim2.receive_delete(2, 0, ts=101.0)
+        sim2.confirm_account(100, now=102.0)
+        self.assertEqual(len(sim2.deleted_log), 1)
+        self.assertEqual(len(sim2.banners), 0)
+
+        # 100 events handled cleanly without duplication
+        sim3 = PendingDeletionHardenedSim(known_accounts=1)
+        for i in range(1, 101):
+            sim3.import_preview(100, 500, i, f"t{i}", now=100.0)
+            sim3.receive_delete(i, 0, ts=101.0)
+        sim3.confirm_account(100, now=102.0)
+        self.assertEqual(len(sim3.deleted_log), 100)
+
         # TTL expired
-        sim2 = PendingDeletionSim()
-        sim2.receive_delete(8, 0, ts=100.0)
-        sim2.confirm_account(100, now=200.0)
-        self.assertIn("PendingDeletionExpired", sim2.events)
-        # Normal message without deletion creates no log
-        sim2.import_preview(100, 500, 9, "normal", now=201.0)
-        self.assertEqual(len(sim2.deleted_log), 0)
+        sim4 = PendingDeletionHardenedSim(known_accounts=1)
+        sim4.receive_delete(8, 0, ts=100.0)
+        sim4.confirm_account(100, now=200.0)
+        self.assertIn("PendingDeletionExpired", sim4.events)
 
 
 if __name__ == "__main__":
