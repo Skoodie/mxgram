@@ -93,6 +93,16 @@ class TLParser: NSObject {
                 MxDebugLogRecordAccountStat(accStatSwitches, 1)
                 mxLog(logInfo, catCore, "Account switch detected", reason: reason)
                 mxLog(logInfo, catCore, "Log cache invalidated", reason: "account_switched")
+            } else {
+                // Measure cold-launch account confirmation delay if deletions waited.
+                pendingDeletionLock.lock()
+                let firstTs = _firstColdLaunchDeletionAt
+                _firstColdLaunchDeletionAt = 0
+                pendingDeletionLock.unlock()
+                if firstTs > 0 {
+                    let delayMs = max(0.0, (Date().timeIntervalSince1970 - firstTs) * 1000.0)
+                    mxLog(logInfo, catCore, "AccountConfirmationDelayMs", reason: reason, durMs: delayMs)
+                }
             }
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
@@ -104,6 +114,8 @@ class TLParser: NSObject {
                                                 ])
                 if accountStateVersion() == newVer { flushLaunchBanner() }
             }
+            // Flush any cold-launch deletions queued while active account was unconfirmed.
+            flushPendingDeletions(reason: "account_confirmed")
         }
     }
 
@@ -124,6 +136,9 @@ class TLParser: NSObject {
         MxDebugLogRecordProtectionStat(protStatCtxInvalidations, 1)
         mxLog(logInfo, catCore, "Account context invalidated", reason: reason)
         mxLog(logInfo, catCore, "Log cache invalidated", reason: reason)
+        if reason == "logout" || reason == "account_removed" {
+            clearPendingDeletions(forAccountId: prev)
+        }
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
                                             object: nil,
@@ -157,11 +172,220 @@ class TLParser: NSObject {
         }
     }
 
+    // MARK: - Cold-Launch PendingDeletionQueue
+    // Buffers confirmed deletion sync events arriving BEFORE active AccountContext
+    // is confirmed (e.g. cold launch race seen in report #14). Never stores message
+    // text, never polls, never blocks main thread, and never blindly assigns an
+    // unowned deletion to whichever account opens first.
+    private struct PendingDeletionItem {
+        let id: Int32
+        let peer: Int64
+        let accountId: Int64
+        let receivedAt: TimeInterval
+        let source: String
+        let corrId: String
+    }
+
+    private static let pendingDeletionLock = NSLock()
+    private static var _pendingDeletions: [PendingDeletionItem] = []
+    private static var _firstColdLaunchDeletionAt: TimeInterval = 0
+    private static let kMaxPendingDeletions = 128
+    private static let kPendingDeletionTTL: TimeInterval = 60.0
+
+    private static func makeCorrId() -> String {
+        var buf = [CChar](repeating: 0, count: 9)
+        MxDebugLogNewOpId(&buf)
+        return String(cString: buf)
+    }
+
+    private static func enqueuePendingDeletion(id: Int32, peer: Int64, accountId: Int64 = 0, source: String = "sync_or_update") {
+        guard id > 0 else { return }
+        let now = Date().timeIntervalSince1970
+        var isDup = false
+        var corrId = ""
+        var qSize: Int64 = 0
+
+        pendingDeletionLock.lock()
+        // Prune expired items first
+        _pendingDeletions.removeAll { (now - $0.receivedAt) > kPendingDeletionTTL }
+        if _pendingDeletions.contains(where: { $0.id == id && $0.peer == peer && $0.accountId == accountId }) {
+            isDup = true
+        } else {
+            if _firstColdLaunchDeletionAt == 0 && accountId == 0 {
+                _firstColdLaunchDeletionAt = now
+            }
+            corrId = makeCorrId()
+            _pendingDeletions.append(PendingDeletionItem(
+                id: id,
+                peer: peer,
+                accountId: accountId,
+                receivedAt: now,
+                source: source,
+                corrId: corrId
+            ))
+            if _pendingDeletions.count > kMaxPendingDeletions {
+                _pendingDeletions.removeFirst(_pendingDeletions.count - kMaxPendingDeletions)
+            }
+        }
+        qSize = Int64(_pendingDeletions.count)
+        pendingDeletionLock.unlock()
+
+        if isDup {
+            mxLog(logDebug, catAntiDelete, "PendingDeletionDuplicate", reason: source)
+            return
+        }
+        mxLog(logDebug, catAntiDelete, "ColdLaunchDeletionReceived", reason: source, opId: corrId)
+        mxLog(logDebug, catAntiDelete, "DeletionBeforeAccountConfirmed", reason: "account_unconfirmed", opId: corrId)
+        mxLog(logInfo, catAntiDelete, "PendingDeletionQueued", reason: source, count: qSize, opId: corrId)
+        mxLog(logDebug, catAntiDelete, "PendingDeletionQueueSize", count: qSize)
+    }
+
+    private static func clearPendingDeletions(forAccountId accountId: Int64) {
+        pendingDeletionLock.lock()
+        if accountId > 0 {
+            _pendingDeletions.removeAll { $0.accountId == accountId }
+        } else {
+            _pendingDeletions.removeAll()
+        }
+        pendingDeletionLock.unlock()
+    }
+
+    /// Resolves (owner, peer) strictly from confirmed scoped snapshots.
+    /// Never falls back to active UI account or bare messageId.
+    /// Returns nil when no snapshot exists; returns owner == -1 when ambiguous (multiple accounts).
+    private static func resolveConfirmedOwnerLocked(for item: PendingDeletionItem) -> (owner: Int64, peer: Int64)? {
+        if item.accountId > 0 {
+            if item.peer != 0 {
+                return (item.accountId, item.peer)
+            }
+            if let entry = cloudSnapshotLocked(item.accountId, item.id),
+               let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                return (item.accountId, p)
+            }
+            return nil
+        }
+
+        let isChannel = (item.peer < -1_000_000_000_000)
+        var matches: [(owner: Int64, peer: Int64)] = []
+        var seenOwners = Set<Int64>()
+
+        if isChannel {
+            let suffix = ":\(item.peer):\(item.id)"
+            for (k, _) in _msgTextSnapshots where k.hasSuffix(suffix) {
+                let parts = k.split(separator: ":")
+                if parts.count == 3, let acc = Int64(parts[0]), acc > 0, !seenOwners.contains(acc) {
+                    seenOwners.insert(acc)
+                    matches.append((acc, item.peer))
+                }
+            }
+        } else {
+            // Cloud scope: check all scoped `_msgTextById` entries matching `id` (and `peer` if given).
+            for (k, entry) in _msgTextById {
+                guard k == "\(item.id)" || k.hasSuffix(":\(item.id)") else { continue }
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                let ep = (entry["peer"] as? NSNumber)?.int64Value ?? 0
+                guard acc > 0, ep != 0, ep > -1_000_000_000_000 else { continue }
+                if item.peer != 0 && ep != item.peer { continue }
+                if !seenOwners.contains(acc) {
+                    seenOwners.insert(acc)
+                    matches.append((acc, ep))
+                }
+            }
+        }
+
+        if matches.count == 1 {
+            return matches[0]
+        }
+        if matches.count > 1 {
+            return (-1, item.peer) // ambiguous multi-account ownership
+        }
+        return nil
+    }
+
+    private static func flushPendingDeletions(reason: String) {
+        let activeAcc = confirmedActiveAccountId()
+        guard activeAcc > 0 else { return }
+
+        pendingDeletionLock.lock()
+        guard !_pendingDeletions.isEmpty else {
+            pendingDeletionLock.unlock()
+            return
+        }
+        let snapshot = _pendingDeletions
+        pendingDeletionLock.unlock()
+
+        deletedQueue.async {
+            let now = Date().timeIntervalSince1970
+            var toKeep: [PendingDeletionItem] = []
+            var toRecord: [(item: PendingDeletionItem, owner: Int64, peer: Int64)] = []
+
+            for item in snapshot {
+                if (now - item.receivedAt) > kPendingDeletionTTL {
+                    mxLog(logDebug, catAntiDelete, "NotificationSnapshotMissing", reason: "ttl_expired", opId: item.corrId)
+                    mxLog(logDebug, catAntiDelete, "PendingDeletionExpired", reason: "ttl_expired", opId: item.corrId)
+                    continue
+                }
+                let resolved = deletedQueue.sync { resolveConfirmedOwnerLocked(for: item) }
+                guard let res = resolved else {
+                    // Snapshot may still be arriving from NSE import; keep until TTL.
+                    toKeep.append(item)
+                    continue
+                }
+                if res.owner == -1 {
+                    mxLog(logDebug, catAntiDelete, "AccountOwnershipAmbiguous", reason: "multi_account_match", opId: item.corrId)
+                    mxLog(logDebug, catAntiDelete, "PendingDeletionRejected", reason: "ambiguous_multi_account", opId: item.corrId)
+                    continue
+                }
+                mxLog(logDebug, catAntiDelete, "AccountOwnershipConfirmed", reason: reason, opId: item.corrId)
+                mxLog(logDebug, catAntiDelete, "NotificationSnapshotMatched", reason: "scoped_snapshot", opId: item.corrId)
+                toRecord.append((item, res.owner, res.peer))
+            }
+
+            pendingDeletionLock.lock()
+            let processedSet = Set(snapshot.map { "\($0.accountId):\($0.peer):\($0.id)" })
+            let newlyAdded = _pendingDeletions.filter { !processedSet.contains("\($0.accountId):\($0.peer):\($0.id)") }
+            _pendingDeletions = toKeep + newlyAdded
+            if _pendingDeletions.count > kMaxPendingDeletions {
+                _pendingDeletions.removeFirst(_pendingDeletions.count - kMaxPendingDeletions)
+            }
+            let remaining = Int64(_pendingDeletions.count)
+            pendingDeletionLock.unlock()
+
+            mxLog(logDebug, catAntiDelete, "PendingDeletionQueueSize", count: remaining)
+
+            for rec in toRecord {
+                let globalOn = UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+                               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
+                guard globalOn,
+                      MxProtectionShouldProtectDelete(rec.owner, rec.peer),
+                      isDeletedScopeAllowed(peer: rec.peer),
+                      !isPeerSkippedForDeleted(rec.peer) else {
+                    mxLog(logDebug, catAntiDelete, "PendingDeletionRejected", reason: "protection_disabled", opId: rec.item.corrId)
+                    mxLog(logDebug, catAntiDelete, "DeferredBannerSuppressed", reason: "protection_disabled", opId: rec.item.corrId)
+                    continue
+                }
+                rememberDeletion(accountId: rec.owner, peer: rec.peer, id: rec.item.id)
+                recordDeletedLogEntry(id: rec.item.id, peer: rec.peer, owner: rec.owner, deletedAt: rec.item.receivedAt)
+                mxLog(logInfo, catAntiDelete, "DeferredDeletionReconciled", reason: rec.item.source, opId: rec.item.corrId)
+                mxLog(logInfo, catAntiDelete, "DeferredJournalEntryCreated", reason: rec.item.source, opId: rec.item.corrId)
+                mxLog(logInfo, catAntiDelete, "PendingDeletionProcessed", reason: reason, opId: rec.item.corrId)
+
+                if rec.owner == confirmedActiveAccountId() {
+                    enqueueLaunchBanner(owner: rec.owner, peer: rec.peer, id: rec.item.id, ts: rec.item.receivedAt)
+                    mxLog(logDebug, catUI, "DeferredBannerDisplayed", reason: "active_account_match", opId: rec.item.corrId)
+                } else {
+                    mxLog(logDebug, catUI, "DeferredBannerSuppressed", reason: "other_account", opId: rec.item.corrId)
+                }
+            }
+        }
+    }
+
     @objc static func shouldKeepDeletedId(_ id: Int32, peer: Int64) -> Bool {
         guard id != 0 else { return false }
         let ownId = currentAccountId()
         guard ownId > 0 else {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "account_unconfirmed")
+            enqueuePendingDeletion(id: id, peer: peer, accountId: 0, source: "sync_or_update")
             return false
         }
         let resolved = resolveDeletedPeer(id: id, peer: peer)
@@ -255,22 +479,30 @@ class TLParser: NSObject {
                               reason: String? = nil,
                               code: String? = nil,
                               durMs: Double = -1.0,
-                              count: Int64 = Int64.min) {
+                              count: Int64 = Int64.min,
+                              opId: String? = nil) {
         guard MxDebugLogShouldLog(level, category) else { return }
         event.withUTF8Buffer { evtBuf in
             let evtPtr = String(decoding: evtBuf, as: UTF8.self)
             evtPtr.withCString { eC in
-                let callWith: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { rC, cC in
-                    MxDebugLogEvent(level, category, eC, rC, cC, durMs, count, nil)
+                let callWith: (UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { rC, cC, oC in
+                    MxDebugLogEvent(level, category, eC, rC, cC, durMs, count, oC)
+                }
+                let runOp: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { rC, cC in
+                    if let o = opId {
+                        o.withCString { oC in callWith(rC, cC, oC) }
+                    } else {
+                        callWith(rC, cC, nil)
+                    }
                 }
                 if let r = reason, let c = code {
-                    r.withCString { rC in c.withCString { cC in callWith(rC, cC) } }
+                    r.withCString { rC in c.withCString { cC in runOp(rC, cC) } }
                 } else if let r = reason {
-                    r.withCString { rC in callWith(rC, nil) }
+                    r.withCString { rC in runOp(rC, nil) }
                 } else if let c = code {
-                    c.withCString { cC in callWith(nil, cC) }
+                    c.withCString { cC in runOp(nil, cC) }
                 } else {
-                    callWith(nil, nil)
+                    runOp(nil, nil)
                 }
             }
         }
@@ -828,6 +1060,7 @@ class TLParser: NSObject {
 
     @objc static func clearDeletedMessagesLog(forAccountId accountId: Int64) {
         guard accountId > 0 else { return }
+        clearPendingDeletions(forAccountId: accountId)
         deletedQueue.async(flags: .barrier) {
             _deletedLogCache = _deletedLogCache.filter { entry in
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
@@ -1493,6 +1726,10 @@ class TLParser: NSObject {
                     recordDeletedLogEntry(id: id, peer: marker.peer, owner: marker.uid, deletedAt: marker.ts)
                     mxLog(logDebug, catNSE, "Deletion marker processed", reason: "explicit_notification")
                 }
+            }
+
+            if importedCount > 0 {
+                flushPendingDeletions(reason: "preview_imported")
             }
 
             // Phase 3: Remove ONLY entries that were expired, rejected, or confirmed saved.
