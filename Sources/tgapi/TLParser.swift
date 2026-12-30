@@ -217,6 +217,7 @@ class TLParser: NSObject {
     private static func enqueuePendingDeletion(id: Int32, peer: Int64, accountId: Int64 = 0, source: String = "sync_or_update") {
         guard id > 0 else { return }
         let now = Date().timeIntervalSince1970
+        let hasVisibleAccount = confirmedActiveAccountId() > 0
         var isDup = false
         var corrId = ""
         var qSize: Int64 = 0
@@ -227,7 +228,7 @@ class TLParser: NSObject {
         if _pendingDeletions.contains(where: { $0.id == id && $0.peer == peer && $0.accountId == accountId }) {
             isDup = true
         } else {
-            if _firstColdLaunchDeletionAt == 0 && accountId == 0 {
+            if _firstColdLaunchDeletionAt == 0 && !hasVisibleAccount {
                 _firstColdLaunchDeletionAt = now
             }
             _pendingDeletionSeq &+= 1
@@ -252,8 +253,10 @@ class TLParser: NSObject {
             mxLog(logDebug, catAntiDelete, "PendingDeletionDuplicate", reason: source)
             return
         }
-        mxLog(logDebug, catAntiDelete, "ColdLaunchDeletionReceived", reason: source, opId: corrId)
-        mxLog(logDebug, catAntiDelete, "DeletionBeforeAccountConfirmed", reason: "account_unconfirmed", opId: corrId)
+        if !hasVisibleAccount {
+            mxLog(logDebug, catAntiDelete, "ColdLaunchDeletionReceived", reason: source, opId: corrId)
+            mxLog(logDebug, catAntiDelete, "DeletionBeforeAccountConfirmed", reason: "account_unconfirmed", opId: corrId)
+        }
         mxLog(logInfo, catAntiDelete, "PendingDeletionQueued", reason: source, count: qSize, opId: corrId)
         mxLog(logDebug, catAntiDelete, "PendingDeletionQueueSize", count: qSize)
     }
@@ -279,6 +282,8 @@ class TLParser: NSObject {
     private static func resolveConfirmedOwnerLocked(for item: PendingDeletionItem, activeAcc: Int64, knownAccountCount: Int) -> (owner: Int64, peer: Int64)? {
         if item.accountId > 0 {
             if item.peer != 0 {
+                let key = "\(item.accountId):\(item.peer):\(item.id)"
+                guard _msgTextSnapshots[key] != nil else { return nil }
                 return (item.accountId, item.peer)
             }
             if let entry = cloudSnapshotLocked(item.accountId, item.id),
@@ -4243,10 +4248,29 @@ class TLParser: NSObject {
         return (resultMsg, modified)
     }
 
-    private static func stripTTLUpdates(_ updates: [Api.Update]) -> ([Api.Update], Bool) {
+    // Only the users vector attached to THIS batch is evidence. Never carry
+    // an owner from an adjacent response or guess from a cached message id.
+    private enum BatchOwner: Equatable {
+        case missing, conflicting, identified(Int64)
+    }
+
+    private static func deletionOwner(in users: [Api.User]) -> BatchOwner {
+        var result = BatchOwner.missing
+        for case let .user(data) in users where (data.flags & (1 << 10)) != 0 {
+            guard data.id > 0 else { return .conflicting }
+            if case let .identified(previous) = result, previous != data.id {
+                return .conflicting
+            }
+            result = .identified(data.id)
+        }
+        return result
+    }
+
+    private static func stripTTLUpdates(_ updates: [Api.Update], users: [Api.User]) -> ([Api.Update], Bool) {
+        let owner = deletionOwner(in: users)
         var modified = false
         let result = updates.map { update -> Api.Update in
-            let (stripped, changed) = stripTTLUpdate(update)
+            let (stripped, changed) = stripTTLUpdate(update, owner: owner)
             if changed {
                 modified = true
             }
@@ -4255,7 +4279,7 @@ class TLParser: NSObject {
         return (result, modified)
     }
 
-    private static func stripTTLUpdate(_ update: Api.Update) -> (Api.Update, Bool) {
+    private static func stripTTLUpdate(_ update: Api.Update, owner: BatchOwner = .missing) -> (Api.Update, Bool) {
         switch update {
         case let .updateNewMessage(data):
             recordIncomingOriginal(data.message)
@@ -4283,12 +4307,12 @@ class TLParser: NSObject {
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateDeleteMessages(data):
-            guard let kept = neutralizeDeletions(data.messages, peer: cloudScope) else { return (update, false) }
+            guard let kept = neutralizeDeletions(data.messages, peer: cloudScope, owner: owner) else { return (update, false) }
             return (.updateDeleteMessages(Api.Update.Cons_updateDeleteMessages(
                 messages: kept, pts: data.pts, ptsCount: data.ptsCount)), true)
         case let .updateDeleteChannelMessages(data):
             let channelPeer = -(1_000_000_000_000 + data.channelId)
-            guard let kept = neutralizeDeletions(data.messages, peer: channelPeer) else { return (update, false) }
+            guard let kept = neutralizeDeletions(data.messages, peer: channelPeer, owner: owner) else { return (update, false) }
             return (.updateDeleteChannelMessages(Api.Update.Cons_updateDeleteChannelMessages(
                 channelId: data.channelId, messages: kept,
                 pts: data.pts, ptsCount: data.ptsCount)), true)
@@ -4311,7 +4335,7 @@ class TLParser: NSObject {
     /// Ids are zeroed rather than dropped, exactly as the byte path does: the
     /// count, pts and pts_count stay as the server sent them, and message 0
     /// exists nowhere, so Telegram applies the deletion to nothing.
-    private static func neutralizeDeletions(_ ids: [Int32], peer: Int64) -> [Int32]? {
+    private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner) -> [Int32]? {
         let defaults = UserDefaults.standard
         let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
         let antiSelfDestruct = defaults.bool(forKey: "MxAntiSelfDestruct")
@@ -4319,6 +4343,25 @@ class TLParser: NSObject {
 
         let live = ids.filter { $0 != 0 }
         guard !live.isEmpty else { return nil }
+        switch owner {
+        case .conflicting:
+            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "conflicting_self")
+            return nil
+        case .missing:
+            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "no_self_in_batch")
+        case let .identified(uid):
+            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "explicit_self")
+            if uid != confirmedActiveAccountId() {
+                guard antiRevoke else { return nil }
+                for id in live {
+                    enqueuePendingDeletion(id: id, peer: peer, accountId: uid, source: "batch_self")
+                }
+                // Also covers confirmation racing with enqueue. The standard
+                // flush path applies protection policy and journal isolation.
+                flushPendingDeletions(reason: "batch_self")
+                return nil
+            }
+        }
         var keptIds = [Int32]()
         let kept = ids.map { id -> Int32 in
             if id == 0 { return 0 }
@@ -4518,7 +4561,7 @@ class TLParser: NSObject {
         if let updates = result as? Api.Updates {
             switch updates {
             case let .updates(data):
-                let (stripped, anyStripped) = stripTTLUpdates(data.updates)
+                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users)
                 let (newChats, anyChatsChanged) = stripNoForwardsFromChats(data.chats)
                 if anyStripped || anyChatsChanged {
                     newResult = Api.Updates.updates(Api.Updates.Cons_updates(updates: stripped, users: data.users, chats: newChats, date: data.date, seq: data.seq))
@@ -4606,7 +4649,7 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updatesCombined(data):
-                let (stripped, anyStripped) = stripTTLUpdates(data.updates)
+                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users)
                 let (newChats, anyChatsChanged) = stripNoForwardsFromChats(data.chats)
                 if anyStripped || anyChatsChanged {
                     newResult = Api.Updates.updatesCombined(Api.Updates.Cons_updatesCombined(updates: stripped, users: data.users, chats: newChats, date: data.date, seqStart: data.seqStart, seq: data.seq))
@@ -4648,14 +4691,14 @@ class TLParser: NSObject {
             switch difference {
             case let .difference(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
                 if p.changed || changedUpdates {
                     newResult = Api.updates.Difference.difference(Api.updates.Difference.Cons_difference(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, state: data.state))
                     modified = true
                 }
             case let .differenceSlice(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
                 if p.changed || changedUpdates {
                     newResult = Api.updates.Difference.differenceSlice(Api.updates.Difference.Cons_differenceSlice(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, intermediateState: data.intermediateState))
                     modified = true
@@ -4674,7 +4717,7 @@ class TLParser: NSObject {
             switch difference {
             case let .channelDifference(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
                 if p.changed || changedUpdates {
                     mxLog(logDebug, catAntiDelete, "Channel difference patched", count: Int64(p.messages.count))
                     newResult = Api.updates.ChannelDifference.channelDifference(Api.updates.ChannelDifference.Cons_channelDifference(flags: data.flags, pts: data.pts, timeout: data.timeout, topics: data.topics, newMessages: p.messages, otherUpdates: otherUpdates, chats: p.chats, users: data.users))

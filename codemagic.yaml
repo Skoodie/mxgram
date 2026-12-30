@@ -6,6 +6,11 @@ workflows:
     environment:
       xcode: 16.4
     scripts:
+      - name: Verify Swift deletion owner resolution
+        script: |
+          set -eu
+          xcrun --find swift
+          python3 tests/test_mx58_batch_owner.py -v
       - name: Install Theos
         script: |
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$CM_BUILD_DIR/theos"
