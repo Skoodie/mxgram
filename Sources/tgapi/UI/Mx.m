@@ -2937,6 +2937,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     } else {
       [TLParser clearDeletedMessagesLogForAccountId:expectedAccountId];
     }
+    // Home has no counters or legacy detail sections to refresh.
+    if (weakSelf.menuSource) return;
     if (weakSelf.searchQuery.length > 0) {
       [weakSelf rebuildSearchResults];
       [weakSelf.tableView reloadData];
