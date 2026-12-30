@@ -13,10 +13,17 @@ workflows:
         script: |
           brew install ldid
           export THEOS="$CM_BUILD_DIR/theos"
-          make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0
           mkdir -p packages
+          build_log="$(mktemp)"
+          if ! make -j$(sysctl -n hw.ncpu) FINALPACKAGE=1 TARGET=iphone:clang:latest:14.0 >"$build_log" 2>&1; then
+            cat "$build_log"
+            grep -Ei 'error:|fatal error|undefined symbols|ld: |make.*error|failed' "$build_log" | tail -100 > packages/compiler-errors.txt || true
+            exit 1
+          fi
+          cat "$build_log"
           cp -f .theos/obj/Mx.dylib packages/Mx.dylib
           ls -lh packages/Mx.dylib
     artifacts:
       - packages/Mx.dylib
+      - packages/compiler-errors.txt
       - Mx.bundle/**
