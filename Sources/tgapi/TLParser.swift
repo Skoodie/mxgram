@@ -116,6 +116,7 @@ class TLParser: NSObject {
             }
             // Flush any cold-launch deletions queued while active account was unconfirmed.
             flushPendingDeletions(reason: "account_confirmed")
+            pruneMessageJournal(forAccountId: userId)
         }
     }
 
@@ -1065,18 +1066,17 @@ class TLParser: NSObject {
 
     @objc static func deletedMessagesLog(forAccountId accountId: Int64) -> [[String: Any]] {
         guard accountId > 0 else { return [] }
+        let cutoff = messageJournalCutoff(for: accountId)
         return deletedQueue.sync {
-            let scoped = _deletedLogCache.filter { entry in
-                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
-                return acc == accountId
-            }
+            let scoped = _deletedLogCache.filter { scopedJournalRecord($0, accountId: accountId) }
+            let visible = cutoff.map { date in scoped.filter { !journalRecordExpired($0, cutoff: date) } } ?? scoped
             let excluded = _deletedLogCache.count - scoped.count
             if excluded > 0 {
                 MxDebugLogRecordAccountStat(accStatCrossAccountExcluded, Int64(excluded))
                 mxLog(logDebug, catAntiDelete, "Cross-account entry blocked", reason: "deleted_log_scope", count: Int64(excluded))
             }
             MxDebugLogSetAccountStatValue(accStatScopedDeleted, Int64(scoped.count))
-            return scoped
+            return visible
         }
     }
 
@@ -1123,6 +1123,85 @@ class TLParser: NSObject {
         }
     }
 
+    private static let journalRetentionKey = "MxMessageJournalRetentionDays"
+
+    @objc static func messageJournalRetentionDays(forAccountId accountId: Int64) -> Int {
+        guard accountId > 0 else { return 0 }
+        let values = UserDefaults.standard.dictionary(forKey: journalRetentionKey)
+        let days = (values?[String(accountId)] as? NSNumber)?.intValue ?? 0
+        return days == 7 || days == 30 ? days : 0
+    }
+
+    private static func messageJournalCutoff(for accountId: Int64) -> TimeInterval? {
+        let days = messageJournalRetentionDays(forAccountId: accountId)
+        guard days > 0 else { return nil }
+        return Date().timeIntervalSince1970 - Double(days) * 86_400
+    }
+
+    private static func scopedJournalRecord(_ entry: [String: Any], accountId: Int64, peer: Int64 = 0) -> Bool {
+        guard (entry["accountId"] as? NSNumber)?.int64Value == accountId else { return false }
+        return peer == 0 || (entry["peer"] as? NSNumber)?.int64Value == peer
+    }
+
+    private static func journalRecordExpired(_ entry: [String: Any], cutoff: TimeInterval) -> Bool {
+        guard let date = (entry["ts"] as? NSNumber)?.doubleValue, date > 0 else { return false }
+        return date < cutoff
+    }
+
+    // Runs only at account confirmation, on opening the journal, or on an explicit
+    // setting change. Access to both journal arrays stays on their existing queue.
+    @objc static func pruneMessageJournal(forAccountId accountId: Int64) {
+        guard accountId > 0, messageJournalRetentionDays(forAccountId: accountId) > 0 else { return }
+        deletedQueue.async(flags: .barrier) {
+            guard let cutoff = messageJournalCutoff(for: accountId) else { return }
+            let expired: ([String: Any]) -> Bool = { entry in
+                scopedJournalRecord(entry, accountId: accountId) && journalRecordExpired(entry, cutoff: cutoff)
+            }
+            if removeMessageJournalRecords(where: expired) {
+                notifyMessageJournalChanged(accountId)
+            }
+        }
+    }
+
+    @objc static func setMessageJournalRetentionDays(_ days: Int, forAccountId accountId: Int64) {
+        guard accountId > 0, accountId == confirmedActiveAccountId(), [0, 7, 30].contains(days) else { return }
+        deletedQueue.async(flags: .barrier) {
+            let defaults = UserDefaults.standard
+            var values = defaults.dictionary(forKey: journalRetentionKey) ?? [:]
+            if days == 0 { values.removeValue(forKey: String(accountId)) }
+            else { values[String(accountId)] = NSNumber(value: days) }
+            defaults.set(values, forKey: journalRetentionKey)
+            pruneMessageJournal(forAccountId: accountId)
+            notifyMessageJournalChanged(accountId)
+        }
+    }
+
+    @objc static func clearMessageJournal(forPeer peer: Int64, accountId: Int64) {
+        guard peer != 0, accountId > 0, accountId == confirmedActiveAccountId() else { return }
+        deletedQueue.async(flags: .barrier) {
+            if removeMessageJournalRecords(where: { scopedJournalRecord($0, accountId: accountId, peer: peer) }) {
+                notifyMessageJournalChanged(accountId)
+            }
+        }
+    }
+
+    private static func removeMessageJournalRecords(where matches: ([String: Any]) -> Bool) -> Bool {
+        let beforeDeleted = _deletedLogCache.count
+        let beforeEdited = _editedLogCache.count
+        _deletedLogCache.removeAll(where: matches)
+        _editedLogCache.removeAll(where: matches)
+        if beforeDeleted != _deletedLogCache.count { mxSaveJSON(_deletedLogCache, name: "deleted_log.json") }
+        if beforeEdited != _editedLogCache.count { mxSaveJSON(_editedLogCache, name: "edited_log.json") }
+        return beforeDeleted != _deletedLogCache.count || beforeEdited != _editedLogCache.count
+    }
+
+    private static func notifyMessageJournalChanged(_ accountId: Int64) {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil,
+                                            userInfo: ["accountId": NSNumber(value: accountId)])
+        }
+    }
+
     @objc static func clearDeletedMessagesLog(forPeer peer: Int64, accountId: Int64) {
         guard peer != 0, accountId > 0 else { return }
         deletedQueue.async(flags: .barrier) {
@@ -1150,18 +1229,17 @@ class TLParser: NSObject {
 
     @objc static func editedMessagesLog(forAccountId accountId: Int64) -> [[String: Any]] {
         guard accountId > 0 else { return [] }
+        let cutoff = messageJournalCutoff(for: accountId)
         return deletedQueue.sync {
-            let scoped = _editedLogCache.filter { entry in
-                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
-                return acc == accountId
-            }
+            let scoped = _editedLogCache.filter { scopedJournalRecord($0, accountId: accountId) }
+            let visible = cutoff.map { date in scoped.filter { !journalRecordExpired($0, cutoff: date) } } ?? scoped
             let excluded = _editedLogCache.count - scoped.count
             if excluded > 0 {
                 MxDebugLogRecordAccountStat(accStatCrossAccountExcluded, Int64(excluded))
                 mxLog(logDebug, catAntiEdit, "Cross-account entry blocked", reason: "edited_log_scope", count: Int64(excluded))
             }
             MxDebugLogSetAccountStatValue(accStatScopedEdited, Int64(scoped.count))
-            return scoped
+            return visible
         }
     }
 

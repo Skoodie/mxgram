@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import "Headers.h"
+#import "MxDesignSystem.h"
 #import "../Headers.h"
 #import "../Logger/Logger.h"
 #import "../MxProtectionPolicy.h"
@@ -1449,6 +1450,8 @@ static UIViewController *mxTopViewController(void) {
     return vc;
 }
 
+#include "MxPeerDetails.inc"
+
 @interface MxPeerInfoButtonTarget : NSObject
 + (instancetype)shared;
 @end
@@ -1513,34 +1516,28 @@ static UIViewController *mxTopViewController(void) {
     NSString *idStr = summary[@"id"] ?: [NSString stringWithFormat:@"%lld", peerId.longLongValue];
     NSString *regEst = summary[@"regEstimate"];
 
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    [lines addObject:[NSString stringWithFormat:@"ID: %@", idStr]];
-    if (username.length) [lines addObject:[NSString stringWithFormat:@"@%@", username]];
-    if (regEst.length) [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Регистрация", @"Registered"), regEst]];
-    if (dcRegion.length) {
-        [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), dcRegion]];
-    } else if (peerId.longLongValue > 0) {
-        [lines addObject:[NSString stringWithFormat:@"%@: %@", MxHookTxt(@"Дата-центр", @"Data Center"), MxHookTxt(@"не определён", @"unknown")]];
+    NSMutableArray<NSArray *> *rows = [NSMutableArray arrayWithObject:
+        @[@"number", UIColor.systemBlueColor, @"ID", idStr]];
+    if (username.length) {
+        NSString *handle = [username hasPrefix:@"@"] ? username : [@"@" stringByAppendingString:username];
+        [rows addObject:@[@"at", UIColor.systemTealColor, MxHookTxt(@"Имя пользователя", @"Username"), handle]];
+    }
+    if (peerId.longLongValue > 0) {
+        [rows addObject:@[@"calendar", UIColor.systemIndigoColor,
+            MxHookTxt(@"Примерная регистрация", @"Estimated registration"),
+            regEst.length ? regEst : MxHookTxt(@"Нет данных", @"Unknown")]];
+        [rows addObject:@[@"server.rack", UIColor.systemOrangeColor, MxHookTxt(@"Дата-центр", @"Data center"),
+            dcRegion.length ? dcRegion : MxHookTxt(@"Не определён", @"Unknown")]];
     }
 
     UIViewController *presenter = mxTopViewController();
     if (!presenter) return;
-
-    UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:(name.length ? name : MxHookTxt(@"Профиль", @"Profile"))
-                         message:[lines componentsJoinedByString:@"\n"]
-                  preferredStyle:UIAlertControllerStyleAlert];
-
-    [alert addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Скопировать ID", @"Copy ID")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction * _Nonnull action) {
-        UIPasteboard.generalPasteboard.string = idStr;
-        MxShowToast(MxHookTxt(@"ID скопирован", @"ID copied"));
-    }]];
-
-    [alert addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Изменения профиля", @"Profile Changes")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction * _Nonnull action) {
+    MXPeerDetailsController *details = [[MXPeerDetailsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    details.title = name.length ? name : MxHookTxt(@"Профиль", @"Profile");
+    details.details = rows;
+    details.peerIdText = idStr;
+    __weak MXPeerDetailsController *weakDetails = details;
+    details.showChanges = ^{
         NSArray<NSDictionary *> *changes = [TLParser profileChangesForPeerId:peerId];
         NSMutableString *body = [NSMutableString string];
         if (changes.count == 0) {
@@ -1564,11 +1561,11 @@ static UIViewController *mxTopViewController(void) {
                              message:body
                       preferredStyle:UIAlertControllerStyleAlert];
         [logAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-        [mxTopViewController() presentViewController:logAlert animated:YES completion:nil];
-    }]];
-
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [presenter presentViewController:alert animated:YES completion:nil];
+        [weakDetails presentViewController:logAlert animated:YES completion:nil];
+    };
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:details];
+    navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+    [presenter presentViewController:navigation animated:YES completion:nil];
 }
 
 @end

@@ -140,6 +140,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 }
 
 #include "MxJournalCard.inc"
+#include "MxJournalStorage.inc"
 
 static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   NSString *username = entry[@"username"];
@@ -241,6 +242,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   ]];
 
   [self syncActiveSourceItems];
+  if (self.unifiedMode) [TLParser pruneMessageJournalForAccountId:self.scopedAccountId];
   [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mxRefreshScopedLog:)
                                                name:@"MxDeletedLogUpdated" object:nil];
 
@@ -447,16 +449,30 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   UIBarButtonItem *search = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSearch
       target:self action:@selector(toggleJournalSearch)];
   search.accessibilityLabel = MxTxt(@"Поиск по журналу", @"Search journal");
+  NSMutableArray<UIBarButtonItem *> *items = [NSMutableArray arrayWithObject:search];
+  if (self.unifiedMode && self.scopedAccountId > 0 && self.scopedAccountId == [TLParser confirmedActiveAccountId]) {
+    UIBarButtonItem *storage = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"clock"]
+        style:UIBarButtonItemStylePlain target:self action:@selector(openJournalStorage)];
+    storage.accessibilityLabel = MxTxt(@"Хранение журнала", @"Journal storage");
+    [items addObject:storage];
+  }
   if (src.count > 0 && ![self hasJournalPeerFilter] && (self.clearTabHandler || self.clearHandler)) {
     UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
         target:self action:@selector(mxClearTapped)];
     clear.accessibilityLabel = MxTxt(@"Очистить журнал", @"Clear journal");
     clear.tintColor = UIColor.systemRedColor;
-    self.navigationItem.rightBarButtonItems = @[search, clear];
-  } else {
-    self.navigationItem.rightBarButtonItems = @[search];
+    [items addObject:clear];
   }
+  self.navigationItem.rightBarButtonItems = items;
   [self applyLogFilter];
+}
+
+- (void)openJournalStorage {
+  if (!self.unifiedMode || self.scopedAccountId <= 0 ||
+      self.scopedAccountId != [TLParser confirmedActiveAccountId]) return;
+  MXJournalStorageController *storage = [[MXJournalStorageController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+  storage.accountId = self.scopedAccountId;
+  [self.navigationController pushViewController:storage animated:YES];
 }
 
 - (void)sourceTabChanged {

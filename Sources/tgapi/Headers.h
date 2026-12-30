@@ -36,6 +36,10 @@
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;
 + (NSArray<NSDictionary *> *)deletedMessagesLogForAccountId:(int64_t)accountId;
 + (NSArray<NSDictionary *> *)deletedMessagesLogForPeer:(int64_t)peer;
++ (NSInteger)messageJournalRetentionDaysForAccountId:(int64_t)accountId;
++ (void)setMessageJournalRetentionDays:(NSInteger)days forAccountId:(int64_t)accountId;
++ (void)pruneMessageJournalForAccountId:(int64_t)accountId;
++ (void)clearMessageJournalForPeer:(int64_t)peer accountId:(int64_t)accountId;
 + (void)clearDeletedMessagesLog;
 + (void)clearDeletedMessagesLogForAccountId:(int64_t)accountId;
 + (void)clearDeletedMessagesLogForPeer:(int64_t)peer accountId:(int64_t)accountId;
