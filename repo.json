@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.65",
-      "versionDate": "2026-12-30T22:18:46+01:00",
-      "versionDescription": "MxGram 13.5.1.65. Фильтр журнала по чату, контекстное меню с открытием профиля, карточки инструментов и уточнённые статусы защиты. Обновлены иконки Невидимки и индикатор активного аккаунта.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx65-test25/Swiftgram-13.5.1-Mx-test25.ipa",
-      "size": 95298186,
+      "version": "13.5.1.66",
+      "versionDate": "2026-12-30T22:56:43+01:00",
+      "versionDescription": "MxGram 13.5.1.66. Срок хранения удалений и правок, очистка журнала чата с подтверждением, отдельные правила чатов и обновлённое окно ID и регистрации.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx66-test26/Swiftgram-13.5.1-Mx-test26.ipa",
+      "size": 95307588,
       "versions": [
+        {
+          "version": "13.5.1.66",
+          "date": "2026-12-30T22:56:43+01:00",
+          "localizedDescription": "MxGram 13.5.1.66. Срок хранения удалений и правок, очистка журнала чата с подтверждением, отдельные правила чатов и обновлённое окно ID и регистрации.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx66-test26/Swiftgram-13.5.1-Mx-test26.ipa",
+          "size": 95307588
+        },
         {
           "version": "13.5.1.65",
           "date": "2026-12-30T22:18:46+01:00",
