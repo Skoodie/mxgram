@@ -304,7 +304,9 @@
   self.table.estimatedRowHeight = 52.0;
   self.table.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
   self.table.separatorInset = UIEdgeInsetsMake(0, 56.0, 0, 0);
-  self.table.sectionHeaderTopPadding = 6.0;
+  if (@available(iOS 15.0, *)) {
+    self.table.sectionHeaderTopPadding = 6.0;
+  }
   self.table.dataSource = self;
   self.table.delegate = self;
   self.table.translatesAutoresizingMaskIntoConstraints = NO;
