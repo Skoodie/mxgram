@@ -253,8 +253,8 @@ NSDictionary<NSString *, id> *MxTestRecorderStatus(void);
 NSString *MxTestRecorderNewOpId(void);
 void MxTestRecorderRecordEvent(const char *stage,
                                const char *result,
-                               const char * _Nullable opId,
-                               NSDictionary<NSString *, id> * _Nullable fields);
+                               const char *opId,
+                               NSDictionary<NSString *, id> *fields);
 NSString *MxTestRecorderBuildReport(void);
 
 // Shared App Group helpers (implemented in SideloadAppGroupFix.xm).
