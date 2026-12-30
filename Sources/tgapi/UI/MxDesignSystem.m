@@ -206,6 +206,115 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     return mxBadgedIconStyled(symbolName, bgColor, 26.0, 6.5, 14.5, YES, traits);
 }
 
+static BOOL mxColorLuminance(UIColor *color, UITraitCollection *traits, CGFloat *outLum) {
+    if (!color) return NO;
+    UIColor *resolved = traits ? [color resolvedColorWithTraitCollection:traits] : color;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![resolved getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0;
+        if (![resolved getWhite:&w alpha:&a]) return NO;
+        r = g = b = w;
+    }
+    if (a < 0.5) return NO;
+    if (outLum) *outLum = (0.2126 * r + 0.7152 * g + 0.0722 * b);
+    return YES;
+}
+
+static UIUserInterfaceStyle mxStyleFromViewBackground(UIView *view) {
+    if (!view) return UIUserInterfaceStyleUnspecified;
+    CGFloat lum = 0;
+    if (mxColorLuminance(view.backgroundColor, view.traitCollection, &lum)) {
+        if (lum < 0.40) return UIUserInterfaceStyleDark;
+        if (lum > 0.60) return UIUserInterfaceStyleLight;
+    }
+    return UIUserInterfaceStyleUnspecified;
+}
+
+static UIUserInterfaceStyle mxStyleFromBarsInView(UIView *view, int depth) {
+    if (!view || depth > 8) return UIUserInterfaceStyleUnspecified;
+    if ([view isKindOfClass:[UINavigationBar class]] || [view isKindOfClass:[UITabBar class]]) {
+        CGFloat lum = 0;
+        if (mxColorLuminance(view.backgroundColor, view.traitCollection, &lum)) {
+            if (lum < 0.40) return UIUserInterfaceStyleDark;
+            if (lum > 0.60) return UIUserInterfaceStyleLight;
+        }
+        UIColor *barTint = [view isKindOfClass:[UINavigationBar class]]
+            ? ((UINavigationBar *)view).barTintColor
+            : ((UITabBar *)view).barTintColor;
+        if (mxColorLuminance(barTint, view.traitCollection, &lum)) {
+            if (lum < 0.40) return UIUserInterfaceStyleDark;
+            if (lum > 0.60) return UIUserInterfaceStyleLight;
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        UIUserInterfaceStyle found = mxStyleFromBarsInView(sub, depth + 1);
+        if (found != UIUserInterfaceStyleUnspecified) return found;
+    }
+    return UIUserInterfaceStyleUnspecified;
+}
+
+UIUserInterfaceStyle mxResolveClientInterfaceStyle(UIViewController *presenter) {
+    // 1. Explicit overrideUserInterfaceStyle on presenter, ancestors, or window.
+    UIViewController *vc = presenter;
+    for (int i = 0; i < 8 && vc; i++) {
+        if (vc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            return vc.overrideUserInterfaceStyle;
+        }
+        if (vc.isViewLoaded && vc.view.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            return vc.view.overrideUserInterfaceStyle;
+        }
+        vc = vc.parentViewController;
+    }
+    UIWindow *win = (presenter && presenter.isViewLoaded) ? presenter.view.window : nil;
+    if (win && win.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        return win.overrideUserInterfaceStyle;
+    }
+
+    // 2. Actual rendered client background luminance (handles manual Swiftgram Light/Dark theme).
+    if (presenter && presenter.isViewLoaded) {
+        UIUserInterfaceStyle s = mxStyleFromViewBackground(presenter.view);
+        if (s != UIUserInterfaceStyleUnspecified) return s;
+        if (presenter.navigationController.navigationBar) {
+            s = mxStyleFromBarsInView(presenter.navigationController.navigationBar, 0);
+            if (s != UIUserInterfaceStyleUnspecified) return s;
+        }
+        s = mxStyleFromBarsInView(presenter.view, 0);
+        if (s != UIUserInterfaceStyleUnspecified) return s;
+    }
+    if (win) {
+        UIUserInterfaceStyle s = mxStyleFromViewBackground(win.rootViewController.view);
+        if (s != UIUserInterfaceStyleUnspecified) return s;
+        s = mxStyleFromViewBackground(win);
+        if (s != UIUserInterfaceStyleUnspecified) return s;
+    }
+
+    // 3. Status bar style fallback (Telegram sets light/dark content to match active theme).
+    if (presenter) {
+        UIStatusBarStyle sb = presenter.preferredStatusBarStyle;
+        if (sb == UIStatusBarStyleLightContent) return UIUserInterfaceStyleDark;
+        if (@available(iOS 13.0, *)) {
+            if (sb == UIStatusBarStyleDarkContent) return UIUserInterfaceStyleLight;
+        }
+        if (presenter.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            return presenter.traitCollection.userInterfaceStyle;
+        }
+    }
+
+    // 4. Fallback to system iOS theme.
+    if (UIScreen.mainScreen.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        return UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+    }
+    return UIUserInterfaceStyleUnspecified;
+}
+
+void mxApplyClientThemeToViewController(UIViewController *target, UIViewController *presenter) {
+    if (!target) return;
+    UIUserInterfaceStyle style = mxResolveClientInterfaceStyle(presenter);
+    if (style != UIUserInterfaceStyleUnspecified) {
+        target.overrideUserInterfaceStyle = style;
+    }
+}
+
 // MARK: - MXSettingsRowCell
 
 @interface MXSettingsRowCell ()
@@ -417,8 +526,9 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     self.chevronView.transform = CGAffineTransformIdentity;
     self.chevronView.hidden = NO;
     self.checkmarkView.hidden = YES;
+    [self.toggleSwitch.layer removeAllAnimations];
     [self.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
-    self.toggleSwitch.on = NO;
+    [self.toggleSwitch setOn:NO animated:NO];
     self.toggleSwitch.enabled = YES;
     [self hideAllAccessories];
     [self setCurrentAccountIndicatorVisible:NO];
@@ -450,6 +560,9 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
 }
 
 - (void)hideAllAccessories {
+    if (!self.toggleSwitch.hidden) {
+        [self.toggleSwitch.layer removeAllAnimations];
+    }
     self.toggleSwitch.hidden = YES;
     self.linkStack.hidden = YES;
     self.checkmarkView.hidden = YES;

@@ -197,6 +197,8 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 @property (nonatomic, strong) NSArray<NSDictionary *> *peerEntries;
 @property (nonatomic, assign) MxChatProtectionMode chatMode;
 @property (nonatomic) int64_t editingPeer;
+@property (nonatomic, assign) BOOL hasLoadedOnce;
+@property (nonatomic, assign) MxChatProtectionMode lastRenderedChatMode;
 @end
 
 @implementation MxAccountChatProtectionViewController
@@ -225,6 +227,54 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+- (void)refreshVisibleRowsInPlace {
+    for (NSIndexPath *path in [self.tableView indexPathsForVisibleRows]) {
+        MXSettingsRowCell *cell = [self.tableView cellForRowAtIndexPath:path];
+        if (![cell isKindOfClass:[MXSettingsRowCell class]]) continue;
+        if (self.editingPeer) {
+            BOOL edit = path.row == 1;
+            BOOL available = [self canUseChatSwitchForEdits:edit];
+            NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
+            BOOL targetOn = available && [rule[edit ? @"antiEdit" : @"antiDelete"] boolValue];
+            cell.subtitleLabel.text = available ? nil : MxPTxt(@"Выключено выше · правило сохранено", @"Disabled above · rule saved");
+            cell.subtitleLabel.hidden = available;
+            cell.toggleSwitch.enabled = available && rule != nil;
+            if (cell.toggleSwitch.on != targetOn) {
+                [cell.toggleSwitch setOn:targetOn animated:NO];
+            }
+            continue;
+        }
+        if (path.section == 0) {
+            BOOL edit = path.row == 1;
+            NSString *detail = edit ? MxPTxt(@"Сохраняет предыдущие версии текста в журнале.", @"Keeps earlier versions of the text in the log.")
+                                    : MxPTxt(@"Сохраняет в журнале текст, который Mx успел получить до удаления.", @"Keeps text that Mx received before deletion.");
+            if (!mxProtGlobalFlag(edit)) detail = [detail stringByAppendingString:MxPTxt(@" Сейчас выключено в общих настройках.", @" Currently off in general settings.")];
+            cell.subtitleLabel.text = detail;
+            cell.subtitleLabel.hidden = NO;
+            BOOL targetOn = mxProtAccountFlag(MxProtectionGetAccountRule(self.accountId), edit);
+            if (cell.toggleSwitch.on != targetOn) {
+                [cell.toggleSwitch setOn:targetOn animated:NO];
+            }
+        } else if (path.section == 2 && path.row > 0 && path.row <= (NSInteger)self.peerEntries.count) {
+            NSDictionary *entry = self.peerEntries[path.row - 1];
+            NSString *ns = entry[@"ns"];
+            NSString *type = [ns isEqualToString:@"user"] ? @"private" : ns;
+            BOOL deleted = [self canUseChatSwitchForEdits:NO] && [entry[@"antiDelete"] boolValue];
+            BOOL edited = [self canUseChatSwitchForEdits:YES] && [entry[@"antiEdit"] boolValue];
+            NSString *status = deleted && edited ? MxPTxt(@"Удаления и правки", @"Deletions and edits")
+                : deleted ? MxPTxt(@"Удалённые сообщения", @"Deleted messages")
+                : edited ? MxPTxt(@"История правок", @"Edit history") : MxPTxt(@"Выключено", @"Off");
+            cell.subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(type), status];
+            cell.subtitleLabel.hidden = NO;
+        }
+    }
+    UITableViewHeaderFooterView *sec0Footer = [self.tableView footerViewForSection:0];
+    if (sec0Footer.textLabel) {
+        sec0Footer.textLabel.text = [self tableView:self.tableView titleForFooterInSection:0];
+        [sec0Footer setNeedsLayout];
+    }
+}
+
 - (void)reloadPolicy {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self reloadPolicy]; });
@@ -233,7 +283,12 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
     self.chatMode = (MxChatProtectionMode)[rule[@"chatMode"] integerValue];
     if (self.editingPeer) {
-        [self.tableView reloadData];
+        if (self.hasLoadedOnce) {
+            [self refreshVisibleRowsInPlace];
+        } else {
+            self.hasLoadedOnce = YES;
+            [self.tableView reloadData];
+        }
         return;
     }
     NSDictionary *peersDict = [rule[@"peers"] isKindOfClass:[NSDictionary class]] ? rule[@"peers"] : @{};
@@ -265,8 +320,30 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     [list sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] compare:b[@"name"]];
     }];
+
+    BOOL sameStructure = self.hasLoadedOnce &&
+                         (self.lastRenderedChatMode == self.chatMode) &&
+                         (self.peerEntries.count == list.count);
+    if (sameStructure) {
+        for (NSUInteger idx = 0; idx < list.count; idx++) {
+            if (![self.peerEntries[idx][@"peerId"] isEqual:list[idx][@"peerId"]]) {
+                sameStructure = NO;
+                break;
+            }
+        }
+    }
+
     self.peerEntries = list;
-    [self.tableView reloadData];
+    self.lastRenderedChatMode = self.chatMode;
+    self.hasLoadedOnce = YES;
+
+    if (sameStructure) {
+        // Avoid reloadData during UISwitch toggle animation: updating visible cells in-place
+        // prevents mid-animation switch reuse/bleed artifacts.
+        [self refreshVisibleRowsInPlace];
+    } else {
+        [self.tableView reloadData];
+    }
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {

@@ -499,6 +499,7 @@ void showUI() {
 		UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:ui];
 		UIViewController *topVC = mxTopViewController();
 		if (topVC) {
+			mxApplyClientThemeToViewController(navVC, topVC);
 			[topVC presentViewController:navVC animated:YES completion:nil];
 		}
 	});
@@ -1565,6 +1566,7 @@ static UIViewController *mxTopViewController(void) {
     };
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:details];
     navigation.modalPresentationStyle = UIModalPresentationPageSheet;
+    mxApplyClientThemeToViewController(navigation, presenter);
     [presenter presentViewController:navigation animated:YES completion:nil];
 }
 
@@ -2894,6 +2896,7 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
     sheet.accountId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sheet];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    mxApplyClientThemeToViewController(nav, vc);
     [vc presentViewController:nav animated:YES completion:nil];
 }
 @end

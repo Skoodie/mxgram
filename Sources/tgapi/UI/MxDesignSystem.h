@@ -37,6 +37,10 @@ UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor);
 UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitCollection * _Nullable traits);
 NSString *mxSymbolFallbackName(NSString *symbolName);
 
+// Resolves Swiftgram/Telegram's active light/dark style from the presenting controller/window.
+UIUserInterfaceStyle mxResolveClientInterfaceStyle(UIViewController * _Nullable presenter);
+void mxApplyClientThemeToViewController(UIViewController *target, UIViewController * _Nullable presenter);
+
 // Unified Auto Layout settings cell matching mx61 MXGhostRowCell.
 @interface MXSettingsRowCell : UITableViewCell
 @property(nonatomic, strong) UIView *iconSlot;
