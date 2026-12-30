@@ -221,16 +221,6 @@ static BOOL mxColorLuminance(UIColor *color, UITraitCollection *traits, CGFloat 
     return YES;
 }
 
-static UIUserInterfaceStyle mxStyleFromViewBackground(UIView *view) {
-    if (!view) return UIUserInterfaceStyleUnspecified;
-    CGFloat lum = 0;
-    if (mxColorLuminance(view.backgroundColor, view.traitCollection, &lum)) {
-        if (lum < 0.40) return UIUserInterfaceStyleDark;
-        if (lum > 0.60) return UIUserInterfaceStyleLight;
-    }
-    return UIUserInterfaceStyleUnspecified;
-}
-
 static UIUserInterfaceStyle mxStyleFromBarsInView(UIView *view, int depth) {
     if (!view || depth > 8) return UIUserInterfaceStyleUnspecified;
     if ([view isKindOfClass:[UINavigationBar class]] || [view isKindOfClass:[UITabBar class]]) {
@@ -252,6 +242,39 @@ static UIUserInterfaceStyle mxStyleFromBarsInView(UIView *view, int depth) {
         if (found != UIUserInterfaceStyleUnspecified) return found;
     }
     return UIUserInterfaceStyleUnspecified;
+}
+
+static UIUserInterfaceStyle mxStyleFromLabelLuminanceInView(UIView *view, int depth, int *outSamples, int *outLightText, int *outDarkText) {
+    if (!view || depth > 12 || view.hidden || view.alpha < 0.1 || *outSamples >= 24) return UIUserInterfaceStyleUnspecified;
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *lbl = (UILabel *)view;
+        if (lbl.text.length > 0 && lbl.textColor) {
+            CGFloat lum = 0;
+            if (mxColorLuminance(lbl.textColor, lbl.traitCollection, &lum)) {
+                (*outSamples)++;
+                if (lum > 0.70) (*outLightText)++;
+                else if (lum < 0.30) (*outDarkText)++;
+            }
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        mxStyleFromLabelLuminanceInView(sub, depth + 1, outSamples, outLightText, outDarkText);
+    }
+    if (depth == 0) {
+        if (*outDarkText > *outLightText && *outDarkText >= 2) return UIUserInterfaceStyleLight;
+        if (*outLightText > *outDarkText && *outLightText >= 2) return UIUserInterfaceStyleDark;
+    }
+    return UIUserInterfaceStyleUnspecified;
+}
+
+static UIViewController *mxDeepestStatusBarController(UIViewController *vc) {
+    UIViewController *cur = vc;
+    for (int i = 0; i < 8 && cur; i++) {
+        UIViewController *child = cur.childViewControllerForStatusBarStyle;
+        if (!child || child == cur) break;
+        cur = child;
+    }
+    return cur;
 }
 
 static NSString *mxStyleToken(UIUserInterfaceStyle style) {
@@ -285,37 +308,46 @@ static UIUserInterfaceStyle mxResolveClientInterfaceStyleDetailed(UIViewControll
         return win.overrideUserInterfaceStyle;
     }
 
-    // 2. Actual rendered client background luminance (handles manual Swiftgram Light/Dark theme).
+    // 2. Status bar style from Swiftgram's active controller (NOT fooled by dark container underlayers).
+    if (presenter) {
+        UIViewController *sbVC = mxDeepestStatusBarController(presenter);
+        UIStatusBarStyle sb = sbVC.preferredStatusBarStyle;
+        if (sb == UIStatusBarStyleLightContent) {
+            if (outSource) *outSource = @"status_bar";
+            if (outEstimated) *outEstimated = NO;
+            return UIUserInterfaceStyleDark;
+        }
+        if (@available(iOS 13.0, *)) {
+            if (sb == UIStatusBarStyleDarkContent) {
+                if (outSource) *outSource = @"status_bar";
+                if (outEstimated) *outEstimated = NO;
+                return UIUserInterfaceStyleLight;
+            }
+        }
+    }
+
+    // 3. Visible label text color voting (dark text => Light theme, light text => Dark theme).
     if (presenter && presenter.isViewLoaded) {
-        UIUserInterfaceStyle s = mxStyleFromViewBackground(presenter.view);
-        if (s != UIUserInterfaceStyleUnspecified) {
+        int samples = 0, lightText = 0, darkText = 0;
+        UIUserInterfaceStyle lblStyle = mxStyleFromLabelLuminanceInView(presenter.view, 0, &samples, &lightText, &darkText);
+        if (lblStyle != UIUserInterfaceStyleUnspecified) {
             if (outSource) *outSource = @"luminance_estimate";
             if (outEstimated) *outEstimated = YES;
-            return s;
+            return lblStyle;
         }
+    }
+
+    // 4. Visible NavigationBar / TabBar background luminance.
+    if (presenter && presenter.isViewLoaded) {
         if (presenter.navigationController.navigationBar) {
-            s = mxStyleFromBarsInView(presenter.navigationController.navigationBar, 0);
+            UIUserInterfaceStyle s = mxStyleFromBarsInView(presenter.navigationController.navigationBar, 0);
             if (s != UIUserInterfaceStyleUnspecified) {
                 if (outSource) *outSource = @"luminance_estimate";
                 if (outEstimated) *outEstimated = YES;
                 return s;
             }
         }
-        s = mxStyleFromBarsInView(presenter.view, 0);
-        if (s != UIUserInterfaceStyleUnspecified) {
-            if (outSource) *outSource = @"luminance_estimate";
-            if (outEstimated) *outEstimated = YES;
-            return s;
-        }
-    }
-    if (win) {
-        UIUserInterfaceStyle s = mxStyleFromViewBackground(win.rootViewController.view);
-        if (s != UIUserInterfaceStyleUnspecified) {
-            if (outSource) *outSource = @"luminance_estimate";
-            if (outEstimated) *outEstimated = YES;
-            return s;
-        }
-        s = mxStyleFromViewBackground(win);
+        UIUserInterfaceStyle s = mxStyleFromBarsInView(presenter.view, 0);
         if (s != UIUserInterfaceStyleUnspecified) {
             if (outSource) *outSource = @"luminance_estimate";
             if (outEstimated) *outEstimated = YES;
@@ -323,29 +355,13 @@ static UIUserInterfaceStyle mxResolveClientInterfaceStyleDetailed(UIViewControll
         }
     }
 
-    // 3. Status bar style fallback (Telegram sets light/dark content to match active theme).
-    if (presenter) {
-        UIStatusBarStyle sb = presenter.preferredStatusBarStyle;
-        if (sb == UIStatusBarStyleLightContent) {
-            if (outSource) *outSource = @"status_bar";
-            if (outEstimated) *outEstimated = YES;
-            return UIUserInterfaceStyleDark;
-        }
-        if (@available(iOS 13.0, *)) {
-            if (sb == UIStatusBarStyleDarkContent) {
-                if (outSource) *outSource = @"status_bar";
-                if (outEstimated) *outEstimated = YES;
-                return UIUserInterfaceStyleLight;
-            }
-        }
-        if (presenter.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-            if (outSource) *outSource = @"trait_collection";
-            if (outEstimated) *outEstimated = NO;
-            return presenter.traitCollection.userInterfaceStyle;
-        }
+    // 5. Presenter traitCollection or system iOS fallback.
+    if (presenter && presenter.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        if (outSource) *outSource = @"trait_collection";
+        if (outEstimated) *outEstimated = NO;
+        return presenter.traitCollection.userInterfaceStyle;
     }
 
-    // 4. Fallback to system iOS theme.
     if (outSource) *outSource = @"system_fallback";
     if (outEstimated) *outEstimated = NO;
     if (UIScreen.mainScreen.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
