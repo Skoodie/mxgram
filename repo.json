@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.62",
-      "versionDate": "2026-12-30T15:33:13+01:00",
-      "versionDescription": "MxGram mx62 — единый дизайн всех меню в стиле обновлённой «Невидимки» (mx61): общая система MxDesignSystem (MXSettingsStyle, MXSettingsRowCell, MXSettingsApplyBar, единый кеш иконок), согласованные карточки, отступы, разделители (56 pt) и цветные иконки в главном меню, журнале, отслеживании профилей, защите сообщений, журнале отладки и выборе языка. На главном экране добавлены компактные статусы.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx62-test22/Swiftgram-13.5.1-Mx-test22.ipa",
-      "size": 95287151,
+      "version": "13.5.1.63",
+      "versionDate": "2026-12-30T20:51:30+01:00",
+      "versionDescription": "MxGram mx62 (финал, коммит a3eb416) — все экраны настроек полностью переведены на MXSettingsRowCell (с prepareForReuse) и единую нижнюю панель MXSettingsApplyBar вместо верхней галочки. Обновлены Mx.m (все разделы), Защита сообщений, Отслеживание профилей (включая пикер и журнал), Журнал отладки и Выбор языка. Фиксированный слот размера кеша (74 pt).",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx62-test23/Swiftgram-13.5.1-Mx-test23.ipa",
+      "size": 95288258,
       "versions": [
+        {
+          "version": "13.5.1.63",
+          "date": "2026-12-30T20:51:30+01:00",
+          "localizedDescription": "MxGram mx62 (финал, коммит a3eb416) — все экраны настроек полностью переведены на MXSettingsRowCell (с prepareForReuse) и единую нижнюю панель MXSettingsApplyBar вместо верхней галочки. Обновлены Mx.m (все разделы), Защита сообщений, Отслеживание профилей (включая пикер и журнал), Журнал отладки и Выбор языка. Фиксированный слот размера кеша (74 pt).",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx62-test23/Swiftgram-13.5.1-Mx-test23.ipa",
+          "size": 95288258
+        },
         {
           "version": "13.5.1.62",
           "date": "2026-12-30T15:33:13+01:00",
