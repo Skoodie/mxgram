@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.60",
-      "versionDate": "2026-12-30T14:36:45+01:00",
-      "versionDescription": "MxGram mx60 — обновлённый экран «Невидимка». Четыре режима, поиск, группы действий со счётчиками и быстрый переход к исключениям. Выбор готового режима меняет набор переключателей. Прежний список доступен в «Все настройки». На iPhone пока не проверено.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx60-test20/Swiftgram-13.5.1-Mx-test20.ipa",
-      "size": 95268968,
+      "version": "13.5.1.61",
+      "versionDate": "2026-12-30T15:03:48+01:00",
+      "versionDescription": "MxGram mx61 — обновлено меню «Невидимка»: цветные иконки SF Symbols у всех 15 вложенных пунктов, единый кешируемый генератор иконок (26–34 pt, градиент, монохром, fallback), отдельные скруглённые карточки для категорий, ячейка MXGhostRowCell на Auto Layout с единой вертикальной линией и разделителями от текста, плавное раскрытие без reloadData и кнопка «Применить и перезапустить» на размытой подложке.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx61-test21/Swiftgram-13.5.1-Mx-test21.ipa",
+      "size": 95278115,
       "versions": [
+        {
+          "version": "13.5.1.61",
+          "date": "2026-12-30T15:03:48+01:00",
+          "localizedDescription": "MxGram mx61 — обновлено меню «Невидимка»: цветные иконки SF Symbols у всех 15 вложенных пунктов, единый кешируемый генератор иконок (26–34 pt, градиент, монохром, fallback), отдельные скруглённые карточки для категорий, ячейка MXGhostRowCell на Auto Layout с единой вертикальной линией и разделителями от текста, плавное раскрытие без reloadData и кнопка «Применить и перезапустить» на размытой подложке.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx61-test21/Swiftgram-13.5.1-Mx-test21.ipa",
+          "size": 95278115
+        },
         {
           "version": "13.5.1.60",
           "date": "2026-12-30T14:36:45+01:00",
