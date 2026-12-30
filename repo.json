@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.57",
-      "versionDate": "2026-12-30T11:59:58+01:00",
-      "versionDescription": "MxGram mx57 — новый журнал сообщений с карточками и блоками «Было» и «Стало». Системные кнопки навигации и более стабильная разметка настроек. На iPhone пока не проверено.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx57-test17/Swiftgram-13.5.1-Mx-test17.ipa",
-      "size": 95237328,
+      "version": "13.5.1.58",
+      "versionDate": "2026-12-30T12:38:42+01:00",
+      "versionDescription": "MxGram mx58 — при холодном запуске журнал удалений учитывает аккаунт, явно указанный в том же ответе Telegram. Добавлена диагностика для нескольких аккаунтов. На iPhone пока не проверено. Восстановление сообщения в ленте чата не добавлено.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx58-test18/Swiftgram-13.5.1-Mx-test18.ipa",
+      "size": 95238840,
       "versions": [
+        {
+          "version": "13.5.1.58",
+          "date": "2026-12-30T12:38:42+01:00",
+          "localizedDescription": "MxGram mx58 — при холодном запуске журнал удалений учитывает аккаунт, явно указанный в том же ответе Telegram. Добавлена диагностика для нескольких аккаунтов. На iPhone пока не проверено. Восстановление сообщения в ленте чата не добавлено.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx58-test18/Swiftgram-13.5.1-Mx-test18.ipa",
+          "size": 95238840
+        },
         {
           "version": "13.5.1.57",
           "date": "2026-12-30T11:59:58+01:00",
