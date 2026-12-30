@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.61",
-      "versionDate": "2026-12-30T15:03:48+01:00",
-      "versionDescription": "MxGram mx61 — обновлено меню «Невидимка»: цветные иконки SF Symbols у всех 15 вложенных пунктов, единый кешируемый генератор иконок (26–34 pt, градиент, монохром, fallback), отдельные скруглённые карточки для категорий, ячейка MXGhostRowCell на Auto Layout с единой вертикальной линией и разделителями от текста, плавное раскрытие без reloadData и кнопка «Применить и перезапустить» на размытой подложке.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx61-test21/Swiftgram-13.5.1-Mx-test21.ipa",
-      "size": 95278115,
+      "version": "13.5.1.62",
+      "versionDate": "2026-12-30T15:33:13+01:00",
+      "versionDescription": "MxGram mx62 — единый дизайн всех меню в стиле обновлённой «Невидимки» (mx61): общая система MxDesignSystem (MXSettingsStyle, MXSettingsRowCell, MXSettingsApplyBar, единый кеш иконок), согласованные карточки, отступы, разделители (56 pt) и цветные иконки в главном меню, журнале, отслеживании профилей, защите сообщений, журнале отладки и выборе языка. На главном экране добавлены компактные статусы.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx62-test22/Swiftgram-13.5.1-Mx-test22.ipa",
+      "size": 95287151,
       "versions": [
+        {
+          "version": "13.5.1.62",
+          "date": "2026-12-30T15:33:13+01:00",
+          "localizedDescription": "MxGram mx62 — единый дизайн всех меню в стиле обновлённой «Невидимки» (mx61): общая система MxDesignSystem (MXSettingsStyle, MXSettingsRowCell, MXSettingsApplyBar, единый кеш иконок), согласованные карточки, отступы, разделители (56 pt) и цветные иконки в главном меню, журнале, отслеживании профилей, защите сообщений, журнале отладки и выборе языка. На главном экране добавлены компактные статусы.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx62-test22/Swiftgram-13.5.1-Mx-test22.ipa",
+          "size": 95287151
+        },
         {
           "version": "13.5.1.61",
           "date": "2026-12-30T15:03:48+01:00",
