@@ -174,6 +174,51 @@ class TestMx59ProfileChanges(unittest.TestCase):
         self.assertIn("100:1509", s.snapshots)
         self.assertNotIn("100:1000", s.snapshots)
 
+    def test_per_account_tracking_api_and_legacy_migration(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        hdr = read("Sources/tgapi/Headers.h")
+        for key in ("MxProfileChangesModeByAccount", "MxProfileChangesSelectedUsersByAccount", "MxProfileTrackingDidChange"):
+            self.assertIn(key, tl)
+        for sig in (
+            "profileTrackingModeForAccountId:",
+            "setProfileTrackingMode:(NSInteger)mode forAccountId:",
+            "profileSelectedUsersForAccountId:",
+            "addProfileSelectedUser:(int64_t)userId forAccountId:",
+            "removeProfileSelectedUser:(int64_t)userId forAccountId:",
+        ):
+            self.assertIn(sig, hdr)
+        self.assertIn("MxProfileChangesLog", tl)
+        self.assertIn("MxProfileChangesMode", tl)
+
+    def test_profile_tracking_ui_wired_into_mx_settings(self):
+        mx = read("Sources/tgapi/UI/Mx.m")
+        self.assertIn('#import "MxProfileTrackingViewController.h"', mx)
+        self.assertIn("return 1 + (self.isContentExpanded ? 8 : 0);", mx)
+        self.assertIn("if (cRow == 7)", mx)
+        self.assertIn("Отслеживание профилей", mx)
+        self.assertIn("Profile Tracking", mx)
+        self.assertIn("MxProfileTrackingViewController *vc = [[MxProfileTrackingViewController alloc] init];", mx)
+        self.assertIn("MxProfileTrackingDidChange", mx)
+
+        vc = read("Sources/tgapi/UI/MxProfileTrackingViewController.m")
+        self.assertIn("MxAccountDidChange", vc)
+        self.assertIn("MxProfileTrackingDidChange", vc)
+        self.assertIn("removeObserver:self", vc)
+        self.assertIn("cachedPeersList", vc)
+        self.assertIn("commitEditingStyle", vc)
+        self.assertIn("onOpenProfileLog", vc)
+        for title in ("Все пользователи", "Только контакты", "Выбранные пользователи", "Выключено"):
+            self.assertIn(title, vc)
+
+    def test_profile_glass_pill_tint_theme_and_dedup(self):
+        ui = read("Sources/tgapi/UI/UIHooks.xm")
+        self.assertIn("mxExtractGlassOverlayTint", ui)
+        self.assertIn("for (int i = 0; i < 32 && v; i++)", ui)
+        self.assertIn("sub.tag == 887766", ui)
+        self.assertIn("sub.tag == 887767", ui)
+        self.assertIn("backdrop.overrideUserInterfaceStyle = ovStyle;", ui)
+        self.assertIn("ref:%@:ov:%@:st:%ld:cls:%@", ui)
+
 
 if __name__ == "__main__":
     unittest.main()

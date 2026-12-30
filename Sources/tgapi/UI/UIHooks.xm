@@ -1692,8 +1692,91 @@ static UIVisualEffect *mxCreateGlassEffect(void) {
     return nil;
 }
 
-static UIVisualEffect *mxCloneGlassEffectFrom(UIVisualEffectView *refView, NSString **outSig) {
+static UIUserInterfaceStyle mxGlassOverrideStyle(UIVisualEffectView *refView) {
+    UIView *v = refView;
+    for (int i = 0; i < 32 && v; i++) {
+        if (v.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            return v.overrideUserInterfaceStyle;
+        }
+        v = v.superview;
+    }
+    if (refView && refView.traitCollection.userInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        return refView.traitCollection.userInterfaceStyle;
+    }
+    return UIUserInterfaceStyleUnspecified;
+}
+
+static UIColor *mxTranslucentColor(UIColor *color) {
+    if (!color) return nil;
+    CGFloat a = 0.0;
+    if ([color getRed:NULL green:NULL blue:NULL alpha:&a]) {
+        if (a > 0.01 && a < 0.99) return color;
+    } else if ([color getWhite:NULL alpha:&a]) {
+        if (a > 0.01 && a < 0.99) return color;
+    }
+    return nil;
+}
+
+static UIColor *mxExtractGlassOverlayTint(UIVisualEffectView *refView, BOOL effectHasTint) {
+    if (!refView || effectHasTint) return nil;
+    UIColor *found = mxTranslucentColor(refView.backgroundColor);
+    if (found) return found;
+    found = mxTranslucentColor(refView.contentView.backgroundColor);
+    if (found) return found;
+
+    CGRect refBounds = refView.bounds;
+    // Check sibling/contentView full-bounds tint overlays inside GlassBackgroundView.
+    NSArray<UIView *> *parents = @[refView.contentView ?: refView, refView.superview ?: refView];
+    for (UIView *parent in parents) {
+        if (!parent) continue;
+        for (UIView *sub in parent.subviews) {
+            if (sub == refView || sub.hidden || sub.alpha <= 0.01) continue;
+            if ([sub isKindOfClass:[UILabel class]] ||
+                [sub isKindOfClass:[UIImageView class]] ||
+                [sub isKindOfClass:[UIControl class]] ||
+                [sub isKindOfClass:[UIVisualEffectView class]]) continue;
+            if (fabs(CGRectGetWidth(sub.bounds) - CGRectGetWidth(refBounds)) <= 6.0 &&
+                fabs(CGRectGetHeight(sub.bounds) - CGRectGetHeight(refBounds)) <= 6.0) {
+                UIColor *subBg = mxTranslucentColor(sub.backgroundColor);
+                if (subBg) {
+                    CGFloat r = 0, g = 0, b = 0, a = 0;
+                    if ([subBg getRed:&r green:&g blue:&b alpha:&a]) {
+                        return [UIColor colorWithRed:r green:g blue:b alpha:a * sub.alpha];
+                    }
+                    return [subBg colorWithAlphaComponent:a * sub.alpha];
+                }
+            }
+        }
+    }
+
+    UIView *p = refView.superview;
+    for (int i = 0; i < 3 && p; i++) {
+        found = mxTranslucentColor(p.backgroundColor);
+        if (found) return found;
+        if (mxIsGlassBackgroundView(p)) break;
+        p = p.superview;
+    }
+    return nil;
+}
+
+static BOOL mxGlassEffectHasTint(UIVisualEffect *eff) {
+    if (!eff) return NO;
+    SEL tintGetSel = NSSelectorFromString(@"tintColor");
+    if (![eff respondsToSelector:tintGetSel]) return NO;
+    Method tm = class_getInstanceMethod([eff class], tintGetSel);
+    if (!tm) return NO;
+    UIColor *tc = ((id (*)(id, SEL))method_getImplementation(tm))(eff, tintGetSel);
+    return (tc != nil);
+}
+
+static UIVisualEffect *mxCloneGlassEffectFrom(UIVisualEffectView *refView,
+                                              UIUserInterfaceStyle effectiveStyle,
+                                              UIColor *__autoreleasing *outOverlayTint,
+                                              NSString **outSig) {
     Class glassCls = NSClassFromString(@"UIGlassEffect");
+    BOOL hasTint = NO;
+    UIVisualEffect *result = nil;
+    NSString *tintDesc = @"nil";
     if (refView && glassCls && refView.effect && [refView.effect isKindOfClass:glassCls]) {
         id copied = nil;
         if ([refView.effect conformsToProtocol:@protocol(NSCopying)]) {
@@ -1705,34 +1788,32 @@ static UIVisualEffect *mxCloneGlassEffectFrom(UIVisualEffectView *refView, NSStr
             if (sm) {
                 ((void (*)(id, SEL, BOOL))method_getImplementation(sm))(copied, intSel, NO);
             }
-            if (outSig) {
-                NSString *tintDesc = @"nil";
-                SEL tintGetSel = NSSelectorFromString(@"tintColor");
-                if ([copied respondsToSelector:tintGetSel]) {
-                    Method tm = class_getInstanceMethod(glassCls, tintGetSel);
-                    if (tm) {
-                        UIColor *tc = ((id (*)(id, SEL))method_getImplementation(tm))(copied, tintGetSel);
-                        if (tc) tintDesc = [tc description];
+            SEL tintGetSel = NSSelectorFromString(@"tintColor");
+            if ([copied respondsToSelector:tintGetSel]) {
+                Method tm = class_getInstanceMethod(glassCls, tintGetSel);
+                if (tm) {
+                    UIColor *tc = ((id (*)(id, SEL))method_getImplementation(tm))(copied, tintGetSel);
+                    if (tc) {
+                        hasTint = YES;
+                        tintDesc = [tc description];
                     }
                 }
-                *outSig = [NSString stringWithFormat:@"ref:%@:%ld", tintDesc, (long)refView.overrideUserInterfaceStyle];
             }
-            return (UIVisualEffect *)copied;
+            result = (UIVisualEffect *)copied;
         }
     }
-    if (outSig) *outSig = @"default";
-    return mxCreateGlassEffect();
-}
-
-static UIUserInterfaceStyle mxGlassOverrideStyle(UIVisualEffectView *refView) {
-    UIView *v = refView;
-    for (int i = 0; i < 4 && v; i++) {
-        if (v.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-            return v.overrideUserInterfaceStyle;
-        }
-        v = v.superview;
+    if (!result) {
+        result = mxCreateGlassEffect();
+        hasTint = mxGlassEffectHasTint(result);
     }
-    return UIUserInterfaceStyleUnspecified;
+    UIColor *overlayTint = mxExtractGlassOverlayTint(refView, hasTint);
+    if (outOverlayTint) *outOverlayTint = overlayTint;
+    if (outSig) {
+        NSString *ovDesc = overlayTint ? [overlayTint description] : @"none";
+        *outSig = [NSString stringWithFormat:@"ref:%@:ov:%@:st:%ld:cls:%@",
+                   tintDesc, ovDesc, (long)effectiveStyle, refView ? @"match" : @"def"];
+    }
+    return result;
 }
 
 static void mxFindProfileNavPills(UIView *view,
@@ -1979,24 +2060,54 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
         void (^applyGlassPill)(UIButton *) = ^(UIButton *btn) {
             btn.clipsToBounds = NO;
-            NSString *sig = nil;
-            UIVisualEffect *glass = mxCloneGlassEffectFrom(refGlassView, &sig);
             UIUserInterfaceStyle ovStyle = mxGlassOverrideStyle(refGlassView);
-            UIView *oldBlur = [btn viewWithTag:887766];
-            if (oldBlur) {
-                oldBlur.frame = CGRectMake(0, 0, buttonW, buttonH);
-                if ([oldBlur isKindOfClass:[UIVisualEffectView class]] && glass) {
-                    NSString *prevSig = objc_getAssociatedObject(oldBlur, kMxGlassEffectSigKey);
-                    if (!prevSig || ![prevSig isEqualToString:sig]) {
-                        ((UIVisualEffectView *)oldBlur).effect = glass;
-                        oldBlur.overrideUserInterfaceStyle = ovStyle;
-                        objc_setAssociatedObject(oldBlur, kMxGlassEffectSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            NSString *sig = nil;
+            UIColor *overlayTint = nil;
+            UIVisualEffect *glass = mxCloneGlassEffectFrom(refGlassView, ovStyle, &overlayTint, &sig);
+
+            // Prevent layer accumulation on repeated profile opens: keep at most one backdrop (887766)
+            // and at most one tint overlay (887767).
+            UIView *oldBlur = nil;
+            UIView *oldTint = nil;
+            for (UIView *sub in [btn.subviews copy]) {
+                if (sub.tag == 887766) {
+                    if (!oldBlur) {
+                        oldBlur = sub;
+                    } else {
+                        [sub removeFromSuperview];
+                    }
+                } else if (sub.tag == 887767) {
+                    if (!oldTint) {
+                        oldTint = sub;
+                    } else {
+                        [sub removeFromSuperview];
                     }
                 }
-                mxApplyCapsuleCorner(oldBlur, buttonH);
-                return;
             }
-            if (glass) {
+
+            if (oldBlur) {
+                BOOL typeMatches = (glass != nil)
+                    ? [oldBlur isKindOfClass:[UIVisualEffectView class]]
+                    : ![oldBlur isKindOfClass:[UIVisualEffectView class]];
+                if (!typeMatches) {
+                    [oldBlur removeFromSuperview];
+                    oldBlur = nil;
+                }
+            }
+
+            UIView *backdrop = oldBlur;
+            if (backdrop) {
+                backdrop.frame = CGRectMake(0, 0, buttonW, buttonH);
+                backdrop.overrideUserInterfaceStyle = ovStyle;
+                if ([backdrop isKindOfClass:[UIVisualEffectView class]] && glass) {
+                    NSString *prevSig = objc_getAssociatedObject(backdrop, kMxGlassEffectSigKey);
+                    if (!prevSig || ![prevSig isEqualToString:sig]) {
+                        ((UIVisualEffectView *)backdrop).effect = glass;
+                        objc_setAssociatedObject(backdrop, kMxGlassEffectSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
+                    }
+                }
+                mxApplyCapsuleCorner(backdrop, buttonH);
+            } else if (glass) {
                 UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:glass];
                 blur.tag = 887766;
                 blur.frame = CGRectMake(0, 0, buttonW, buttonH);
@@ -2006,10 +2117,12 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 mxApplyCapsuleCorner(blur, buttonH);
                 [btn insertSubview:blur atIndex:0];
                 [btn sendSubviewToBack:blur];
+                backdrop = blur;
             } else {
                 UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, buttonW, buttonH)];
                 pill.tag = 887766;
                 pill.userInteractionEnabled = NO;
+                pill.overrideUserInterfaceStyle = ovStyle;
                 pill.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
                     return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
                         ? [UIColor colorWithWhite:1.0 alpha:0.12]
@@ -2021,7 +2134,26 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 pill.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.24].CGColor;
                 [btn insertSubview:pill atIndex:0];
                 [btn sendSubviewToBack:pill];
+                backdrop = pill;
             }
+
+            if (glass && overlayTint) {
+                UIView *tintView = oldTint;
+                if (!tintView) {
+                    tintView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, buttonW, buttonH)];
+                    tintView.tag = 887767;
+                    tintView.userInteractionEnabled = NO;
+                    [btn insertSubview:tintView aboveSubview:backdrop];
+                } else {
+                    tintView.frame = CGRectMake(0, 0, buttonW, buttonH);
+                }
+                tintView.backgroundColor = overlayTint;
+                tintView.overrideUserInterfaceStyle = ovStyle;
+                mxApplyCapsuleCorner(tintView, buttonH);
+            } else if (oldTint) {
+                [oldTint removeFromSuperview];
+            }
+
             if (btn.imageView) [btn bringSubviewToFront:btn.imageView];
         };
 

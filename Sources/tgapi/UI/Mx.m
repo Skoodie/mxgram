@@ -5,6 +5,7 @@
 #import "../MxSettingsHelpers.h"
 #import "../MxProtectionPolicy.h"
 #import "MxMessageProtectionViewController.h"
+#import "MxProfileTrackingViewController.h"
 #import "MxDebugLogViewController.h"
 #import "Icons.h"
 #import <Foundation/Foundation.h>
@@ -759,7 +760,30 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
          selector:@selector(didChangeAccount:)
              name:@"MxAccountDidChange"
            object:nil];
+
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(didChangeProfileTracking:)
+             name:@"MxProfileTrackingDidChange"
+           object:nil];
   MX_LOG_DEBUG(MxLogCatUI, "Mx settings opened");
+}
+
+- (void)didChangeProfileTracking:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf didChangeProfileTracking:note];
+    });
+    return;
+  }
+  if (self.searchQuery.length > 0) {
+    [self rebuildSearchResults];
+    [self.tableView reloadData];
+  } else {
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
+                  withRowAnimation:UITableViewRowAnimationNone];
+  }
 }
 
 - (void)didChangeAccount:(NSNotification *)note {
@@ -1470,7 +1494,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   case MESSAGES:
     return 1 + (self.isMessagesExpanded ? 14 : 0);
   case CONTENT:
-    return 1 + (self.isContentExpanded ? 7 : 0);
+    return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
     return 1 + (self.isMediaExpanded ? 5 : 0);
   case TOOLS:
@@ -1867,7 +1891,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.textLabel.text = MxTxt(@"Детали: контент и профили", @"Details: Content & Profiles");
       cell.detailTextLabel.text = self.isContentExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
-          : MxTxt(@"Реклама, 18+, скрытые чаты, ID и лог профилей (7)", @"Ads, 18+, restricted chats, ID & profile log (7)");
+          : MxTxt(@"Реклама, 18+, скрытые чаты, ID и профили (8)", @"Ads, 18+, restricted chats, ID & profiles (8)");
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       return cell;
@@ -1882,6 +1906,32 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       cell.detailTextLabel.text = count > 0
           ? [NSString stringWithFormat:MxTxt(@"Записей: %lu", @"Entries: %lu"), (unsigned long)count]
           : MxTxt(@"История смены имени, @username и фото", @"History of name, @username & photo changes");
+      cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+      cell.accessoryView = nil;
+      cell.textLabel.numberOfLines = 0;
+      cell.detailTextLabel.numberOfLines = 0;
+      return cell;
+    }
+    if (cRow == 7) {
+      cell = [self normalCellFromTableView:tableView];
+      cell.imageView.image = mxBadgedIcon(@"person.2.circle.fill", [UIColor systemTealColor]);
+      cell.textLabel.text = MxTxt(@"Отслеживание профилей", @"Profile Tracking");
+      int64_t activeAcc = [TLParser confirmedActiveAccountId];
+      NSInteger mode = activeAcc > 0 ? [TLParser profileTrackingModeForAccountId:activeAcc] : 3;
+      NSString *modeDesc = nil;
+      if (activeAcc <= 0) {
+        modeDesc = MxTxt(@"Аккаунт не подтверждён", @"Account not confirmed");
+      } else if (mode == 0) {
+        modeDesc = MxTxt(@"Все пользователи", @"All users");
+      } else if (mode == 1) {
+        modeDesc = MxTxt(@"Только контакты", @"Contacts only");
+      } else if (mode == 2) {
+        NSUInteger selCount = [TLParser profileSelectedUsersForAccountId:activeAcc].count;
+        modeDesc = [NSString stringWithFormat:MxTxt(@"Выбранные: %lu", @"Selected: %lu"), (unsigned long)selCount];
+      } else {
+        modeDesc = MxTxt(@"Выключено", @"Off");
+      }
+      cell.detailTextLabel.text = modeDesc;
       cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
       cell.accessoryView = nil;
       cell.textLabel.numberOfLines = 0;
@@ -2241,6 +2291,18 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     }
     if (indexPath.row == 7) {
       [self showProfileChangesLog];
+    } else if (indexPath.row == 8) {
+      MxProfileTrackingViewController *vc = [[MxProfileTrackingViewController alloc] init];
+      __weak typeof(self) weakSelf = self;
+      vc.onOpenProfileLog = ^{
+        [weakSelf showProfileChangesLog];
+      };
+      if (self.navigationController) {
+        [self.navigationController pushViewController:vc animated:YES];
+      } else {
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+        [self presentViewController:nav animated:YES completion:nil];
+      }
     }
     return;
   }

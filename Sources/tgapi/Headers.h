@@ -22,6 +22,11 @@
 + (NSArray<NSDictionary *> *)profileChangesForAccountId:(int64_t)accountId;
 + (void)clearProfileChanges;
 + (void)clearProfileChangesForAccountId:(int64_t)accountId;
++ (NSInteger)profileTrackingModeForAccountId:(int64_t)accountId;
++ (void)setProfileTrackingMode:(NSInteger)mode forAccountId:(int64_t)accountId;
++ (NSArray<NSNumber *> *)profileSelectedUsersForAccountId:(int64_t)accountId;
++ (void)addProfileSelectedUser:(int64_t)userId forAccountId:(int64_t)accountId;
++ (void)removeProfileSelectedUser:(int64_t)userId forAccountId:(int64_t)accountId;
 + (void)registerAccountContext:(id)context;
 + (void)inspectAndRegisterAccountContext:(id)host;
 + (BOOL)confirmVisibleAccountFromHost:(id)host;

@@ -3707,9 +3707,88 @@ class TLParser: NSObject {
     private static let profileLogQueue = DispatchQueue(label: "com.mx.profileLog")
     private static let kProfileSnapshotsKey = "MxProfileSnapshots"
     private static let kProfileChangesKey = "MxProfileChanges"
+    private static let kProfileModeByAccountKey = "MxProfileChangesModeByAccount"
+    private static let kProfileSelectedByAccountKey = "MxProfileChangesSelectedUsersByAccount"
     private static var _profileCacheLoaded = false
     private static var _profileSnapshotsCache: [String: [String: String]] = [:]
     private static var _profileChangesCache: [[String: Any]] = []
+
+    /// Per-account profile tracking mode:
+    ///   0 = all users, 1 = contacts only, 2 = selected users, 3 = off.
+    /// Migrates legacy global `MxProfileChangesLog` / `MxProfileChangesMode` when no
+    /// per-account entry exists yet, avoiding any contradiction between old switch and mode.
+    @objc static func profileTrackingMode(forAccountId accountId: Int64) -> Int {
+        guard accountId > 0 else { return 3 }
+        let defaults = UserDefaults.standard
+        if let map = defaults.dictionary(forKey: kProfileModeByAccountKey) as? [String: NSNumber],
+           let v = map["\(accountId)"]?.intValue, (0...3).contains(v) {
+            return v
+        }
+        if defaults.object(forKey: "MxProfileChangesLog") != nil && !defaults.bool(forKey: "MxProfileChangesLog") {
+            return 3
+        }
+        if defaults.object(forKey: "MxProfileChangesMode") != nil {
+            let legacy = defaults.integer(forKey: "MxProfileChangesMode")
+            if (0...3).contains(legacy) { return legacy }
+        }
+        return 0
+    }
+
+    @objc static func setProfileTrackingMode(_ mode: Int, forAccountId accountId: Int64) {
+        guard accountId > 0, (0...3).contains(mode) else { return }
+        let defaults = UserDefaults.standard
+        var map = (defaults.dictionary(forKey: kProfileModeByAccountKey) as? [String: NSNumber]) ?? [:]
+        map["\(accountId)"] = NSNumber(value: mode)
+        defaults.set(map, forKey: kProfileModeByAccountKey)
+        // Ensure legacy global gate stays enabled when any account enables tracking.
+        if mode != 3 && !defaults.bool(forKey: "MxProfileChangesLog") {
+            defaults.set(true, forKey: "MxProfileChangesLog")
+        }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: NSNotification.Name("MxProfileTrackingDidChange"), object: nil)
+        }
+    }
+
+    @objc static func profileSelectedUsers(forAccountId accountId: Int64) -> [NSNumber] {
+        guard accountId > 0 else { return [] }
+        let defaults = UserDefaults.standard
+        if let map = defaults.dictionary(forKey: kProfileSelectedByAccountKey) as? [String: [NSNumber]],
+           let arr = map["\(accountId)"] {
+            return arr
+        }
+        return []
+    }
+
+    @objc static func addProfileSelectedUser(_ userId: Int64, forAccountId accountId: Int64) {
+        guard accountId > 0, userId > 0 else { return }
+        let defaults = UserDefaults.standard
+        var map = (defaults.dictionary(forKey: kProfileSelectedByAccountKey) as? [String: [NSNumber]]) ?? [:]
+        var arr = map["\(accountId)"] ?? []
+        if !arr.contains(where: { $0.int64Value == userId }) {
+            arr.append(NSNumber(value: userId))
+            map["\(accountId)"] = arr
+            defaults.set(map, forKey: kProfileSelectedByAccountKey)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: NSNotification.Name("MxProfileTrackingDidChange"), object: nil)
+            }
+        }
+    }
+
+    @objc static func removeProfileSelectedUser(_ userId: Int64, forAccountId accountId: Int64) {
+        guard accountId > 0, userId > 0 else { return }
+        let defaults = UserDefaults.standard
+        var map = (defaults.dictionary(forKey: kProfileSelectedByAccountKey) as? [String: [NSNumber]]) ?? [:]
+        var arr = map["\(accountId)"] ?? []
+        let prevCount = arr.count
+        arr.removeAll { $0.int64Value == userId }
+        if arr.count != prevCount {
+            map["\(accountId)"] = arr
+            defaults.set(map, forKey: kProfileSelectedByAccountKey)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: NSNotification.Name("MxProfileTrackingDidChange"), object: nil)
+            }
+        }
+    }
 
     private static func ensureProfileCacheLocked() {
         guard !_profileCacheLoaded else { return }
@@ -3754,13 +3833,12 @@ class TLParser: NSObject {
         let kUserFlagDeleted: Int = 1 << 13
         let kUserFlagMin: Int     = 1 << 20
 
-        let profileMode = UserDefaults.standard.integer(forKey: "MxProfileChangesMode")
+        let profileMode = profileTrackingMode(forAccountId: ownAcc)
         // 0 = all users, 1 = contacts only, 2 = selected users, 3 = off
         guard profileMode != 3 else { return }
         let selectedUsers: Set<Int64>
         if profileMode == 2 {
-            let arr = (UserDefaults.standard.array(forKey: "MxProfileChangesSelectedUsers") as? [NSNumber]) ?? []
-            selectedUsers = Set(arr.map { $0.int64Value })
+            selectedUsers = Set(profileSelectedUsers(forAccountId: ownAcc).map { $0.int64Value })
             guard !selectedUsers.isEmpty else { return }
         } else {
             selectedUsers = []
