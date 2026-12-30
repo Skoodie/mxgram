@@ -3743,13 +3743,42 @@ class TLParser: NSObject {
             let photoId: String?
         }
 
+        // Official Telegram TL `user` constructor flags (API Layer 236 / core.telegram.org/constructor/user):
+        //   flags.10 = self
+        //   flags.11 = contact
+        //   flags.12 = mutual_contact
+        //   flags.13 = deleted
+        //   flags.20 = min (partial object — missing fields must NOT trigger changes)
+        //   flags.25 = apply_min_photo
+        let kUserFlagContact: Int = 1 << 11
+        let kUserFlagDeleted: Int = 1 << 13
+        let kUserFlagMin: Int     = 1 << 20
+
+        let profileMode = UserDefaults.standard.integer(forKey: "MxProfileChangesMode")
+        // 0 = all users, 1 = contacts only, 2 = selected users, 3 = off
+        guard profileMode != 3 else { return }
+        let selectedUsers: Set<Int64>
+        if profileMode == 2 {
+            let arr = (UserDefaults.standard.array(forKey: "MxProfileChangesSelectedUsers") as? [NSNumber]) ?? []
+            selectedUsers = Set(arr.map { $0.int64Value })
+            guard !selectedUsers.isEmpty else { return }
+        } else {
+            selectedUsers = []
+        }
+
         var entries: [ParsedProfile] = []
         for user in users {
             guard case let .user(data) = user else { continue }
             let flags = Int(data.flags)
-            // Skip `min` (bit 25) partial objects and `deleted` (bit 11) placeholders
-            // so incomplete payloads never trigger false username/photo changes.
-            if (flags & (1 << 25)) != 0 || (flags & (1 << 11)) != 0 {
+            // Skip `deleted` (bit 13) accounts and `min` (bit 20) partial objects.
+            // Do NOT skip `contact` (bit 11), `mutual_contact` (bit 12), or `apply_min_photo` (bit 25).
+            if (flags & kUserFlagDeleted) != 0 || (flags & kUserFlagMin) != 0 {
+                continue
+            }
+            if profileMode == 1 && (flags & kUserFlagContact) == 0 {
+                continue
+            }
+            if profileMode == 2 && !selectedUsers.contains(data.id) {
                 continue
             }
             let hasName = (data.firstName != nil || data.lastName != nil)
@@ -3760,26 +3789,23 @@ class TLParser: NSObject {
                     .joined(separator: " ")
                 : nil
 
-            var username: String? = nil
-            var hasExplicitUsername = false
-            if let u = data.username {
+            // Because `min` (bit 20) was already filtered out above, a full user object
+            // with neither `username` (flags.3) nor `usernames` (flags2.0) genuinely has no username.
+            var username: String = ""
+            if let u = data.username, !u.isEmpty {
                 username = u
-                hasExplicitUsername = true
             } else if let extra = data.usernames {
-                hasExplicitUsername = true
-                username = ""
                 for case let .username(entry) in extra where !entry.username.isEmpty {
                     username = entry.username
                     break
                 }
             }
-            let photoId = extractPhotoId(data.photo)
-            guard name != nil || hasExplicitUsername || photoId != nil else { continue }
+            let photoId = extractPhotoId(data.photo) ?? ""
             entries.append(ParsedProfile(
                 id: data.id,
                 name: name,
                 username: username,
-                hasExplicitUsernameField: hasExplicitUsername,
+                hasExplicitUsernameField: true,
                 photoId: photoId
             ))
         }
@@ -3859,14 +3885,19 @@ class TLParser: NSObject {
 
                     if updated && !diffs.isEmpty {
                         let detail = diffs.joined(separator: "\n")
-                        // Dedup identical consecutive change for same (account, user) within 60s
-                        let isDup = _profileChangesCache.prefix(20).contains { ex in
+                        // Compare ONLY against the most recent change for this (account, user)
+                        // so real sequences A -> B -> A -> B are ALL recorded while exact
+                        // duplicate redeliveries are suppressed.
+                        let lastForUser = _profileChangesCache.first { ex in
                             let exAcc = (ex["accountId"] as? NSNumber)?.int64Value ?? 0
                             let exId = (ex["id"] as? NSNumber)?.int64Value ?? 0
+                            return exAcc == ownAcc && exId == item.id
+                        }
+                        let isDup = lastForUser.map { ex in
                             let exDet = (ex["detail"] as? String) ?? ""
                             let exTs = (ex["ts"] as? NSNumber)?.doubleValue ?? 0
-                            return exAcc == ownAcc && exId == item.id && exDet == detail && (now - exTs) < 60.0
-                        }
+                            return exDet == detail && (now - exTs) < 60.0
+                        } ?? false
                         if !isDup {
                             let dispName = prev["name"] ?? ""
                             let dispUser = prev["username"] ?? ""
