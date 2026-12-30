@@ -1,3 +1,4 @@
+import re
 """Source invariants for the compact UIKit settings index."""
 from pathlib import Path
 import unittest
@@ -37,6 +38,30 @@ class MenuTests(unittest.TestCase):
         self.assertIn("showValueAccessoryWithText:(self.cacheSize ?: @\"…\") minWidth:74.0", cache)
         self.assertNotIn("sizeToFit", cache)
         self.assertNotIn("UIActivityIndicatorView", cache)
+
+    def test_journal_context_menu_uses_profile_link_and_account_guard(self):
+        menu = source.split("contextMenuConfigurationForRowAtIndexPath:", 1)[1].split("@end", 1)[0]
+        self.assertIn("MxLogProfileURLForEntry(entry)", menu)
+        self.assertIn("Open profile", menu)
+        self.assertIn("tg://resolve?domain=%@&profile", source)
+        self.assertIn("if (profileURL)", menu)
+        self.assertEqual(menu.count("canUseJournalMenuForAccount:account"), 6)
+        self.assertIn("UIMenuOptionsDisplayInline", menu)
+
+    def test_chat_filter_is_scoped_and_resets_on_account_change(self):
+        self.assertIn('[item[@"peer"] longLongValue] != self.journalPeer', source)
+        self.assertIn('owner.journalPeer = peer', source)
+        self.assertIn("self.sourceControl.selectedSegmentIndex != 2", source)
+        switch = source.split("- (void)didChangeAccount:", 1)[1].split("- (void)viewDidLayoutSubviews", 1)[0]
+        self.assertIn("self.journalPeer = 0", switch)
+
+    def test_tools_cards_preserve_legacy_actions_and_switch_keys(self):
+        groups = source.split("- (NSArray<NSArray<NSNumber *> *> *)toolsGroups {", 1)[1].split("}", 1)[0]
+        rows = [int(value) for value in re.findall(r"@(\d+)", groups)]
+        self.assertCountEqual(rows, [0, *range(2, 12)])
+        self.assertEqual(source.count("indexPath = [self settingsPathForVisiblePath:indexPath]"), 2)
+        self.assertIn("indexPathForRow:self.toolsGroups[group][path.row].integerValue inSection:TOOLS", source)
+        self.assertIn("[sections addIndexesInRange:NSMakeRange(8, self.toolsGroups.count - 1)]", source)
 
     def test_journal_reuse_and_filters(self):
         card = (ui / "MxJournalCard.inc").read_text(encoding="utf-8")

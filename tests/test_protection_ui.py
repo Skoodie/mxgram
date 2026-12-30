@@ -14,7 +14,10 @@ class ProtectionUI(unittest.TestCase):
         self.assertIn("vc.accountId = aid", chooser)
         self.assertNotIn("MxProtectionSetAccountFlags", chooser)
         self.assertIn("viewWillAppear:", chooser)
-        self.assertIn("mxProtSummary(MxProtectionGetAccountRule(aid))", chooser)
+        self.assertIn("NSDictionary *rule = MxProtectionGetAccountRule(aid)", chooser)
+        self.assertIn("cell.subtitleLabel.text = mxProtSummary(rule)", chooser)
+        self.assertIn("self.mode == MxAccountProtectionModeOff", chooser)
+        self.assertIn('self.mode == MxAccountProtectionModeSelected && rule[@"hasExplicitFlags"] == nil', chooser)
 
     def test_default_and_explicit_flags_are_distinct(self):
         policy = (src / "MxProtectionPolicy.m").read_text(encoding="utf-8")

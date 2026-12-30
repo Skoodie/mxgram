@@ -558,7 +558,14 @@ static const void *kMxProtPeerIdKey = &kMxProtPeerIdKey;
     cell.accessibilityValue = current ? MxPTxt(@"Текущий аккаунт", @"Current account") : nil;
     cell.titleLabel.text = name;
     cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
-    cell.subtitleLabel.text = mxProtSummary(MxProtectionGetAccountRule(aid));
+    NSDictionary *rule = MxProtectionGetAccountRule(aid);
+    if (self.mode == MxAccountProtectionModeOff) {
+        cell.subtitleLabel.text = MxPTxt(@"Защита выключена", @"Protection off");
+    } else if (self.mode == MxAccountProtectionModeSelected && rule[@"hasExplicitFlags"] == nil) {
+        cell.subtitleLabel.text = MxPTxt(@"Аккаунт не выбран для защиты", @"Account not selected for protection");
+    } else {
+        cell.subtitleLabel.text = mxProtSummary(rule);
+    }
     cell.subtitleLabel.hidden = NO;
     [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     return cell;

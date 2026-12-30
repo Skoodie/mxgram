@@ -45,8 +45,8 @@ class GhostPanelTests(unittest.TestCase):
             "kDisableRecordingRoundVideoStatus": "record.circle.fill",
             "kDisableSpeakingInGroupCallStatus": "phone.fill",
             "kDisableUploadingPhotoStatus": "photo.fill",
-            "kDisableUploadingVideoStatus": "video.fill",
-            "kDisableUploadingVoiceStatus": "waveform",
+            "kDisableUploadingVideoStatus": "film",
+            "kDisableUploadingVoiceStatus": "music.note",
             "kDisableUploadingRoundVideoStatus": "play.circle.fill",
             "kDisableUploadingFileStatus": "doc.fill",
             "kDisableChoosingStickerStatus": "face.smiling",
@@ -56,6 +56,9 @@ class GhostPanelTests(unittest.TestCase):
             "kDisableChoosingContactStatus": "person.crop.circle.fill",
             "kDisablePlayingGameStatus": "gamecontroller.fill",
         }
+        self.assertIn('@"Recording and calls"), @"headphones"', panel)
+        self.assertIn('@"Stickers and emoji"), @"square.on.square"', panel)
+        self.assertEqual(len(nested), len({symbol for _, symbol in nested}))
         for k, sym in expected_symbols.items():
             self.assertIn((k, sym), nested)
 

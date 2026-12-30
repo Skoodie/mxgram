@@ -370,15 +370,19 @@ UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitC
     if (visible && !self.currentAccountDot) {
         UIView *dot = [UIView new];
         dot.translatesAutoresizingMaskIntoConstraints = NO;
-        dot.backgroundColor = UIColor.systemGreenColor;
-        dot.layer.cornerRadius = 4.5;
+        dot.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+        dot.layer.cornerRadius = 6;
         dot.userInteractionEnabled = NO;
+        UIView *fill = [[UIView alloc] initWithFrame:CGRectMake(2, 2, 8, 8)];
+        fill.backgroundColor = UIColor.systemGreenColor;
+        fill.layer.cornerRadius = 4;
+        [dot addSubview:fill];
         [self.iconSlot addSubview:dot];
         [NSLayoutConstraint activateConstraints:@[
-            [dot.trailingAnchor constraintEqualToAnchor:self.iconView.trailingAnchor],
-            [dot.bottomAnchor constraintEqualToAnchor:self.iconView.bottomAnchor],
-            [dot.widthAnchor constraintEqualToConstant:9.0],
-            [dot.heightAnchor constraintEqualToConstant:9.0],
+            [dot.trailingAnchor constraintEqualToAnchor:self.iconView.trailingAnchor constant:4.0],
+            [dot.bottomAnchor constraintEqualToAnchor:self.iconView.bottomAnchor constant:4.0],
+            [dot.widthAnchor constraintEqualToConstant:12.0],
+            [dot.heightAnchor constraintEqualToConstant:12.0],
         ]];
         self.currentAccountDot = dot;
     }

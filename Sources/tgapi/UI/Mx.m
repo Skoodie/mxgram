@@ -106,6 +106,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) UIView *journalAccountDot;
 @property(nonatomic, strong) UIStackView *journalAccountCard;
 @property(nonatomic) NSInteger journalType;
+@property(nonatomic) int64_t journalPeer;
+@property(nonatomic, copy) NSString *journalPeerTitle;
+@property(nonatomic, strong) UIButton *journalPeerFilter;
 @property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *journalSections;
 @property(nonatomic, copy) NSArray<NSString *> *journalSectionTitles;
 @property(nonatomic, copy) NSDictionary *expandedEdit;
@@ -138,6 +141,17 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 #include "MxJournalCard.inc"
 
+static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
+  NSString *username = entry[@"username"];
+  if (![username isKindOfClass:NSString.class]) return nil;
+  if ([username hasPrefix:@"@"]) username = [username substringFromIndex:1];
+  if (!username.length) return nil;
+  NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:
+      @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"];
+  if ([username rangeOfCharacterFromSet:valid.invertedSet].location != NSNotFound) return nil;
+  return [NSURL URLWithString:[NSString stringWithFormat:@"tg://resolve?domain=%@&profile", username]];
+}
+
 @implementation MxSearchableLogViewController
 
 - (void)viewDidLoad {
@@ -155,10 +169,6 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self.tableView registerClass:MXJournalCard.class forCellReuseIdentifier:@"mx.journal"];
   self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
   self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-
-  UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
-  lp.minimumPressDuration = 0.45;
-  [self.tableView addGestureRecognizer:lp];
 
   UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 1)];
   if (self.unifiedMode) {
@@ -208,6 +218,17 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     self.typeControl.showsMenuAsPrimaryAction = YES;
     [header addSubview:self.typeControl];
     [self updateJournalFilterMenu];
+  }
+  if (self.unifiedMode) {
+    self.journalPeerFilter = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.journalPeerFilter.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+    self.journalPeerFilter.layer.cornerRadius = 11;
+    self.journalPeerFilter.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    self.journalPeerFilter.contentEdgeInsets = UIEdgeInsetsMake(0, 12, 0, 12);
+    self.journalPeerFilter.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.journalPeerFilter.hidden = YES;
+    [self.journalPeerFilter addTarget:self action:@selector(clearJournalPeerFilter) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:self.journalPeerFilter];
   }
   self.tableView.tableHeaderView = header;
 
@@ -270,6 +291,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   self.journalSectionTitles = @[];
   self.expandedEdit = nil;
   self.journalType = 0;
+  self.journalPeer = 0;
+  self.journalPeerTitle = nil;
   [self updateJournalFilterMenu];
   if (self.searchBar) {
     self.searchBar.text = @"";
@@ -320,6 +343,10 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     self.typeControl.frame = CGRectMake(16, y, filterWidth, 34);
     y += 42;
   }
+  if (self.journalPeerFilter && !self.journalPeerFilter.hidden) {
+    self.journalPeerFilter.frame = CGRectMake(16, y, innerWidth, 34);
+    y += 42;
+  }
   CGRect frame = CGRectMake(0, 0, width, y);
   if (!CGRectEqualToRect(header.frame, frame)) {
     header.frame = frame;
@@ -348,12 +375,29 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self.typeControl setTitle:[titles[self.journalType] stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];
 }
 
+- (BOOL)hasJournalPeerFilter {
+  return self.unifiedMode && self.journalPeer != 0 && self.sourceControl.selectedSegmentIndex != 2;
+}
+
+- (void)updateJournalPeerFilter {
+  self.journalPeerFilter.hidden = ![self hasJournalPeerFilter];
+  NSString *name = self.journalPeerTitle ?: MxTxt(@"Чат", @"Chat");
+  [self.journalPeerFilter setTitle:[name stringByAppendingString:@"   ×"] forState:UIControlStateNormal];
+  self.journalPeerFilter.accessibilityLabel = [NSString stringWithFormat:
+      MxTxt(@"Снять фильтр чата %@", @"Remove chat filter for %@"), name];
+}
+
+- (void)clearJournalPeerFilter {
+  self.journalPeer = 0;
+  self.journalPeerTitle = nil;
+  [self syncActiveSourceItems];
+}
+
 - (void)resetJournalFilters {
   self.searchBar.text = @"";
   self.journalType = 0;
   [self updateJournalFilterMenu];
-  [self layoutJournalHeader];
-  [self applyLogFilter];
+  [self clearJournalPeerFilter];
 }
 
 - (void)toggleJournalSearch {
@@ -396,13 +440,14 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   NSArray<NSDictionary *> *src = [self activeSourceItems];
   BOOL isProfiles = self.unifiedMode && self.sourceControl.selectedSegmentIndex == 2;
   self.typeControl.hidden = isProfiles;
+  [self updateJournalPeerFilter];
   [self updateJournalAccountIndicator];
   [self layoutJournalHeader];
 
   UIBarButtonItem *search = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSearch
       target:self action:@selector(toggleJournalSearch)];
   search.accessibilityLabel = MxTxt(@"Поиск по журналу", @"Search journal");
-  if (src.count > 0 && (self.clearTabHandler || self.clearHandler)) {
+  if (src.count > 0 && ![self hasJournalPeerFilter] && (self.clearTabHandler || self.clearHandler)) {
     UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
         target:self action:@selector(mxClearTapped)];
     clear.accessibilityLabel = MxTxt(@"Очистить журнал", @"Clear journal");
@@ -448,7 +493,9 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   else if (seg == 3) wantType = @"channel";
 
   NSMutableArray *res = [NSMutableArray array];
+  BOOL restrictPeer = [self hasJournalPeerFilter];
   for (NSDictionary *item in [self activeSourceItems]) {
+    if (restrictPeer && [item[@"peer"] longLongValue] != self.journalPeer) continue;
     if (wantType && ![item[@"type"] isEqualToString:wantType]) continue;
     if (q.length > 0) {
       NSString *t = [item[@"title"] ?: @"" lowercaseString];
@@ -558,7 +605,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       }
     }
     BOOL visibleFilter = self.typeControl && !self.typeControl.hidden && self.journalType != 0;
-    BOOL filtered = self.searchBar.text.length > 0 || visibleFilter;
+    BOOL filtered = self.searchBar.text.length > 0 || visibleFilter || [self hasJournalPeerFilter];
     if (filtered && (!self.unifiedMode || self.scopedAccountId > 0)) {
       empty = MxTxt(@"Ничего не найдено. Измените запрос или фильтр.", @"No results. Try another search or filter.");
       cell.resetFiltersButton.hidden = NO;
@@ -581,6 +628,10 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     MxShowToast(MxTxt(@"Скопировано", @"Copied"));
     return;
   }
+  [self openJournalURL:url];
+}
+
+- (void)openJournalURL:(NSURL *)url {
   if (self.presentingViewController) {
     [self dismissViewControllerAnimated:YES completion:^{
       MxOpenTelegramURL(url);
@@ -617,61 +668,76 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self openChatForEntry:entry];
 }
 
-- (void)handleLongPress:(UILongPressGestureRecognizer *)gr {
-  if (gr.state != UIGestureRecognizerStateBegan) return;
-  if (self.filteredItems.count == 0) return;
-  CGPoint pt = [gr locationInView:self.tableView];
-  NSIndexPath *indexPath = [self.tableView indexPathForRowAtPoint:pt];
+- (BOOL)canUseJournalMenuForAccount:(int64_t)account {
+  return !self.unifiedMode || (account > 0 && self.scopedAccountId == account &&
+                              [TLParser confirmedActiveAccountId] == account);
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
   NSDictionary *entry = [self journalEntryAtIndexPath:indexPath];
-  if (!entry || (self.unifiedMode && self.scopedAccountId != [TLParser confirmedActiveAccountId])) return;
-  MxHapticMedium();
-
-  int64_t peer = [entry[@"peer"] longLongValue];
+  int64_t account = self.scopedAccountId;
+  if (!entry || ![self canUseJournalMenuForAccount:account]) return nil;
   NSURL *chatURL = MxLogChatURLForEntry(entry);
+  NSURL *profileURL = MxLogProfileURLForEntry(entry);
+  int64_t peer = [entry[@"peer"] longLongValue];
+  __weak typeof(self) weakSelf = self;
 
-  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:entry[@"title"]
-                                                               message:nil
-                                                        preferredStyle:UIAlertControllerStyleActionSheet];
-  [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Копировать", @"Copy")
-                                            style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-    NSString *txt = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
-    UIPasteboard.generalPasteboard.string = txt;
-    MxShowToast(MxTxt(@"Скопировано", @"Copied"));
-  }]];
-
-  if (chatURL) {
-    [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Открыть чат", @"Open Chat")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
-      [self openChatForEntry:entry];
-    }]];
-  }
-
-  if (peer != 0) {
-    BOOL skipped = [TLParser isPeerSkippedForDeleted:peer];
-    NSString *skipTitle = skipped
-        ? MxTxt(@"Сохранять удалённые из этого чата", @"Keep deleted from this chat")
-        : MxTxt(@"Не сохранять удалённые из этого чата", @"Don't keep deleted from this chat");
-    [sheet addAction:[UIAlertAction actionWithTitle:skipTitle
-                                              style:skipped ? UIAlertActionStyleDefault : UIAlertActionStyleDestructive
-                                            handler:^(UIAlertAction *a) {
-      [TLParser toggleSkipPeerForDeleted:peer];
-      MxShowToast(skipped
-                  ? MxTxt(@"Удалённые снова сохраняются", @"Keeping deleted messages again")
-                  : MxTxt(@"Чат добавлен в исключения", @"Excluded from deleted log"));
-    }]];
-  }
-
-  [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Отмена", @"Cancel")
-                                            style:UIAlertActionStyleCancel
-                                          handler:nil]];
-  if (sheet.popoverPresentationController) {
-    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
-    sheet.popoverPresentationController.sourceView = cell ?: self.tableView;
-    sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : CGRectMake(pt.x, pt.y, 1, 1);
-  }
-  [self presentViewController:sheet animated:YES completion:nil];
+  return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+    actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggestedActions) {
+      NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
+      [actions addObject:[UIAction actionWithTitle:MxTxt(@"Копировать", @"Copy")
+          image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action) {
+        if (![weakSelf canUseJournalMenuForAccount:account]) return;
+        NSString *text = [NSString stringWithFormat:@"%@\n%@", entry[@"title"] ?: @"", entry[@"subtitle"] ?: @""];
+        UIPasteboard.generalPasteboard.string = text;
+        MxShowToast(MxTxt(@"Скопировано", @"Copied"));
+      }]];
+      if (chatURL) {
+        [actions addObject:[UIAction actionWithTitle:MxTxt(@"Открыть чат", @"Open chat")
+            image:[UIImage systemImageNamed:@"bubble.left"] identifier:nil handler:^(__unused UIAction *action) {
+          if ([weakSelf canUseJournalMenuForAccount:account]) [weakSelf openJournalURL:chatURL];
+        }]];
+      }
+      if (profileURL) {
+        [actions addObject:[UIAction actionWithTitle:MxTxt(@"Открыть профиль", @"Open profile")
+            image:[UIImage systemImageNamed:@"person.crop.circle"] identifier:nil handler:^(__unused UIAction *action) {
+          if ([weakSelf canUseJournalMenuForAccount:account]) [weakSelf openJournalURL:profileURL];
+        }]];
+      }
+      if (peer != 0 && weakSelf.unifiedMode && weakSelf.sourceControl.selectedSegmentIndex != 2) {
+        [actions addObject:[UIAction actionWithTitle:MxTxt(@"Все записи этого чата", @"All entries for this chat")
+            image:[UIImage systemImageNamed:@"line.3.horizontal.decrease.circle"] identifier:nil
+            handler:^(__unused UIAction *action) {
+          typeof(self) owner = weakSelf;
+          if (![owner canUseJournalMenuForAccount:account]) return;
+          owner.journalPeer = peer;
+          owner.journalPeerTitle = entry[@"peerName"];
+          owner.searchBar.text = @"";
+          owner.journalType = 0;
+          [owner updateJournalFilterMenu];
+          [owner syncActiveSourceItems];
+          [owner.tableView setContentOffset:CGPointMake(0, -owner.tableView.adjustedContentInset.top) animated:NO];
+        }]];
+      }
+      if (peer != 0) {
+        BOOL skipped = [TLParser isPeerSkippedForDeleted:peer];
+        NSString *title = skipped
+          ? MxTxt(@"Сохранять удалённые из этого чата", @"Keep deleted from this chat")
+          : MxTxt(@"Не сохранять удалённые из этого чата", @"Don’t keep deleted from this chat");
+        UIAction *exception = [UIAction actionWithTitle:title
+            image:[UIImage systemImageNamed:skipped ? @"tray.and.arrow.down" : @"tray.and.arrow.up"]
+            identifier:nil handler:^(__unused UIAction *action) {
+          if (![weakSelf canUseJournalMenuForAccount:account]) return;
+          [TLParser toggleSkipPeerForDeleted:peer];
+          MxShowToast([TLParser isPeerSkippedForDeleted:peer]
+            ? MxTxt(@"Чат добавлен в исключения", @"Excluded from deleted log")
+            : MxTxt(@"Удалённые снова сохраняются", @"Keeping deleted messages again"));
+        }];
+        [actions addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[exception]]];
+      }
+      return [UIMenu menuWithTitle:@"" children:actions];
+    }];
 }
 
 @end
@@ -827,7 +893,38 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   [self.navigationController pushViewController:page animated:YES];
 }
 
+// Standalone Tools cards share the same rows, defaults keys and actions
+// as All Settings. The legacy row numbers stay local to this mapping.
+- (NSArray<NSArray<NSNumber *> *> *)toolsGroups {
+  return @[@[@4, @5, @6], @[@2, @3], @[@0, @10], @[@8, @9], @[@7, @11]];
+}
+
+- (NSInteger)toolsGroupForSection:(NSInteger)section {
+  if (!self.menuRoute || self.menuRoute.integerValue != TOOLS) return NSNotFound;
+  if (section == TOOLS) return 0;
+  if (section >= 8 && section < 8 + (NSInteger)self.toolsGroups.count - 1) return section - 7;
+  return NSNotFound;
+}
+
+- (NSIndexPath *)settingsPathForVisiblePath:(NSIndexPath *)path {
+  NSInteger group = [self toolsGroupForSection:path.section];
+  if (group == NSNotFound || self.searchQuery.length) return path;
+  return [NSIndexPath indexPathForRow:self.toolsGroups[group][path.row].integerValue inSection:TOOLS];
+}
+
+- (void)reloadToolsSections {
+  if (!self.tableView) return;
+  if (self.menuRoute && self.menuRoute.integerValue == TOOLS) {
+    NSMutableIndexSet *sections = [NSMutableIndexSet indexSetWithIndex:TOOLS];
+    [sections addIndexesInRange:NSMakeRange(8, self.toolsGroups.count - 1)];
+    [self.tableView reloadSections:sections withRowAnimation:UITableViewRowAnimationNone];
+  } else if (self.tableView.numberOfSections > TOOLS) {
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:TOOLS] withRowAnimation:UITableViewRowAnimationNone];
+  }
+}
+
 - (BOOL)showsMenuSection:(NSInteger)section {
+  if ([self toolsGroupForSection:section] != NSNotFound) return YES;
   NSInteger route = self.menuRoute.integerValue;
   return route == MXAll || route == MXSearch || section == route ||
          (route == GHOST_MODE && section == GHOST_EXCEPTIONS);
@@ -1035,9 +1132,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     [self.tableView reloadData];
     return;
   }
-  NSIndexSet *section = [NSIndexSet indexSetWithIndex:TOOLS];
-  [self.tableView reloadSections:section
-                withRowAnimation:UITableViewRowAnimationAutomatic];
+  [self reloadToolsSections];
 }
 - (void)setupTableView {
   self.tableView =
@@ -1633,7 +1728,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
   if (self.searchQuery.length > 0) return 1;
-  return 8;
+  return self.menuRoute && self.menuRoute.integerValue == TOOLS ? 8 + self.toolsGroups.count - 1 : 8;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView
@@ -1642,6 +1737,8 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
   if (self.searchQuery.length > 0) {
     return (NSInteger)self.filteredRows.count;
   }
+  NSInteger group = [self toolsGroupForSection:section];
+  if (group != NSNotFound) return self.toolsGroups[group].count;
   switch (section) {
   case GHOST_MODE:
     return 4 + (self.isGhostModeExpanded ? 19 : 0);
@@ -1671,6 +1768,12 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
     return self.filteredRows.count > 0
         ? MxTxt(@"Результаты поиска", @"Search Results")
         : MxTxt(@"Ничего не найдено", @"Nothing Found");
+  }
+  NSInteger group = [self toolsGroupForSection:section];
+  if (group != NSNotFound) {
+    return @[MxTxt(@"Устройство", @"Device"), MxTxt(@"Хранилище", @"Storage"),
+      MxTxt(@"Диагностика", @"Diagnostics"), MxTxt(@"Оформление", @"Appearance"),
+      MxTxt(@"Настройки", @"Settings")][group];
   }
   switch (section) {
   case GHOST_MODE:
@@ -1745,6 +1848,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+  indexPath = [self settingsPathForVisiblePath:indexPath];
   MXSettingsRowCell *cell = nil;
 
   if (self.searchQuery.length > 0) {
@@ -2311,6 +2415,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 - (void)tableView:(UITableView *)tableView
     didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
   [tableView deselectRowAtIndexPath:indexPath animated:YES];
+  indexPath = [self settingsPathForVisiblePath:indexPath];
   MxHapticLight();
 
   if (self.searchQuery.length > 0) {
@@ -3146,9 +3251,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                                    [weakSelf rebuildSearchResults];
                                    [weakSelf.tableView reloadData];
                                  } else {
-                                   [weakSelf.tableView
-                                         reloadSections:[NSIndexSet indexSetWithIndex:TOOLS]
-                                       withRowAnimation:UITableViewRowAnimationNone];
+                                   [weakSelf reloadToolsSections];
                                  }
                                }]];
   [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
@@ -3619,8 +3722,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
       if (strongSelf.searchQuery.length > 0) {
         [strongSelf.tableView reloadData];
       } else {
-        [strongSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:TOOLS]
-                            withRowAnimation:UITableViewRowAnimationNone];
+        [strongSelf reloadToolsSections];
       }
     };
   }
@@ -3665,11 +3767,7 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
                     [innerSelf rebuildSearchResults];
                     [innerSelf.tableView reloadData];
                   } else {
-                    NSIndexSet *section =
-                        [NSIndexSet indexSetWithIndex:TOOLS];
-                    [innerSelf.tableView
-                          reloadSections:section
-                        withRowAnimation:UITableViewRowAnimationNone];
+                    [innerSelf reloadToolsSections];
                   }
                 });
               }];

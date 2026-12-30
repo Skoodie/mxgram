@@ -222,18 +222,18 @@
       MxTxt(@"Для голосовых и видеокружков", @"Voice and video messages")]
   ];
   self.groups = @[
-    @[@0, MxTxt(@"Запись и звонки", @"Recording and calls"), @"mic.fill", UIColor.systemRedColor, @[
+    @[@0, MxTxt(@"Запись и звонки", @"Recording and calls"), @"headphones", UIColor.systemIndigoColor, @[
       @[kDisableRecordingVoiceStatus, MxTxt(@"Запись голосовых", @"Recording voice messages"), @"mic.fill", UIColor.systemRedColor],
       @[kDisableRecordingVideoStatus, MxTxt(@"Запись видео", @"Recording video"), @"video.fill", UIColor.systemBlueColor],
       @[kDisableRecordingRoundVideoStatus, MxTxt(@"Запись кружочков", @"Recording video messages"), @"record.circle.fill", UIColor.systemPinkColor],
       @[kDisableSpeakingInGroupCallStatus, MxTxt(@"Речь в групповом звонке", @"Speaking in group calls"), @"phone.fill", UIColor.systemGreenColor]]],
     @[@1, MxTxt(@"Загрузка файлов", @"Uploads"), @"arrow.up.circle.fill", UIColor.systemOrangeColor, @[
       @[kDisableUploadingPhotoStatus, MxTxt(@"Фото", @"Photos"), @"photo.fill", UIColor.systemTealColor],
-      @[kDisableUploadingVideoStatus, MxTxt(@"Видео", @"Videos"), @"video.fill", UIColor.systemBlueColor],
-      @[kDisableUploadingVoiceStatus, MxTxt(@"Голосовые", @"Voice messages"), @"waveform", UIColor.systemPurpleColor],
+      @[kDisableUploadingVideoStatus, MxTxt(@"Видео", @"Videos"), @"film", UIColor.systemTealColor],
+      @[kDisableUploadingVoiceStatus, MxTxt(@"Голосовые", @"Voice messages"), @"music.note", UIColor.systemPurpleColor],
       @[kDisableUploadingRoundVideoStatus, MxTxt(@"Кружочки", @"Video messages"), @"play.circle.fill", UIColor.systemPinkColor],
       @[kDisableUploadingFileStatus, MxTxt(@"Документы", @"Documents"), @"doc.fill", UIColor.systemBlueColor]]],
-    @[@2, MxTxt(@"Стикеры и эмодзи", @"Stickers and emoji"), @"face.smiling", UIColor.systemOrangeColor, @[
+    @[@2, MxTxt(@"Стикеры и эмодзи", @"Stickers and emoji"), @"square.on.square", UIColor.systemPurpleColor, @[
       @[kDisableChoosingStickerStatus, MxTxt(@"Выбор стикера", @"Choosing stickers"), @"face.smiling", UIColor.systemYellowColor],
       @[kDisableEmojiInteractionStatus, MxTxt(@"Взаимодействие с эмодзи", @"Emoji interaction"), @"sparkles", UIColor.systemOrangeColor],
       @[kDisableEmojiAcknowledgementStatus, MxTxt(@"Реакции на эмодзи", @"Emoji reactions"), @"hand.thumbsup.fill", UIColor.systemBlueColor]]],
