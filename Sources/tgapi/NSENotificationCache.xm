@@ -749,6 +749,26 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
 
 %end
 
+// Diagnostic-only observer: Swiftgram's NotificationService calls
+// removeDeliveredNotifications(withIdentifiers:) from deleteMessage (line 2596),
+// readReactions (2633), readHistory (2691), readStories (2724), and empty-cleanup
+// (2792/2822). We NEVER treat removal alone as a confirmed deletion and NEVER log
+// identifiers, peerIds, msgIds, accountIds, or message text.
+%hook UNUserNotificationCenter
+
+- (void)removeDeliveredNotificationsWithIdentifiers:(NSArray<NSString *> *)identifiers {
+    NSUInteger count = [identifiers isKindOfClass:[NSArray class]] ? identifiers.count : 0;
+    if (count > 0) {
+        NSUserDefaults *shared = mxSharedAppGroupDefaults();
+        if (shared && [shared boolForKey:@"MxBackgroundNotificationCache"]) {
+            mxNSERecordDiag(MxLogLevelDebug, "nse_delivered_removed", "center_api_ambiguous", -1.0, (int64_t)count);
+        }
+    }
+    %orig(identifiers);
+}
+
+%end
+
 %end // MxNSECacheHooks
 
 %ctor {
