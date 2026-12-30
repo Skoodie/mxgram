@@ -1227,6 +1227,10 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
 @interface MxDeleteBannerView : UIVisualEffectView
 @property(nonatomic, assign) int64_t peerId;
 @property(nonatomic, copy) NSString *username;
+@property(nonatomic, assign) BOOL islandStyle;
+@property(nonatomic, assign) CGRect collapsedFrame;
+@property(nonatomic, assign) CGRect expandedFrame;
+@property(nonatomic, assign) BOOL isDismissing;
 @end
 
 @implementation MxDeleteBannerView
@@ -1239,14 +1243,39 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
     }
 }
 - (void)mxDismiss {
-    [UIView animateWithDuration:0.22 animations:^{
-        self.alpha = 0.0;
-        self.transform = CGAffineTransformMakeTranslation(0, -24);
-    } completion:^(BOOL finished) {
+    if (self.isDismissing) return;
+    self.isDismissing = YES;
+    if (UIAccessibilityIsReduceMotionEnabled()) {
         [self removeFromSuperview];
-    }];
+        return;
+    }
+    if (self.islandStyle) {
+        [UIView animateWithDuration:0.24 delay:0.0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+            self.frame = self.collapsedFrame;
+            self.layer.cornerRadius = CGRectGetHeight(self.collapsedFrame) * 0.5;
+            self.contentView.alpha = 0.0;
+            self.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            [self removeFromSuperview];
+        }];
+    } else {
+        [UIView animateWithDuration:0.22 animations:^{
+            self.alpha = 0.0;
+            self.transform = CGAffineTransformMakeTranslation(0, -24);
+        } completion:^(BOOL finished) {
+            [self removeFromSuperview];
+        }];
+    }
 }
 @end
+
+static NSTimeInterval mxDeleteBannerDuration(void) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d objectForKey:@"MxDeleteBannerDuration"] == nil) return 3.0;
+    double val = [d doubleForKey:@"MxDeleteBannerDuration"];
+    if (val <= 0.0) return 0.0; // Until dismissed
+    return MAX(1.0, MIN(30.0, val));
+}
 
 static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     if (!NSThread.isMainThread) {
@@ -1275,10 +1304,12 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         return;
     }
     BOOL isDeferred = [info[@"deferred"] boolValue];
+    BOOL useIsland = ([[NSUserDefaults standardUserDefaults] integerForKey:@"MxDeleteBannerStyle"] == 1);
+    NSTimeInterval duration = mxDeleteBannerDuration();
     if (testOpId) {
         MxTestRecorderRecordEvent("banner_requested", "confirmed", testOpId.UTF8String, @{
             @"requested": @YES,
-            @"stageDetail": isDeferred ? @"deferred" : @"live",
+            @"stageDetail": useIsland ? @"island" : (isDeferred ? @"deferred" : @"card"),
         });
     }
 
@@ -1291,53 +1322,85 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     NSString *username = info[@"username"] ?: @"";
 
     MX_LOG_DEBUG(MxLogCatUI, "BannerRequested");
-    MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    UIVisualEffect *effect = useIsland ? nil : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+    MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:effect];
     banner.tag = 998877;
     banner.peerId = peerId;
     banner.username = username;
-    banner.layer.cornerRadius = 16;
+    banner.islandStyle = useIsland;
     banner.layer.masksToBounds = YES;
-    banner.layer.borderWidth = 0.5;
-    banner.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
     banner.layer.zPosition = 99998;
+    banner.layer.cornerCurve = kCACornerCurveContinuous;
 
     CGFloat topInset = window.safeAreaInsets.top;
-    CGFloat maxW = MIN(window.bounds.size.width - 24.0, 420.0);
+    BOOL hasDynamicIsland = (topInset >= 54.0);
+    CGFloat maxW = MIN(window.bounds.size.width - (useIsland ? 20.0 : 24.0), 420.0);
     CGFloat bannerX = (window.bounds.size.width - maxW) / 2.0;
 
     UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"trash.circle.fill"]];
     iconView.tintColor = [UIColor systemRedColor];
     iconView.contentMode = UIViewContentModeScaleAspectFit;
-    iconView.frame = CGRectMake(16, 14, 28, 28);
-    [banner.contentView addSubview:iconView];
 
-    UILabel *titleLbl = [[UILabel alloc] initWithFrame:CGRectMake(52, 10, maxW - 64, 18)];
+    UILabel *titleLbl = [[UILabel alloc] init];
     titleLbl.text = [NSString stringWithFormat:@"%@ · %@", peerName,
                      MxHookTxt(@"удалено", @"deleted")];
     titleLbl.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
-    titleLbl.textColor = [UIColor labelColor];
     titleLbl.lineBreakMode = NSLineBreakByTruncatingTail;
-    [banner.contentView addSubview:titleLbl];
 
     UILabel *bodyLbl = [[UILabel alloc] init];
     bodyLbl.text = text;
     bodyLbl.font = [UIFont systemFontOfSize:13.0];
-    bodyLbl.textColor = [UIColor secondaryLabelColor];
     bodyLbl.numberOfLines = 2;
     CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(maxW - 64, 40)];
     CGFloat bodyH = MAX(16.0, MIN(36.0, bodySize.height));
-    bodyLbl.frame = CGRectMake(52, 30, maxW - 64, bodyH);
-    [banner.contentView addSubview:bodyLbl];
 
-    CGFloat bannerH = MAX(56.0, 38.0 + bodyH);
-    UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(6, 10, 3.5, bannerH - 20)];
-    accentBar.backgroundColor = [UIColor systemRedColor];
-    accentBar.layer.cornerRadius = 1.75;
-    [banner.contentView addSubview:accentBar];
+    CGFloat bannerH = MAX(useIsland ? 62.0 : 56.0, (useIsland ? 44.0 : 38.0) + bodyH);
+    if (useIsland) {
+        banner.backgroundColor = [UIColor blackColor];
+        banner.layer.borderWidth = 0.75;
+        banner.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.14].CGColor;
+        banner.layer.cornerRadius = 24.0;
+        iconView.frame = CGRectMake(16, (bannerH - 30.0) * 0.5, 30, 30);
+        titleLbl.textColor = [UIColor whiteColor];
+        titleLbl.frame = CGRectMake(56, 12, maxW - 72, 18);
+        bodyLbl.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
+        bodyLbl.frame = CGRectMake(56, 32, maxW - 72, bodyH);
+        [banner.contentView addSubview:iconView];
+        [banner.contentView addSubview:titleLbl];
+        [banner.contentView addSubview:bodyLbl];
 
-    banner.frame = CGRectMake(bannerX, topInset + 6.0, maxW, bannerH);
-    banner.alpha = 0.0;
-    banner.transform = CGAffineTransformMakeTranslation(0, -32);
+        CGFloat islandTop = hasDynamicIsland ? 11.0 : (topInset + 6.0);
+        CGRect expanded = CGRectMake(bannerX, islandTop, maxW, bannerH);
+        CGFloat pillW = 126.0, pillH = 37.0;
+        CGRect collapsed = hasDynamicIsland
+            ? CGRectMake((window.bounds.size.width - pillW) * 0.5, 11.0, pillW, pillH)
+            : CGRectMake(bannerX + (maxW - pillW) * 0.5, topInset - 10.0, pillW, pillH);
+        banner.collapsedFrame = collapsed;
+        banner.expandedFrame = expanded;
+        banner.frame = collapsed;
+        banner.layer.cornerRadius = pillH * 0.5;
+        banner.contentView.alpha = 0.0;
+        banner.alpha = 0.0;
+    } else {
+        banner.layer.cornerRadius = 16;
+        banner.layer.borderWidth = 0.5;
+        banner.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
+        iconView.frame = CGRectMake(16, 14, 28, 28);
+        titleLbl.textColor = [UIColor labelColor];
+        titleLbl.frame = CGRectMake(52, 10, maxW - 64, 18);
+        bodyLbl.textColor = [UIColor secondaryLabelColor];
+        bodyLbl.frame = CGRectMake(52, 30, maxW - 64, bodyH);
+        UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(6, 10, 3.5, bannerH - 20)];
+        accentBar.backgroundColor = [UIColor systemRedColor];
+        accentBar.layer.cornerRadius = 1.75;
+        [banner.contentView addSubview:accentBar];
+        [banner.contentView addSubview:iconView];
+        [banner.contentView addSubview:titleLbl];
+        [banner.contentView addSubview:bodyLbl];
+        banner.frame = CGRectMake(bannerX, topInset + 6.0, maxW, bannerH);
+        banner.alpha = 0.0;
+        banner.transform = CGAffineTransformMakeTranslation(0, -32);
+    }
 
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:banner action:@selector(mxTapped:)];
     [banner addGestureRecognizer:tap];
@@ -1375,18 +1438,40 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         }
         return;
     }
-    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
+
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        if (useIsland) {
+            banner.frame = banner.expandedFrame;
+            banner.layer.cornerRadius = 24.0;
+            banner.contentView.alpha = 1.0;
+        }
         banner.alpha = 1.0;
         banner.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    } else if (useIsland) {
+        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:0 animations:^{
+            banner.frame = banner.expandedFrame;
+            banner.layer.cornerRadius = 24.0;
+            banner.alpha = 1.0;
+        } completion:nil];
+        [UIView animateWithDuration:0.24 delay:0.10 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            banner.contentView.alpha = 1.0;
+        } completion:nil];
+    } else {
+        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
+            banner.alpha = 1.0;
+            banner.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
 
-    __weak MxDeleteBannerView *weakBanner = banner;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        MxDeleteBannerView *b = weakBanner;
-        if (b && b.superview) {
-            [b mxDismiss];
-        }
-    });
+    if (duration > 0.0) {
+        __weak MxDeleteBannerView *weakBanner = banner;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            MxDeleteBannerView *b = weakBanner;
+            if (b && b.superview) {
+                [b mxDismiss];
+            }
+        });
+    }
 }
 
 static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isException) {

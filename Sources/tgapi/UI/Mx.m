@@ -1761,7 +1761,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 14 : 0);
+    return 1 + (self.isMessagesExpanded ? 16 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
@@ -2069,6 +2069,31 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
       cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
+    if (mIdx == 14) {
+      cell = [self mxNormalRowFromTableView:tableView];
+      BOOL isIsland = ([[NSUserDefaults standardUserDefaults] integerForKey:@"MxDeleteBannerStyle"] == 1);
+      [cell configureIconSymbol:(isIsland ? @"rectangle.topthird.inset.filled" : @"bell.badge.fill")
+                          color:(isIsland ? [UIColor systemIndigoColor] : [UIColor systemBlueColor])
+                           size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Стиль баннера", @"Banner Style");
+      cell.subtitleLabel.text = isIsland
+          ? MxTxt(@"Остров (внутри приложения)", @"Island (in-app)")
+          : MxTxt(@"Карточка", @"Card");
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      return cell;
+    }
+    if (mIdx == 15) {
+      cell = [self mxNormalRowFromTableView:tableView];
+      NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+      double dur = ([ud objectForKey:@"MxDeleteBannerDuration"] == nil) ? 3.0 : [ud doubleForKey:@"MxDeleteBannerDuration"];
+      [cell configureIconSymbol:@"timer" color:[UIColor systemOrangeColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Длительность баннера", @"Banner Duration");
+      cell.subtitleLabel.text = (dur <= 0.0)
+          ? MxTxt(@"До смахивания", @"Until dismissed")
+          : [NSString stringWithFormat:MxTxt(@"%.0f сек", @"%.0f sec"), dur];
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      return cell;
+    }
 
     cell = [self mxSwitchRowFromTableView:tableView];
 
@@ -2107,7 +2132,11 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     } else if (mIdx == 8) {
       [cell configureIconSymbol:@"bell.badge.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Баннер при удалении", @"Delete Banner");
-      cell.subtitleLabel.text = MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds.");
+      NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+      double dur = ([ud objectForKey:@"MxDeleteBannerDuration"] == nil) ? 3.0 : [ud doubleForKey:@"MxDeleteBannerDuration"];
+      cell.subtitleLabel.text = (dur <= 0.0)
+          ? MxTxt(@"Показывать имя и текст удалённого сообщения до смахивания.", @"Show deleted message banner until dismissed.")
+          : [NSString stringWithFormat:MxTxt(@"Показывать имя и текст удалённого сообщения (%.0f сек).", @"Show the name and deleted text (%.0f sec)."), dur];
     } else if (mIdx == 9) {
       [cell configureIconSymbol:@"bell.and.waves.left.and.right.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache");
@@ -2490,6 +2519,46 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
         [self presentViewController:nav animated:YES completion:nil];
       }
+    } else if (indexPath.row == 15) {
+      UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxTxt(@"Стиль баннера", @"Banner Style")
+                                                                     message:nil
+                                                              preferredStyle:UIAlertControllerStyleActionSheet];
+      __weak typeof(self) weakSelf = self;
+      [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Карточка", @"Card") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"MxDeleteBannerStyle"];
+        [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+      }]];
+      [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Остров (внутри приложения)", @"Island (in-app)") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[NSUserDefaults standardUserDefaults] setInteger:1 forKey:@"MxDeleteBannerStyle"];
+        [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+      }]];
+      [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+      if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = self.tableView;
+        sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
+      }
+      [self presentViewController:sheet animated:YES completion:nil];
+    } else if (indexPath.row == 16) {
+      UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxTxt(@"Длительность баннера", @"Banner Duration")
+                                                                     message:nil
+                                                              preferredStyle:UIAlertControllerStyleActionSheet];
+      __weak typeof(self) weakSelf = self;
+      NSArray<NSNumber *> *opts = @[@2, @3, @5, @7, @10, @0];
+      for (NSNumber *opt in opts) {
+        NSString *title = (opt.doubleValue <= 0.0)
+            ? MxTxt(@"До смахивания", @"Until dismissed")
+            : [NSString stringWithFormat:MxTxt(@"%d сек", @"%d sec"), opt.intValue];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+          [[NSUserDefaults standardUserDefaults] setDouble:opt.doubleValue forKey:@"MxDeleteBannerDuration"];
+          [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+        }]];
+      }
+      [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+      if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = self.tableView;
+        sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
+      }
+      [self presentViewController:sheet animated:YES completion:nil];
     }
     return;
   }
