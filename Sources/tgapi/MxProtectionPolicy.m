@@ -111,9 +111,9 @@ static void mxReloadCacheLocked(NSUserDefaults *defaults) {
             if (aid > 0) [sKnownAccounts addObject:@(aid)];
         }
     }
-    for (NSNumber *aid in sCachedAccounts) {
-        if (aid.longLongValue > 0) [sKnownAccounts addObject:aid];
-    }
+    // Saved per-account protection rules (sCachedAccounts) are configuration,
+    // not proof that the account is still signed in. Logged-out accounts must
+    // not be re-added to the active known-account list on reload.
 
     sPolicyLoaded = YES;
     MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
@@ -536,6 +536,7 @@ void MxProtectionRegisterKnownAccountId(int64_t accountId) {
     }
     os_unfair_lock_unlock(&sPolicyLock);
     if (added) {
+        MxProtectionSyncToSharedGroup();
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
     }
 }
@@ -552,6 +553,7 @@ void MxProtectionRemoveKnownAccountId(int64_t accountId) {
     }
     os_unfair_lock_unlock(&sPolicyLock);
     if (removed) {
+        MxProtectionSyncToSharedGroup();
         [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
     }
 }

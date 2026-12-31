@@ -37,8 +37,12 @@ class TLParser: NSObject {
     private static let deletedIdsLock = NSLock()
     private static let deletedIdsPersistQueue = DispatchQueue(label: "com.mx.deletedIds.persist", qos: .utility)
     // Accessed only on deletedIdsPersistQueue.
-    private static var _deletedIdsPersistPending: [String: Set<Int64>]?
+    private static var _deletedIdsPersistPending: (snapshot: [String: Set<Int64>], generation: UInt64)?
     private static var _deletedIdsPersistInFlight = false
+    private static var _deletedIdsPersistWrittenGeneration: UInt64 = 0
+    // Guarded by deletedIdsLock; monotonic generation closes the race where an
+    // older snapshot is enqueued after a newer one and would overwrite it.
+    private static var _deletedIdsGeneration: UInt64 = 0
     private static var protectedChannelIds = Set<Int64>()
 
     /// Called from ObjC (Hooks.xm) before zeroing message IDs in anti-revoke.
@@ -468,9 +472,11 @@ class TLParser: NSObject {
             }
             if let oldest = oldest { _deletedIds.removeValue(forKey: oldest) }
         }
+        _deletedIdsGeneration &+= 1
+        let generation = _deletedIdsGeneration
         let snapshot = _deletedIds
         deletedIdsLock.unlock()
-        scheduleDeletedIdsPersist(snapshot)
+        scheduleDeletedIdsPersist(snapshot, generation: generation)
     }
 
     /// Extracts the numeric message id from a `"accountId:id"` key without
@@ -490,21 +496,26 @@ class TLParser: NSObject {
     }
 
     /// Serialises MxDeletedMsgIdsByAccount off the hot path. Runs only on
-    /// deletedIdsPersistQueue; coalesces bursts to the latest snapshot while
-    /// keeping FIFO order so the newest snapshot always wins.
-    private static func scheduleDeletedIdsPersist(_ snapshot: [String: Set<Int64>]) {
+    /// deletedIdsPersistQueue; coalesces bursts to the latest generation so a
+    /// late older snapshot can never overwrite a newer one.
+    private static func scheduleDeletedIdsPersist(_ snapshot: [String: Set<Int64>], generation: UInt64) {
         deletedIdsPersistQueue.async {
-            _deletedIdsPersistPending = snapshot
+            if let pending = _deletedIdsPersistPending, pending.generation > generation {
+                return
+            }
+            _deletedIdsPersistPending = (snapshot, generation)
             if _deletedIdsPersistInFlight { return }
             _deletedIdsPersistInFlight = true
             while let pending = _deletedIdsPersistPending {
                 _deletedIdsPersistPending = nil
+                if pending.generation <= _deletedIdsPersistWrittenGeneration { continue }
                 var saved = [String: [NSNumber]]()
-                saved.reserveCapacity(pending.count)
-                for (key, scopes) in pending {
+                saved.reserveCapacity(pending.snapshot.count)
+                for (key, scopes) in pending.snapshot {
                     saved[key] = scopes.map { NSNumber(value: $0) }
                 }
                 UserDefaults.standard.set(saved, forKey: udKey)
+                _deletedIdsPersistWrittenGeneration = pending.generation
             }
             _deletedIdsPersistInFlight = false
         }
@@ -834,9 +845,19 @@ class TLParser: NSObject {
             }
         }
         if !udKey.isEmpty, let udObj = UserDefaults.standard.object(forKey: udKey) as? T {
-            mxSaveJSON(udObj, name: name)
-            UserDefaults.standard.removeObject(forKey: udKey)
-            mxLog(logInfo, catStorage, "JSON migrated from defaults")
+            let wrote = mxWriteJSONNow(udObj, name: name)
+            var verified = false
+            if wrote, let url = mxDataDir?.appendingPathComponent(name),
+               let data = try? Data(contentsOf: url),
+               let obj = try? JSONSerialization.jsonObject(with: data) {
+                verified = (obj as? T) != nil
+            }
+            if verified {
+                UserDefaults.standard.removeObject(forKey: udKey)
+                mxLog(logInfo, catStorage, "JSON migrated from defaults")
+            } else {
+                mxLog(logWarn, catStorage, "JSON migration deferred", reason: "write_or_verify_failed")
+            }
             return udObj
         }
         return fallback
@@ -1820,10 +1841,7 @@ class TLParser: NSObject {
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
             mxLog(logInfo, catAntiDelete, "Account-scoped journal cleared", count: Int64(_deletedLogCache.count))
-        }
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil,
-                                            userInfo: ["accountId": NSNumber(value: accountId)])
+            notifyMessageJournalChanged(accountId)
         }
     }
 
@@ -1916,10 +1934,7 @@ class TLParser: NSObject {
             }
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
-        }
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil,
-                                            userInfo: ["peer": NSNumber(value: peer), "accountId": NSNumber(value: accountId)])
+            notifyMessageJournalChanged(accountId)
         }
     }
 
@@ -2002,7 +2017,6 @@ class TLParser: NSObject {
                 deletedIdsLock.unlock()
                 return
             }
-            _loaded = true
             deletedIdsLock.unlock()
 
             // Bare legacy ids have no owner. Restore only from scoped log entries.
@@ -2022,11 +2036,29 @@ class TLParser: NSObject {
                 }
             }
             deletedIdsLock.lock()
+            if _loaded {
+                deletedIdsLock.unlock()
+                return
+            }
+            var merged = false
             for (key, scopes) in loaded {
+                let before = _deletedIds[key]?.count ?? 0
                 _deletedIds[key, default: []].formUnion(scopes)
+                if (_deletedIds[key]?.count ?? 0) != before { merged = true }
+            }
+            _loaded = true
+            var persistGen: UInt64 = 0
+            var persistSnapshot: [String: Set<Int64>]?
+            if merged {
+                _deletedIdsGeneration &+= 1
+                persistGen = _deletedIdsGeneration
+                persistSnapshot = _deletedIds
             }
             let count = _deletedIds.count
             deletedIdsLock.unlock()
+            if let snap = persistSnapshot {
+                scheduleDeletedIdsPersist(snap, generation: persistGen)
+            }
             mxLog(logInfo, catAntiDelete, "Deleted ids loaded", count: Int64(count))
             if diagEnabled { diag("anti-revoke loaded \(count) deleted ids") }
         }
@@ -3269,23 +3301,34 @@ class TLParser: NSObject {
         editQueue.async(flags: .barrier) {
             guard !_editLoaded else { return }
             _editLoaded = true
-            // 1) New file format (written alongside the legacy keys).
+            // 1) Read both sources. The legacy defaults keys are also written by
+            // older builds after a rollback (and by clear operations), so when
+            // they exist and differ from the JSON file they are the newer state.
             let filePayload = mxLoadJSON(editHistoryFileName, udKey: "", as: [String: Any].self, fallback: [String: Any]())
-            if let saved = filePayload["versions"] as? [String: [String]] {
-                let dates = (filePayload["dates"] as? [String: NSNumber]) ?? [:]
-                applyLoadedEditHistory(saved, dates: dates)
-                mxLog(logInfo, catAntiEdit, "Edit history loaded", count: Int64(_editOrder.count))
+            let fileVersions = filePayload["versions"] as? [String: [String]]
+            let fileDates = (filePayload["dates"] as? [String: NSNumber]) ?? [:]
+            let hasDefaults = UserDefaults.standard.object(forKey: editUdKey) != nil
+            let defaultsVersions = UserDefaults.standard.dictionary(forKey: editUdKey) as? [String: [String]]
+            let defaultsDates = (UserDefaults.standard.dictionary(forKey: editDateUdKey) as? [String: NSNumber]) ?? [:]
+
+            if hasDefaults, let saved = defaultsVersions {
+                applyLoadedEditHistory(saved, dates: defaultsDates)
+                let differs = (saved != (fileVersions ?? [:])) || (defaultsDates != fileDates)
+                if differs {
+                    mxLog(logInfo, catAntiEdit, "Edit history loaded from defaults", count: Int64(_editOrder.count))
+                    writeEditHistoryLocked()
+                } else {
+                    mxLog(logInfo, catAntiEdit, "Edit history loaded", count: Int64(_editOrder.count))
+                }
                 return
             }
-            // 2) Legacy UserDefaults keys.
-            let savedDates = (UserDefaults.standard.dictionary(forKey: editDateUdKey) as? [String: NSNumber]) ?? [:]
-            if let saved = UserDefaults.standard.dictionary(forKey: editUdKey) as? [String: [String]] {
-                applyLoadedEditHistory(saved, dates: savedDates)
+            if let saved = fileVersions {
+                applyLoadedEditHistory(saved, dates: fileDates)
                 mxLog(logInfo, catAntiEdit, "Edit history loaded", count: Int64(_editOrder.count))
                 return
             }
 
-            // 3) Nothing under the new key: carry across whatever 1.4.3 left, then
+            // 2) Nothing under the new keys: carry across whatever 1.4.3 left, then
             // let the next flush write it in the new shape. An entry with no
             // peer came from a build that tracked bare ids and cannot be placed
             // in any conversation, so it is dropped rather than guessed at.
@@ -5330,12 +5373,13 @@ class TLParser: NSObject {
 
     private static func isSelfDestructingMessageId(_ id: Int32) -> Bool {
         guard id != 0 else { return false }
+        let account = currentAccountId()
         selfDestructLock.lock()
         defer { selfDestructLock.unlock() }
-        for (_, ids) in selfDestructIdsByAccount where ids.contains(id) {
-            return true
+        if account > 0 {
+            return selfDestructIdsByAccount[account]?.contains(id) ?? false
         }
-        return false
+        return selfDestructIdsByAccount[selfDestructUnknownAccountKey]?.contains(id) ?? false
     }
 
     /// Ids parsed before the active account is confirmed are filed under the
@@ -5399,27 +5443,27 @@ class TLParser: NSObject {
         return activity.mapValues { NSNumber(value: $0) }
     }
 
-    private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32) -> Api.MessageMedia {
-        guard featureFlags().antiSelfDestruct else { return media }
+    private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32) -> (Api.MessageMedia, Bool) {
+        guard featureFlags().antiSelfDestruct else { return (media, false) }
         switch media {
         case let .messageMediaPhoto(data):
             diagTTLMedia("photo", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
-            if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
-                recordActivity("photo")
-                rememberSelfDestructingMessage(messageId)
-            }
-            // Clear ttlSeconds (bit 2) and spoiler (bit 3) and media_unread (bit 5) just in case
-            return .messageMediaPhoto(Api.MessageMedia.Cons_messageMediaPhoto(flags: data.flags & ~(1 << 2) & ~(1 << 3) & ~(1 << 5), photo: data.photo, ttlSeconds: nil, video: data.video))
+            guard data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 else { return (media, false) }
+            recordActivity("photo")
+            rememberSelfDestructingMessage(messageId)
+            // Clear only ttlSeconds (bit 2); preserve photo/video flags and unrelated bits.
+            let newFlags = data.flags & ~(1 << 2)
+            return (.messageMediaPhoto(Api.MessageMedia.Cons_messageMediaPhoto(flags: newFlags, photo: data.photo, ttlSeconds: nil, video: data.video)), true)
         case let .messageMediaDocument(data):
             diagTTLMedia("document", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
-            if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
-                recordActivity("document")
-                rememberSelfDestructingMessage(messageId)
-            }
-            // Clear ttlSeconds (bit 2) and spoiler (bit 3) and video stuff
-            return .messageMediaDocument(Api.MessageMedia.Cons_messageMediaDocument(flags: data.flags & ~(1 << 2) & ~(1 << 3), document: data.document, altDocuments: data.altDocuments, videoCover: data.videoCover, videoTimestamp: data.videoTimestamp, ttlSeconds: nil))
+            guard data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 else { return (media, false) }
+            recordActivity("document")
+            rememberSelfDestructingMessage(messageId)
+            // Clear only ttlSeconds (bit 2); preserve altDocuments (bit 5), videoCover (bit 9), videoTimestamp (bit 10).
+            let newFlags = data.flags & ~(1 << 2)
+            return (.messageMediaDocument(Api.MessageMedia.Cons_messageMediaDocument(flags: newFlags, document: data.document, altDocuments: data.altDocuments, videoCover: data.videoCover, videoTimestamp: data.videoTimestamp, ttlSeconds: nil)), true)
         default:
-            return media
+            return (media, false)
         }
     }
 
@@ -5434,9 +5478,9 @@ class TLParser: NSObject {
             var newFlags = data.flags
             let newFlags2 = data.flags2
             if stripForwards {
-                // Bit 16 is standard, bit 27 is used in neutralizedPayload, bit 5 is restricted
-                let mask: Int32 = ~( (1 << 16) | (1 << 27) | (1 << 5) )
-                newFlags &= mask
+                // channel noforwards is flags.27 in the embedded layer; preserve
+                // restriction (bit 9) and unrelated channel flags (5/16 etc.).
+                newFlags &= ~(1 << 27)
             }
             let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 9)) != 0 || data.restrictionReason != nil)
             if shouldClearRestriction {
@@ -5449,7 +5493,7 @@ class TLParser: NSObject {
             }
 
             if shouldClearRestriction { recordActivity("restricted") }
-            if stripForwards && ((data.flags ^ newFlags) & ((1 << 16) | (1 << 27))) != 0 {
+            if stripForwards && ((data.flags ^ newFlags) & (1 << 27)) != 0 {
                 recordActivity("forward")
             }
             return (.channel(Api.Chat.Cons_channel(
@@ -5467,20 +5511,10 @@ class TLParser: NSObject {
                 linkedCommunityId: data.linkedCommunityId,
                 pinnedMsgId: data.pinnedMsgId
             )), true)
-        case let .chat(data):
-            // Bit 14/16/25 are used for restrictions
-            let mask: Int32 = ~( (1 << 14) | (1 << 16) | (1 << 25) )
-            let newFlags = data.flags & mask
-            if newFlags == data.flags {
-                return (chat, false)
-            }
-            return (.chat(Api.Chat.Cons_chat(
-                flags: newFlags,
-                id: data.id, title: data.title, photo: data.photo,
-                participantsCount: data.participantsCount, date: data.date, version: data.version,
-                migratedTo: data.migratedTo, adminRights: data.adminRights,
-                defaultBannedRights: data.defaultBannedRights
-            )), true)
+        case .chat(_):
+            // Basic chats have no noforwards flag; masking generic chat flags
+            // corrupts admin rights/migration bits, so leave them untouched.
+            return (chat, false)
         default:
             return (chat, false)
         }
@@ -5499,60 +5533,11 @@ class TLParser: NSObject {
     }
     
     private static func stripNoForwardsFromFullChat(_ chatFull: Api.ChatFull) -> (Api.ChatFull, Bool) {
-        let flags = featureFlags()
-        guard flags.disableForwardRestriction || flags.antiSelfDestruct || flags.antiAutoDelete else { return (chatFull, false) }
-              
-        switch chatFull {
-        case let .channelFull(data):
-            // Bit 10 is noforwards in some versions, clearing multiple bits for safety
-            let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
-            let newFlags = data.flags & mask
-            let newFlags2 = data.flags2 & mask
-            
-            if newFlags == data.flags && newFlags2 == data.flags2 {
-                return (chatFull, false)
-            }
-            
-            return (.channelFull(Api.ChatFull.Cons_channelFull(
-                flags: newFlags, flags2: newFlags2, id: data.id, about: data.about,
-                participantsCount: data.participantsCount, adminsCount: data.adminsCount,
-                kickedCount: data.kickedCount, bannedCount: data.bannedCount, onlineCount: data.onlineCount,
-                readInboxMaxId: data.readInboxMaxId, readOutboxMaxId: data.readOutboxMaxId,
-                unreadCount: data.unreadCount, chatPhoto: data.chatPhoto, notifySettings: data.notifySettings,
-                exportedInvite: data.exportedInvite, botInfo: data.botInfo, migratedFromChatId: data.migratedFromChatId,
-                migratedFromMaxId: data.migratedFromMaxId, pinnedMsgId: data.pinnedMsgId, stickerset: data.stickerset,
-                availableMinId: data.availableMinId, folderId: data.folderId, linkedChatId: data.linkedChatId,
-                location: data.location, slowmodeSeconds: data.slowmodeSeconds, slowmodeNextSendDate: data.slowmodeNextSendDate,
-                statsDc: data.statsDc, pts: data.pts, call: data.call, ttlPeriod: data.ttlPeriod,
-                pendingSuggestions: data.pendingSuggestions, groupcallDefaultJoinAs: data.groupcallDefaultJoinAs,
-                themeEmoticon: data.themeEmoticon, requestsPending: data.requestsPending,
-                recentRequesters: data.recentRequesters, defaultSendAs: data.defaultSendAs,
-                availableReactions: data.availableReactions, reactionsLimit: data.reactionsLimit,
-                stories: data.stories, wallpaper: data.wallpaper, boostsApplied: data.boostsApplied,
-                boostsUnrestrict: data.boostsUnrestrict, emojiset: data.emojiset,
-                botVerification: data.botVerification, stargiftsCount: data.stargiftsCount,
-                sendPaidMessagesStars: data.sendPaidMessagesStars, mainTab: data.mainTab,
-                guardBotId: data.guardBotId, shareTheme: data.shareTheme
-            )), true)
-        case let .chatFull(data):
-            let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
-            let newFlags = data.flags & mask
-            if newFlags == data.flags {
-                return (chatFull, false)
-            }
-            return (.chatFull(Api.ChatFull.Cons_chatFull(
-                flags: newFlags, id: data.id, about: data.about, participants: data.participants,
-                chatPhoto: data.chatPhoto, notifySettings: data.notifySettings, exportedInvite: data.exportedInvite,
-                botInfo: data.botInfo, pinnedMsgId: data.pinnedMsgId, folderId: data.folderId, call: data.call,
-                ttlPeriod: data.ttlPeriod, groupcallDefaultJoinAs: data.groupcallDefaultJoinAs,
-                themeEmoticon: data.themeEmoticon, requestsPending: data.requestsPending,
-                recentRequesters: data.recentRequesters, availableReactions: data.availableReactions,
-                reactionsLimit: data.reactionsLimit
-            )), true)
-        default:
-            // communityFull, new in 12.9, carries no forwarding restriction.
-            return (chatFull, false)
-        }
+        // channelFull/chatFull carry no noforwards field in the embedded schema.
+        // The previous generic flags/flags2 mask cleared independent fields
+        // (groupcallDefaultJoinAs, themeEmoticon, emojiset, admin rights), so
+        // leave full-chat objects untouched.
+        return (chatFull, false)
     }
 
     private static func shiftEntities(_ entities: [Api.MessageEntity]?, by offset: Int32) -> [Api.MessageEntity] {
@@ -5637,9 +5622,19 @@ class TLParser: NSObject {
             rememberSelfDestructingMessage(data.id)
         }
 
-        let newMedia = stripForwards ? data.media.map { stripTTLMedia($0, messageId: data.id) } : data.media
+        var mediaChanged = false
+        let newMedia: Api.MessageMedia?
+        if stripForwards {
+            newMedia = data.media.map { media in
+                let (stripped, changed) = stripTTLMedia(media, messageId: data.id)
+                if changed { mediaChanged = true }
+                return stripped
+            }
+        } else {
+            newMedia = data.media
+        }
         
-        let isMediaDestructing = stripForwards && isSelfDestructingMessageId(data.id)
+        let isMediaDestructing = stripForwards && (mediaChanged || isSelfDestructingMessageId(data.id))
         let shouldStripFlags = isDestructing || isMediaDestructing
         
         let (newMessageText, newEntities) = stripForwards
@@ -5650,14 +5645,14 @@ class TLParser: NSObject {
             mxLog(logDebug, catAntiDelete, "TTL message handled", reason: isDestructing ? "ttl_period" : "media_ttl")
         }
 
-        var newFlags = shouldStripFlags ? (data.flags & ~(1 << 25) & ~(1 << 5)) : data.flags
+        // Only ttlPeriod (bit 25) is the disappearing-message flag; bit 5 is
+        // media_unread and must not be cleared on ordinary messages.
+        var newFlags = shouldStripFlags ? (data.flags & ~(1 << 25)) : data.flags
         let newFlags2 = data.flags2
         
-        // Strip noforwards if requested
+        // Strip noforwards if requested (message flags.26).
         if stripForwards {
-            // Bit 14 is standard, bit 26 is used in neutralizePayload
-            let mask: Int32 = ~( (1 << 14) | (1 << 26) )
-            newFlags &= mask
+            newFlags &= ~(1 << 26)
         }
 
         let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 22)) != 0 || data.restrictionReason != nil)
@@ -5694,10 +5689,10 @@ class TLParser: NSObject {
         
         let oldEntityCount = data.entities?.count ?? 0
         let newEntityCount = newEntities?.count ?? 0
-        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntityCount != oldEntityCount) || (newFlags2 != data.flags2) || shouldClearRestriction
+        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntityCount != oldEntityCount) || (newFlags2 != data.flags2) || shouldClearRestriction || mediaChanged
         
         if shouldClearRestriction { recordActivity("restricted") }
-        if stripForwards && ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 {
+        if stripForwards && ((data.flags ^ newFlags) & (1 << 26)) != 0 {
             recordActivity("forward")
         }
         if shouldStripFlags && data.ttlPeriod != nil { recordActivity("ttlPeriod") }
@@ -6111,15 +6106,13 @@ class TLParser: NSObject {
                 var newFlags = data.flags
                 if isDestructing {
                     newFlags &= ~(1 << 25)
-                    newFlags &= ~(1 << 5)
                 }
 
                 // Only clear noforwards flags if they are actually set —
                 // unconditionally clearing them on every message caused
                 // pересериализацию обычных сообщений и ломало rich notifications.
-                let hasNoForwards = (Int(data.flags) & (1 << 14)) != 0 || (Int(data.flags) & (1 << 26)) != 0
+                let hasNoForwards = (Int(data.flags) & (1 << 26)) != 0
                 if hasNoForwards && isStripForwardsEnabled {
-                    newFlags &= ~(1 << 14)
                     newFlags &= ~(1 << 26)
                 }
 
@@ -6130,7 +6123,7 @@ class TLParser: NSObject {
                         newFlags |= (1 << 7)
                     }
                     if data.ttlPeriod != nil { recordActivity("ttlPeriod") }
-                    if ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 { recordActivity("forward") }
+                    if ((data.flags ^ newFlags) & (1 << 26)) != 0 { recordActivity("forward") }
                     newResult = Api.Updates.updateShortMessage(Api.Updates.Cons_updateShortMessage(flags: newFlags, id: data.id, userId: data.userId, message: newMessageText, pts: data.pts, ptsCount: data.ptsCount, date: data.date, fwdFrom: data.fwdFrom, viaBotId: data.viaBotId, replyTo: data.replyTo, entities: newEntities, ttlPeriod: isDestructing ? nil : data.ttlPeriod))
                     modified = true
                 }
@@ -6146,13 +6139,11 @@ class TLParser: NSObject {
                 var newFlags = data.flags
                 if isDestructing {
                     newFlags &= ~(1 << 25)
-                    newFlags &= ~(1 << 5)
                 }
 
                 // Only clear noforwards flags if they are actually set
-                let hasNoForwardsChatMsg = (Int(data.flags) & (1 << 14)) != 0 || (Int(data.flags) & (1 << 26)) != 0
+                let hasNoForwardsChatMsg = (Int(data.flags) & (1 << 26)) != 0
                 if hasNoForwardsChatMsg && isStripForwardsEnabled {
-                    newFlags &= ~(1 << 14)
                     newFlags &= ~(1 << 26)
                 }
                 
@@ -6163,16 +6154,21 @@ class TLParser: NSObject {
                         newFlags |= (1 << 7)
                     }
                     if data.ttlPeriod != nil { recordActivity("ttlPeriod") }
-                    if ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 { recordActivity("forward") }
+                    if ((data.flags ^ newFlags) & (1 << 26)) != 0 { recordActivity("forward") }
                     newResult = Api.Updates.updateShortChatMessage(Api.Updates.Cons_updateShortChatMessage(flags: newFlags, id: data.id, fromId: data.fromId, chatId: data.chatId, message: newMessageText, pts: data.pts, ptsCount: data.ptsCount, date: data.date, fwdFrom: data.fwdFrom, viaBotId: data.viaBotId, replyTo: data.replyTo, entities: newEntities, ttlPeriod: isDestructing ? nil : data.ttlPeriod))
                     modified = true
                 }
             case let .updateShortSentMessage(data):
-                let newMedia = data.media.map { stripTTLMedia($0, messageId: data.id) }
-                let isMediaDestructing = isSelfDestructingMessageId(data.id) || data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0
-                let newFlags = isMediaDestructing ? (data.flags & ~(1 << 25) & ~(1 << 5)) : data.flags
+                var mediaChanged = false
+                let newMedia = data.media.map { media -> Api.MessageMedia in
+                    let (stripped, changed) = stripTTLMedia(media, messageId: data.id)
+                    if changed { mediaChanged = true }
+                    return stripped
+                }
+                let isMediaDestructing = mediaChanged || isSelfDestructingMessageId(data.id) || data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0
+                let newFlags = isMediaDestructing ? (data.flags & ~(1 << 25)) : data.flags
                 
-                if newFlags != data.flags || isMediaDestructing {
+                if newFlags != data.flags || isMediaDestructing || mediaChanged {
                     newResult = Api.Updates.updateShortSentMessage(Api.Updates.Cons_updateShortSentMessage(flags: newFlags, id: data.id, pts: data.pts, ptsCount: data.ptsCount, date: data.date, media: newMedia, entities: data.entities, ttlPeriod: isMediaDestructing ? nil : data.ttlPeriod))
                     modified = true
                 }
