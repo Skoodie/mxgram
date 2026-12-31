@@ -71,8 +71,12 @@ func serializeDouble(_ value: Double, buffer: Buffer, boxed: Bool) {
 func serializeString(_ value: String, buffer: Buffer, boxed: Bool) {
     let stringBuffer = Buffer()
     let data = value.data(using: .utf8, allowLossyConversion: true) ?? Data()
-    data.withUnsafeBytes { bytes in
-        stringBuffer.appendBytes(bytes.baseAddress!, length: UInt(bytes.count))
+    if !data.isEmpty {
+        data.withUnsafeBytes { bytes in
+            if let base = bytes.baseAddress, bytes.count > 0 {
+                stringBuffer.appendBytes(base, length: UInt(bytes.count))
+            }
+        }
     }
     serializeBytes(stringBuffer, buffer: buffer, boxed: boxed)
 }
@@ -230,9 +234,11 @@ public class Buffer: CustomStringConvertible {
     convenience public init(data: Data?) {
         self.init()
         
-        if let data = data {
+        if let data = data, !data.isEmpty {
             data.withUnsafeBytes { bytes in
-                self.appendBytes(bytes.baseAddress!, length: UInt(bytes.count))
+                if let base = bytes.baseAddress, bytes.count > 0 {
+                    self.appendBytes(base, length: UInt(bytes.count))
+                }
             }
         }
     }
@@ -378,7 +384,9 @@ public class BufferReader {
     public func readBuffer(_ count: Int) -> Buffer? {
         if count >= 0 && self.offset + UInt(count) <= self.buffer._size {
             let buffer = Buffer()
-            buffer.appendBytes((self.buffer.data?.advanced(by: Int(self.offset)))!, length: UInt(count))
+            if count > 0, let base = self.buffer.data {
+                buffer.appendBytes(base.advanced(by: Int(self.offset)), length: UInt(count))
+            }
             self.offset += UInt(count)
             return buffer
         }
@@ -387,7 +395,13 @@ public class BufferReader {
     
     public func withReadBufferNoCopy<T>(_ count: Int, _ f: (Buffer) -> T) -> T? {
         if count >= 0 && self.offset + UInt(count) <= self.buffer._size {
-            return f(Buffer(memory: self.buffer.data!.advanced(by: Int(self.offset)), size: count, capacity: count, freeWhenDone: false))
+            if count == 0 {
+                return f(Buffer())
+            }
+            guard let base = self.buffer.data else {
+                return nil
+            }
+            return f(Buffer(memory: base.advanced(by: Int(self.offset)), size: count, capacity: count, freeWhenDone: false))
         }
         return nil
     }

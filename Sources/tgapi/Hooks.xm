@@ -179,10 +179,11 @@ static void mxRefreshHooksPrefs(void) {
   atomic_store(&sMxAntiRevokeAny, antiRev || antiAuto);
   atomic_store(&sMxAntiSelfDestruct, antiSD);
   atomic_store(&sMxUserIdUnknown, userIdUnknown);
+  BOOL showPeerInfo = [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
   atomic_store(&sMxNeedsPatching,
                userIdUnknown || noFwd || antiSD || antiAuto || antiEdit ||
                antiRev || show18 || showBlocked || hideStories || customStars ||
-               profileLog);
+               profileLog || showPeerInfo);
 }
 
 // YES when any feature needs server responses rewritten before Telegram parses
@@ -203,6 +204,10 @@ static inline BOOL mxNeedsResponsePatching(void) {
     responseParser:(id (^)(NSData *))responseParser {
 
   // Extract Function id
+  if (payload.length < 4) {
+    %orig(payload, metadata, shortMetadata, responseParser);
+    return;
+  }
   int32_t functionID;
   [payload getBytes:&functionID length:4];
   self.functionID = [NSNumber numberWithInt:functionID];
@@ -410,7 +415,7 @@ static id mxContextForService(id service) {
         MTRequestResponseInfo *info = [[%c(MTRequestResponseInfo)
             alloc] initWithNetworkType:1 timestamp:currentTime duration:0.045];
 
-        id result = request.responseParser(request.fakeData);
+        id result = request.responseParser ? request.responseParser(request.fakeData) : nil;
         request.completed(result, info, nil);
       }
     } @catch (NSException *exception) {
@@ -538,9 +543,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // Returns decompressed NSData, or nil on failure.
     // ============================================================
 
-    static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
-                                     BOOL antiSelfDestruct) {
-  if (!data || data.length < 8)
+    static NSData *neutralizePayloadAtDepth(NSData *data, BOOL antiRevoke,
+                                            BOOL antiSelfDestruct, int depth) {
+  if (!data || data.length < 8 || depth > 4)
     return nil;
 
   // Handle gzip_packed: Telegram compresses large updates to save bandwidth.
@@ -565,8 +570,8 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       }
       if (gzipLen > 0 && offset + gzipLen <= data.length) {
         NSData *inner = decompressGzip(b + offset, gzipLen);
-        NSData *patched = neutralizePayload(inner, antiRevoke,
-                                            antiSelfDestruct);
+        NSData *patched = neutralizePayloadAtDepth(inner, antiRevoke,
+                                                   antiSelfDestruct, depth + 1);
         // Return the raw decompressed+patched TL — MtProtoKit handles it fine
         return patched ? patched : nil;
       }
@@ -715,6 +720,11 @@ static NSData *mxDecompressIfGzip(NSData *data) {
   }
 
   return modified ? mData : nil;
+}
+
+static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
+                                 BOOL antiSelfDestruct) {
+  return neutralizePayloadAtDepth(data, antiRevoke, antiSelfDestruct, 0);
 }
 
 // ============================================================

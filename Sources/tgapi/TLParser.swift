@@ -642,6 +642,17 @@ class TLParser: NSObject {
         return base.appendingPathComponent(photoPreviewsDirName, isDirectory: true)
     }
 
+    private static func isSafePhotoSizeSpec(_ spec: String) -> Bool {
+        guard !spec.isEmpty, spec.count <= 16 else { return false }
+        for scalar in spec.unicodeScalars {
+            let v = scalar.value
+            let ok = (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x5A) ||
+                     (v >= 0x61 && v <= 0x7A) || v == 0x5F
+            if !ok { return false }
+        }
+        return true
+    }
+
     private static func photoRef(_ media: Api.MessageMedia?) -> [String: Any]? {
         guard case let .messageMediaPhoto(item)? = media, item.ttlSeconds == nil, item.video == nil,
               (item.flags & (1 << 3)) == 0, case let .photo(photo)? = item.photo,
@@ -650,11 +661,11 @@ class TLParser: NSObject {
         for size in photo.sizes {
             switch size {
             case let .photoSize(s):
-                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                if isSafePhotoSizeSpec(s.type) && !types.contains(s.type) { types.append(s.type) }
             case let .photoSizeProgressive(s):
-                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                if isSafePhotoSizeSpec(s.type) && !types.contains(s.type) { types.append(s.type) }
             case let .photoCachedSize(s):
-                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                if isSafePhotoSizeSpec(s.type) && !types.contains(s.type) { types.append(s.type) }
             default: break
             }
         }
@@ -719,9 +730,11 @@ class TLParser: NSObject {
         let fm = FileManager.default
         let maxBytes = 8 * 1024 * 1024
         for mediaDir in postboxMediaDirs(forAccountId: accountId) {
-            for spec in preferred {
+            let basePath = mediaDir.standardizedFileURL.path + "/"
+            for spec in preferred where isSafePhotoSizeSpec(spec) {
                 let candidate = mediaDir.appendingPathComponent("telegram-cloud-photo-size-\(dcId)-\(photoId)-\(spec)")
-                guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+                guard candidate.standardizedFileURL.path.hasPrefix(basePath),
+                      let attrs = try? fm.attributesOfItem(atPath: candidate.path),
                       let fsize = (attrs[.size] as? NSNumber)?.intValue,
                       fsize > 32, fsize <= maxBytes,
                       (attrs[.type] as? FileAttributeType) == .typeRegular,
@@ -4660,17 +4673,19 @@ class TLParser: NSObject {
             if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
                 recordActivity("photo")
                 selfDestructingMessageIds.insert(messageId)
+                // Layer 236: clear only ttl_seconds (bit 2); preserve spoiler (bit 3) and other flags.
+                return .messageMediaPhoto(Api.MessageMedia.Cons_messageMediaPhoto(flags: data.flags & ~(1 << 2), photo: data.photo, ttlSeconds: nil, video: data.video))
             }
-            // Clear ttlSeconds (bit 2) and spoiler (bit 3) and media_unread (bit 5) just in case
-            return .messageMediaPhoto(Api.MessageMedia.Cons_messageMediaPhoto(flags: data.flags & ~(1 << 2) & ~(1 << 3) & ~(1 << 5), photo: data.photo, ttlSeconds: nil, video: data.video))
+            return media
         case let .messageMediaDocument(data):
             diagTTLMedia("document", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
                 recordActivity("document")
                 selfDestructingMessageIds.insert(messageId)
+                // Layer 236: clear only ttl_seconds (bit 2); preserve nopremium (bit 3) and spoiler (bit 4).
+                return .messageMediaDocument(Api.MessageMedia.Cons_messageMediaDocument(flags: data.flags & ~(1 << 2), document: data.document, altDocuments: data.altDocuments, videoCover: data.videoCover, videoTimestamp: data.videoTimestamp, ttlSeconds: nil))
             }
-            // Clear ttlSeconds (bit 2) and spoiler (bit 3) and video stuff
-            return .messageMediaDocument(Api.MessageMedia.Cons_messageMediaDocument(flags: data.flags & ~(1 << 2) & ~(1 << 3), document: data.document, altDocuments: data.altDocuments, videoCover: data.videoCover, videoTimestamp: data.videoTimestamp, ttlSeconds: nil))
+            return media
         default:
             return media
         }
@@ -4686,12 +4701,11 @@ class TLParser: NSObject {
         switch chat {
         case let .channel(data):
             var newFlags = data.flags
-            var newFlags2 = data.flags2
+            let newFlags2 = data.flags2
             if stripForwards {
-                // Bit 16 is standard, bit 27 is used in neutralizedPayload, bit 5 is restricted
-                let mask: Int32 = ~( (1 << 16) | (1 << 27) | (1 << 5) )
-                newFlags &= mask
-                newFlags2 &= mask
+                // Layer 236 channel#7ad15240: noforwards is flags.27.
+                // Never clear flags.5 (broadcast) or flags2.16 (broadcast_messages_allowed).
+                newFlags &= ~(1 << 27)
             }
             let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 9)) != 0 || data.restrictionReason != nil)
             if shouldClearRestriction {
@@ -4704,7 +4718,7 @@ class TLParser: NSObject {
             }
 
             if shouldClearRestriction { recordActivity("restricted") }
-            if stripForwards && ((data.flags ^ newFlags) & ((1 << 16) | (1 << 27))) != 0 {
+            if stripForwards && ((data.flags ^ newFlags) & (1 << 27)) != 0 {
                 recordActivity("forward")
             }
             return (.channel(Api.Chat.Cons_channel(
@@ -4723,9 +4737,8 @@ class TLParser: NSObject {
                 pinnedMsgId: data.pinnedMsgId
             )), true)
         case let .chat(data):
-            // Bit 14/16/25 are used for restrictions
-            let mask: Int32 = ~( (1 << 14) | (1 << 16) | (1 << 25) )
-            let newFlags = data.flags & mask
+            // Layer 236 chat: noforwards is flags.25.
+            let newFlags = data.flags & ~(1 << 25)
             if newFlags == data.flags {
                 return (chat, false)
             }
@@ -4754,61 +4767,10 @@ class TLParser: NSObject {
     }
     
     private static func stripNoForwardsFromFullChat(_ chatFull: Api.ChatFull) -> (Api.ChatFull, Bool) {
-        guard UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-              UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
-              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return (chatFull, false) }
-              
-        switch chatFull {
-        case let .channelFull(data):
-            // Bit 10 is noforwards in some versions, clearing multiple bits for safety
-            let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
-            let newFlags = data.flags & mask
-            let newFlags2 = data.flags2 & mask
-            
-            if newFlags == data.flags && newFlags2 == data.flags2 {
-                return (chatFull, false)
-            }
-            
-            return (.channelFull(Api.ChatFull.Cons_channelFull(
-                flags: newFlags, flags2: newFlags2, id: data.id, about: data.about,
-                participantsCount: data.participantsCount, adminsCount: data.adminsCount,
-                kickedCount: data.kickedCount, bannedCount: data.bannedCount, onlineCount: data.onlineCount,
-                readInboxMaxId: data.readInboxMaxId, readOutboxMaxId: data.readOutboxMaxId,
-                unreadCount: data.unreadCount, chatPhoto: data.chatPhoto, notifySettings: data.notifySettings,
-                exportedInvite: data.exportedInvite, botInfo: data.botInfo, migratedFromChatId: data.migratedFromChatId,
-                migratedFromMaxId: data.migratedFromMaxId, pinnedMsgId: data.pinnedMsgId, stickerset: data.stickerset,
-                availableMinId: data.availableMinId, folderId: data.folderId, linkedChatId: data.linkedChatId,
-                location: data.location, slowmodeSeconds: data.slowmodeSeconds, slowmodeNextSendDate: data.slowmodeNextSendDate,
-                statsDc: data.statsDc, pts: data.pts, call: data.call, ttlPeriod: data.ttlPeriod,
-                pendingSuggestions: data.pendingSuggestions, groupcallDefaultJoinAs: data.groupcallDefaultJoinAs,
-                themeEmoticon: data.themeEmoticon, requestsPending: data.requestsPending,
-                recentRequesters: data.recentRequesters, defaultSendAs: data.defaultSendAs,
-                availableReactions: data.availableReactions, reactionsLimit: data.reactionsLimit,
-                stories: data.stories, wallpaper: data.wallpaper, boostsApplied: data.boostsApplied,
-                boostsUnrestrict: data.boostsUnrestrict, emojiset: data.emojiset,
-                botVerification: data.botVerification, stargiftsCount: data.stargiftsCount,
-                sendPaidMessagesStars: data.sendPaidMessagesStars, mainTab: data.mainTab,
-                guardBotId: data.guardBotId, shareTheme: data.shareTheme
-            )), true)
-        case let .chatFull(data):
-            let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
-            let newFlags = data.flags & mask
-            if newFlags == data.flags {
-                return (chatFull, false)
-            }
-            return (.chatFull(Api.ChatFull.Cons_chatFull(
-                flags: newFlags, id: data.id, about: data.about, participants: data.participants,
-                chatPhoto: data.chatPhoto, notifySettings: data.notifySettings, exportedInvite: data.exportedInvite,
-                botInfo: data.botInfo, pinnedMsgId: data.pinnedMsgId, folderId: data.folderId, call: data.call,
-                ttlPeriod: data.ttlPeriod, groupcallDefaultJoinAs: data.groupcallDefaultJoinAs,
-                themeEmoticon: data.themeEmoticon, requestsPending: data.requestsPending,
-                recentRequesters: data.recentRequesters, availableReactions: data.availableReactions,
-                reactionsLimit: data.reactionsLimit
-            )), true)
-        default:
-            // communityFull, new in 12.9, carries no forwarding restriction.
-            return (chatFull, false)
-        }
+        // Layer 236 channelFull/chatFull do not carry noforwards on bits 10/16/26/27
+        // (those are hidden_prehistory, can_set_location, groupcall_default_join_as,
+        // theme_emoticon, emojiset, paid_reactions_available). Keep untouched.
+        return (chatFull, false)
     }
 
     private static func shiftEntities(_ entities: [Api.MessageEntity]?, by offset: Int32) -> [Api.MessageEntity] {
@@ -4841,40 +4803,40 @@ class TLParser: NSObject {
     }
 
     private static func applyTTLIndicator(message: String, entities: [Api.MessageEntity]?, shouldApply: Bool) -> (String, [Api.MessageEntity]?) {
-        var newMessageText = message
-        var newEntities = entities ?? []
-
+        guard shouldApply else { return (message, entities) }
         // Hide Disappearing Label: keep intercepting the media, just don't
         // prepend the marker text to it.
         if UserDefaults.standard.bool(forKey: "MxHideDisappearingLabel") {
             return (message, entities)
         }
 
-        if shouldApply {
-            let marker = "dissapearing message "
-            if !newMessageText.contains("dissapearing message") {
-                 // Remove ⏱️ emoji if it was added in previous turns
-                 if newMessageText.hasPrefix("⏱️ ") {
-                     newMessageText.removeFirst(3)
-                 }
-
-                 let markerLen = Int32(marker.count)
-                 newEntities = shiftEntities(newEntities, by: markerLen)
-                 
-                 // Add italic and spoiler entities for the marker
-                 let markerTextLen = Int32(marker.count - 1)
-                 newEntities.insert(.messageEntityItalic(Api.MessageEntity.Cons_messageEntityItalic(offset: 0, length: markerTextLen)), at: 0)
-                 newEntities.insert(.messageEntitySpoiler(Api.MessageEntity.Cons_messageEntitySpoiler(offset: 0, length: markerTextLen)), at: 0)
-                 
-                 newMessageText = marker + newMessageText
+        var newMessageText = message
+        var newEntities = entities ?? []
+        let marker = "dissapearing message "
+        if !newMessageText.contains("dissapearing message") {
+            // Remove ⏱️ emoji if it was added in previous turns (2 grapheme clusters: "⏱️" + " ").
+            let oldPrefix = "⏱️ "
+            if newMessageText.hasPrefix(oldPrefix) {
+                newMessageText.removeFirst(oldPrefix.count)
             }
+
+            let markerLen = Int32(marker.count)
+            newEntities = shiftEntities(newEntities, by: markerLen)
+
+            // Add italic and spoiler entities for the marker
+            let markerTextLen = Int32(marker.count - 1)
+            newEntities.insert(.messageEntityItalic(Api.MessageEntity.Cons_messageEntityItalic(offset: 0, length: markerTextLen)), at: 0)
+            newEntities.insert(.messageEntitySpoiler(Api.MessageEntity.Cons_messageEntitySpoiler(offset: 0, length: markerTextLen)), at: 0)
+
+            newMessageText = marker + newMessageText
         }
         return (newMessageText, newEntities)
     }
 
     private static func stripTTLMessage(_ apiMsg: Api.Message) -> (Api.Message, Bool) {
         let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-                            UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")
+                            UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
+                            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
         let stripBlocked = isBlockedChatsEnabled
         guard stripForwards || stripBlocked else { return (apiMsg, false) }
         guard case let .message(data) = apiMsg else {
@@ -4888,6 +4850,16 @@ class TLParser: NSObject {
         }
 
         let newMedia = stripForwards ? data.media.map { stripTTLMedia($0, messageId: data.id) } : data.media
+        var mediaChanged = false
+        if stripForwards, let oldM = data.media, let newM = newMedia {
+            switch (oldM, newM) {
+            case let (.messageMediaPhoto(o), .messageMediaPhoto(n)):
+                mediaChanged = (o.flags != n.flags) || (o.ttlSeconds != n.ttlSeconds)
+            case let (.messageMediaDocument(o), .messageMediaDocument(n)):
+                mediaChanged = (o.flags != n.flags) || (o.ttlSeconds != n.ttlSeconds)
+            default: break
+            }
+        }
         
         let isMediaDestructing = stripForwards && selfDestructingMessageIds.contains(data.id)
         let shouldStripFlags = isDestructing || isMediaDestructing
@@ -4901,14 +4873,11 @@ class TLParser: NSObject {
         }
 
         var newFlags = shouldStripFlags ? (data.flags & ~(1 << 25) & ~(1 << 5)) : data.flags
-        var newFlags2 = data.flags2
+        let newFlags2 = data.flags2
         
-        // Strip noforwards if requested
+        // Layer 236 message#7600b9d3: noforwards is flags.26. Never clear flags.14 (post) or flags2.
         if stripForwards {
-            // Bit 14 is standard, bit 26 is used in neutralizePayload
-            let mask: Int32 = ~( (1 << 14) | (1 << 26) )
-            newFlags &= mask
-            newFlags2 &= mask
+            newFlags &= ~(1 << 26)
         }
 
         let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 22)) != 0 || data.restrictionReason != nil)
@@ -4943,10 +4912,12 @@ class TLParser: NSObject {
             richMessage: data.richMessage
         ))
         
-        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntities?.count != data.entities?.count) || (newFlags2 != data.flags2) || shouldClearRestriction
+        let oldEntityCount = data.entities?.count ?? 0
+        let newEntityCount = newEntities?.count ?? 0
+        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntityCount != oldEntityCount) || (newFlags2 != data.flags2) || shouldClearRestriction || mediaChanged
         
         if shouldClearRestriction { recordActivity("restricted") }
-        if stripForwards && ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 {
+        if stripForwards && ((data.flags ^ newFlags) & (1 << 26)) != 0 {
             recordActivity("forward")
         }
         if shouldStripFlags && data.ttlPeriod != nil { recordActivity("ttlPeriod") }

@@ -2245,7 +2245,8 @@ void customLog2(NSString *format, ...) {
 }
 
 NSData *decompressGzip(const void *input, size_t inputLen) {
-    if (!input || inputLen < 2) return nil;
+    if (!input || inputLen < 2 || inputLen > UINT_MAX) return nil;
+    static const NSUInteger kMaxDecompressedBytes = 64 * 1024 * 1024;
 
     z_stream strm;
     memset(&strm, 0, sizeof(strm));
@@ -2254,20 +2255,36 @@ NSData *decompressGzip(const void *input, size_t inputLen) {
 
     if (inflateInit2(&strm, 47) != Z_OK) return nil;
 
-    NSMutableData *result = [NSMutableData dataWithCapacity:inputLen * 4];
+    NSUInteger initialCap = inputLen <= (kMaxDecompressedBytes / 4) ? inputLen * 4 : kMaxDecompressedBytes;
+    NSMutableData *result = [NSMutableData dataWithCapacity:initialCap];
     uint8_t buf[65536];
-    int ret;
+    int ret = Z_OK;
+    BOOL ok = NO;
     do {
+        uInt prevIn = strm.avail_in;
         strm.next_out  = buf;
         strm.avail_out = sizeof(buf);
         ret = inflate(&strm, Z_NO_FLUSH);
-        if (ret < 0 && ret != Z_BUF_ERROR) { inflateEnd(&strm); return nil; }
+        if (ret < 0 && ret != Z_BUF_ERROR) break;
         NSUInteger produced = sizeof(buf) - strm.avail_out;
-        if (produced > 0) [result appendBytes:buf length:produced];
-    } while (ret != Z_STREAM_END && strm.avail_in > 0);
+        if (produced > 0) {
+            if (result.length > kMaxDecompressedBytes - produced) break;
+            [result appendBytes:buf length:produced];
+        }
+        if (ret == Z_STREAM_END) {
+            ok = YES;
+            break;
+        }
+        if (ret == Z_BUF_ERROR && produced == 0 && strm.avail_in == prevIn) {
+            break;
+        }
+        if (produced == 0 && strm.avail_in == prevIn) {
+            break;
+        }
+    } while (strm.avail_in > 0);
 
     inflateEnd(&strm);
-    return (result.length > 0) ? result : nil;
+    return (ok && result.length > 0) ? result : nil;
 }
 
 // MARK: - Test Recorder ("Записать тест")
