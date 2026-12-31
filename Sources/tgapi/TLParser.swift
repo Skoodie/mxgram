@@ -600,9 +600,28 @@ class TLParser: NSObject {
         return fallback
     }
 
-    private static func mxSaveJSON(_ obj: Any, name: String) {
+    // MARK: - Async JSON persistence
+
+    private struct MxPendingJSONWrite {
+        let obj: Any
+        let generation: UInt64
+    }
+
+    // Single serial utility queue for every JSON/file write that used to run
+    // inside deletedQueue/editQueue/peerNameQueue barriers. Producers only
+    // enqueue an immutable COW snapshot; the newest generation per file wins
+    // (coalescing), and .atomic keeps the previous file valid on a crash.
+    private static let mxIOQueue = DispatchQueue(label: "com.mx.io.persist", qos: .utility)
+    private static let mxIOLock = NSLock()
+    private static var mxIOPending: [String: MxPendingJSONWrite] = [:]
+    private static var mxIOGeneration: [String: UInt64] = [:]
+    private static var mxIOWrittenGeneration: [String: UInt64] = [:]
+    private static var mxIOWorkerActive = false
+
+    @discardableResult
+    private static func mxWriteJSONNow(_ obj: Any, name: String) -> Bool {
         guard let url = mxDataDir?.appendingPathComponent(name),
-              JSONSerialization.isValidJSONObject(obj) else { return }
+              JSONSerialization.isValidJSONObject(obj) else { return false }
         let start = CFAbsoluteTimeGetCurrent()
         do {
             let data = try JSONSerialization.data(withJSONObject: obj, options: [])
@@ -613,9 +632,78 @@ class TLParser: NSObject {
             } else {
                 mxLog(logVerbose, catStorage, "JSON saved", durMs: dur, count: Int64(data.count))
             }
+            return true
         } catch let err as NSError {
             mxLog(logErr, catStorage, "Write failed", code: "E\(err.code)")
+            return false
         }
+    }
+
+    /// Synchronous write for one-time migrations outside any hot path.
+    private static func mxSaveJSON(_ obj: Any, name: String) {
+        _ = mxWriteJSONNow(obj, name: name)
+    }
+
+    /// Schedules a snapshot for writing off the caller's barrier. The caller
+    /// passes a COW value snapshot taken at the moment of mutation.
+    private static func mxScheduleJSONSave(_ obj: Any, name: String) {
+        mxIOLock.lock()
+        let generation = (mxIOGeneration[name] ?? 0) &+ 1
+        mxIOGeneration[name] = generation
+        mxIOPending[name] = MxPendingJSONWrite(obj: obj, generation: generation)
+        let startWorker = !mxIOWorkerActive
+        if startWorker { mxIOWorkerActive = true }
+        mxIOLock.unlock()
+        if startWorker {
+            mxIOQueue.async { mxDrainIOWrites() }
+        }
+    }
+
+    /// Schedules a file operation (e.g. removing a directory) after pending
+    /// JSON writes have been flushed on the same serial queue.
+    private static func mxScheduleIOBlock(_ block: @escaping () -> Void) {
+        mxIOQueue.async {
+            mxDrainIOWrites()
+            block()
+        }
+    }
+
+    private static func mxDrainIOWrites() {
+        while true {
+            mxIOLock.lock()
+            if mxIOPending.isEmpty {
+                mxIOWorkerActive = false
+                mxIOLock.unlock()
+                return
+            }
+            let batch = mxIOPending
+            mxIOPending.removeAll(keepingCapacity: true)
+            mxIOLock.unlock()
+            for (name, write) in batch {
+                mxIOLock.lock()
+                let written = mxIOWrittenGeneration[name] ?? 0
+                mxIOLock.unlock()
+                guard write.generation > written else { continue }
+                if mxWriteJSONNow(write.obj, name: name) {
+                    mxIOLock.lock()
+                    if write.generation > (mxIOWrittenGeneration[name] ?? 0) {
+                        mxIOWrittenGeneration[name] = write.generation
+                    }
+                    mxIOLock.unlock()
+                }
+            }
+        }
+    }
+
+    /// Flushes queued JSON writes before the app is suspended. Called from the
+    /// main app's UIApplicationDidEnterBackgroundNotification observer.
+    @objc static func flushPendingWrites() {
+        let semaphore = DispatchSemaphore(value: 0)
+        mxIOQueue.async {
+            mxDrainIOWrites()
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + 2.0)
     }
 
     private static let nseStatNotificationsReceived: Int32 = 0
@@ -825,15 +913,17 @@ class TLParser: NSObject {
         deletedQueue.async(flags: .barrier) {
             pendingPhotoPreviews.removeAll()
             pendingPhotoRefs.removeAll()
-            mxSaveJSON([String: [String: Any]](), name: "pending_photo_refs.json")
+            mxScheduleJSONSave([String: [String: Any]](), name: "pending_photo_refs.json")
             if let dir = photoPreviewsDir {
-                try? FileManager.default.removeItem(at: dir)
+                mxScheduleIOBlock {
+                    try? FileManager.default.removeItem(at: dir)
+                }
             }
             var changed = false
             for index in _deletedLogCache.indices {
                 if _deletedLogCache[index].removeValue(forKey: "photoPreview") != nil { changed = true }
             }
-            if changed { mxSaveJSON(_deletedLogCache, name: "deleted_log.json") }
+            if changed { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
         }
     }
 
@@ -889,10 +979,10 @@ class TLParser: NSObject {
         _snapshotPersistScheduled = true
         deletedQueue.asyncAfter(deadline: .now() + 3.0, flags: .barrier) {
             _snapshotPersistScheduled = false
-            mxSaveJSON(_msgTextSnapshots, name: "msg_snapshots_v2.json")
-            mxSaveJSON(_msgTextById, name: "msg_snapshots.json")
+            mxScheduleJSONSave(_msgTextSnapshots, name: "msg_snapshots_v2.json")
+            mxScheduleJSONSave(_msgTextById, name: "msg_snapshots.json")
             if groupAuthorsDirty {
-                mxSaveJSON(groupAuthors, name: "msg_authors.json")
+                mxScheduleJSONSave(groupAuthors, name: "msg_authors.json")
                 groupAuthorsDirty = false
             }
         }
@@ -913,7 +1003,7 @@ class TLParser: NSObject {
             } else {
                 arr.append(NSNumber(value: peer))
             }
-            UserDefaults.standard.set(arr, forKey: kSkipDeletedPeersKey)
+            mxIOQueue.async { UserDefaults.standard.set(arr, forKey: kSkipDeletedPeersKey) }
         }
     }
 
@@ -1125,7 +1215,7 @@ class TLParser: NSObject {
             let memPreview = pendingPhotoPreviews.removeValue(forKey: photoKey)
             let savedRef = pendingPhotoRefs.removeValue(forKey: photoKey)
             if savedRef != nil {
-                mxSaveJSON(pendingPhotoRefs, name: "pending_photo_refs.json")
+                mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
             }
             if UserDefaults.standard.bool(forKey: photoPreviewsKey) {
                 var preview: String?
@@ -1155,7 +1245,7 @@ class TLParser: NSObject {
                         upgraded["ts"] = exTs
                         upgraded["deletionTimestamp"] = exTs
                         _deletedLogCache[idx] = upgraded
-                        mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                        mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                         dupReason = "upgraded_pending"
                         return
                     }
@@ -1176,7 +1266,7 @@ class TLParser: NSObject {
                             upgraded["photoPreview"] = existing["photoPreview"]
                         }
                         _deletedLogCache[idx] = upgraded
-                        mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                        mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                         dupReason = "upgraded_pending"
                         return
                     }
@@ -1185,7 +1275,7 @@ class TLParser: NSObject {
             _deletedLogCache.insert(entry, at: 0)
             journalActivity[ownId, default: (0, 0)].deleted += 1
             if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
-            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             inserted = true
         }
         if inserted || dupReason == "upgraded_pending" {
@@ -1299,7 +1389,7 @@ class TLParser: NSObject {
                 item["status"] = "resolved"
                 item["pendingText"] = false
                 _deletedLogCache[idx] = item
-                mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                 if item["timestampSource"] as? String == "notification_delete" {
                     markerTime = (item["deletionTimestamp"] as? NSNumber)?.doubleValue
                 }
@@ -1394,7 +1484,7 @@ class TLParser: NSObject {
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
                 return acc != accountId
             }
-            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
             mxLog(logInfo, catAntiDelete, "Account-scoped journal cleared", count: Int64(_deletedLogCache.count))
         }
@@ -1471,8 +1561,8 @@ class TLParser: NSObject {
         let beforeEdited = _editedLogCache.count
         _deletedLogCache.removeAll(where: matches)
         _editedLogCache.removeAll(where: matches)
-        if beforeDeleted != _deletedLogCache.count { mxSaveJSON(_deletedLogCache, name: "deleted_log.json") }
-        if beforeEdited != _editedLogCache.count { mxSaveJSON(_editedLogCache, name: "edited_log.json") }
+        if beforeDeleted != _deletedLogCache.count { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
+        if beforeEdited != _editedLogCache.count { mxScheduleJSONSave(_editedLogCache, name: "edited_log.json") }
         return beforeDeleted != _deletedLogCache.count || beforeEdited != _editedLogCache.count
     }
 
@@ -1491,7 +1581,7 @@ class TLParser: NSObject {
                 let p = (entry["peer"] as? NSNumber)?.int64Value ?? 0
                 return !(acc == accountId && p == peer)
             }
-            mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
         }
         DispatchQueue.main.async {
@@ -1540,7 +1630,7 @@ class TLParser: NSObject {
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
                 return acc != accountId
             }
-            mxSaveJSON(_editedLogCache, name: "edited_log.json")
+            mxScheduleJSONSave(_editedLogCache, name: "edited_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
             mxLog(logInfo, catAntiEdit, "Account-scoped history cleared", count: Int64(_editedLogCache.count))
         }
@@ -1831,12 +1921,16 @@ class TLParser: NSObject {
             let beforeRefs = pendingPhotoRefs.count
             pendingPhotoRefs = pendingPhotoRefs.filter { !$0.key.hasPrefix(prefix) }
             if pendingPhotoRefs.count != beforeRefs {
-                mxSaveJSON(pendingPhotoRefs, name: "pending_photo_refs.json")
+                mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
             }
-            if let dir = photoPreviewsDir, let items = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+            if let dir = photoPreviewsDir {
                 let filePrefix = "\(userId)_"
-                for item in items where item.hasPrefix(filePrefix) {
-                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(item))
+                mxScheduleIOBlock {
+                    if let items = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+                        for item in items where item.hasPrefix(filePrefix) {
+                            try? FileManager.default.removeItem(at: dir.appendingPathComponent(item))
+                        }
+                    }
                 }
             }
             groupAuthorsDirty = true
@@ -2046,7 +2140,7 @@ class TLParser: NSObject {
                     }
                 }
                 if changed {
-                    mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+                    mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                     DispatchQueue.main.async {
                         NotificationCenter.default.post(name: NSNotification.Name("MxDeletedLogUpdated"), object: nil)
                     }
@@ -2688,8 +2782,14 @@ class TLParser: NSObject {
         }
     }
 
-    /// Writes both version history and companion last-edit dates atomically
-    /// under the editQueue barrier while keeping MxEditHistoryByPeer format unchanged.
+    // Accessed only on mxIOQueue.
+    private static var _editHistoryPersistPending: ([String: [String]], [String: NSNumber])?
+    private static var _editHistoryPersistInFlight = false
+
+    /// Builds both version history and companion last-edit dates under the
+    /// editQueue barrier, then hands the COW snapshots to mxIOQueue so the
+    /// UserDefaults writes never hold the barrier. Serial queue + coalescing
+    /// keep FIFO order; the newest snapshot always wins.
     private static func writeEditHistoryLocked() {
         var out = [String: [String]]()
         var outDates = [String: NSNumber]()
@@ -2701,8 +2801,17 @@ class TLParser: NSObject {
                 }
             }
         }
-        UserDefaults.standard.set(out, forKey: editUdKey)
-        UserDefaults.standard.set(outDates, forKey: editDateUdKey)
+        mxIOQueue.async {
+            _editHistoryPersistPending = (out, outDates)
+            if _editHistoryPersistInFlight { return }
+            _editHistoryPersistInFlight = true
+            while let pending = _editHistoryPersistPending {
+                _editHistoryPersistPending = nil
+                UserDefaults.standard.set(pending.0, forKey: editUdKey)
+                UserDefaults.standard.set(pending.1, forKey: editDateUdKey)
+            }
+            _editHistoryPersistInFlight = false
+        }
         mxLog(logDebug, catAntiEdit, "Edit history persisted", count: Int64(out.count))
     }
 
@@ -2817,7 +2926,7 @@ class TLParser: NSObject {
             _editedLogCache.insert(entry, at: 0)
             journalActivity[acc, default: (0, 0)].edited += 1
             if _editedLogCache.count > 200 { _editedLogCache = Array(_editedLogCache.prefix(200)) }
-            mxSaveJSON(_editedLogCache, name: "edited_log.json")
+            mxScheduleJSONSave(_editedLogCache, name: "edited_log.json")
             mxLog(logDebug, catAntiEdit, "Edit log updated", count: Int64(_editedLogCache.count))
         }
     }
@@ -2952,7 +3061,7 @@ class TLParser: NSObject {
                         pendingPhotoRefs.removeValue(forKey: old)
                     }
                 }
-                mxSaveJSON(pendingPhotoRefs, name: "pending_photo_refs.json")
+                mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
             }
         }
     }
@@ -4064,9 +4173,9 @@ class TLParser: NSObject {
             for (k, v) in _peerNames.prefix(500) {
                 out["\(k)"] = v
             }
-            mxSaveJSON(out, name: "peer_names.json")
+            mxScheduleJSONSave(out, name: "peer_names.json")
             if avatarsDirty {
-                mxSaveJSON(peerAvatars, name: "peer_avatars.json")
+                mxScheduleJSONSave(peerAvatars, name: "peer_avatars.json")
                 avatarsDirty = false
             }
         }

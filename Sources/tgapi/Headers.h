@@ -7,6 +7,7 @@
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios;
 + (void)addDeletedId:(int32_t)msgId peer:(int64_t)peer;
 + (void)loadPersistedIds;
++ (void)flushPendingWrites;
 + (void)importBackgroundNotificationCache;
 + (NSNumber *)getMessageId:(id)item;
 + (NSNumber *)getCurrentUserId;

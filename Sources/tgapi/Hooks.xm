@@ -806,6 +806,14 @@ static NSData *mxDecompressIfGzip(NSData *data) {
               usingBlock:^(NSNotification *note) {
                 [TLParser importBackgroundNotificationCache];
               }];
+  // Flush queued JSON writes before iOS suspends the process.
+  [[NSNotificationCenter defaultCenter]
+      addObserverForName:UIApplicationDidEnterBackgroundNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                [TLParser flushPendingWrites];
+              }];
   %init(MainAppHooks);
   MxDebugLogSetModuleStatus("Hooks", YES, "MainAppHooks initialized");
   MX_LOG_INFO(MxLogCatCore, "Mx initialized");
