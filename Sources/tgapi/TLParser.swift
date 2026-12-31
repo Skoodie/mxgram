@@ -2344,6 +2344,11 @@ class TLParser: NSObject {
         }
     }
 
+    private static func mxTraceProbeToken(_ fields: [String: Any], _ key: String, _ fallback: String) -> String {
+        if let s = fields[key] as? String, !s.isEmpty, s.count <= 48 { return s }
+        return fallback
+    }
+
     private static func importNSEProbeEntries(from dir: URL) {
         let probeURL = dir.appendingPathComponent("nse_probe.json")
         guard FileManager.default.fileExists(atPath: probeURL.path) else { return }
@@ -2400,24 +2405,20 @@ class TLParser: NSObject {
                 op = "nse_unknown"
                 extraOp = ""
             }
-            func token(_ key: String, _ fallback: String) -> String {
-                if let s = fields[key] as? String, !s.isEmpty, s.count <= 48 { return s }
-                return fallback
-            }
             mxTraceNSEProbe(op: op,
                             phase: phase,
-                            locKey: token("loc_key", "absent"),
-                            msgId: token("msg_id", "absent"),
-                            accountId: token("account_id", "absent"),
-                            peerId: token("peer_id", "absent"),
-                            messagesField: token("messages", "absent"),
-                            payload: token("payload", "none"),
-                            body: token("body", "empty"),
-                            accountMap: token("account_map", "unknown"),
-                            accountNs: token("account_ns", "unknown"),
-                            policy: token("policy", "unknown"),
-                            deleteType: token("delete_type", "none"),
-                            ids: token("ids", "absent"),
+                            locKey: mxTraceProbeToken(fields, "loc_key", "absent"),
+                            msgId: mxTraceProbeToken(fields, "msg_id", "absent"),
+                            accountId: mxTraceProbeToken(fields, "account_id", "absent"),
+                            peerId: mxTraceProbeToken(fields, "peer_id", "absent"),
+                            messagesField: mxTraceProbeToken(fields, "messages", "absent"),
+                            payload: mxTraceProbeToken(fields, "payload", "none"),
+                            body: mxTraceProbeToken(fields, "body", "empty"),
+                            accountMap: mxTraceProbeToken(fields, "account_map", "unknown"),
+                            accountNs: mxTraceProbeToken(fields, "account_ns", "unknown"),
+                            policy: mxTraceProbeToken(fields, "policy", "unknown"),
+                            deleteType: mxTraceProbeToken(fields, "delete_type", "none"),
+                            ids: mxTraceProbeToken(fields, "ids", "absent"),
                             extraOp: extraOp)
         }
     }

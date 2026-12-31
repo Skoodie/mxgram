@@ -60,10 +60,14 @@ open chat/journal, export one report.
   delete type. Values and push bytes are never stored.
 - `last_preview`, `last_journal`, `last_chat` (node visible/offscreen/absent,
   marker shown/absent, journal present/absent).
-- `postbox=unchecked`: the current `.dylib` cannot read Postbox reliably. The
-  minimal Swiftgram diagnostic point is `Postbox.deleteMessagesWithGlobalIds`
-  (requested/mapped/present counts before deletion) and
-  `UpdateInterpreter.applyDeleteMessages` (update message count).
+- `postbox=unchecked` (не проверено): the current `.dylib` cannot read Postbox
+  reliably. The minimal Swiftgram diagnostic point is
+  `submodules/Postbox/Sources/Postbox.swift` `deleteMessagesWithGlobalIds`
+  (log requested/mapped counts and `messageIdsForGlobalIds` before deletion)
+  and `submodules/TelegramCore/Sources/State/Sync/UpdateInterpreter+Messages.swift`
+  `applyDeleteMessages` (log update message count and whether each id maps to a
+  stored message). For a read-only presence check, expose `hasMessage(id)` or a
+  debug count from `Postbox`/`MessageHistoryTable` and call it from the trace.
 - Timeline with timestamps for every event, including `nse_event` outcomes from
   the existing NSE diagnostic stream and unbound `nse_*` probes (opaque pushes
   without IDs cannot be assigned to A or B by NSE alone).
@@ -114,4 +118,7 @@ python -B -m unittest discover -s tests -p "test_*.py" -v
 
 `test_mx71_cold_delete_trace.py` has static source checks, Python model tests
 (clearly marked MODEL ONLY, because Windows has no Swift/ObjC toolchain) and
-helper command/state tests with mocked Telegram callbacks.
+helper command/state tests with mocked Telegram callbacks. The existing
+`tests/test_mx58_batch_owner.py` additionally executes the production Swift
+owner resolver on macOS/Codemagic (skipped on Windows); the Codemagic workflow
+runs it before building `Mx.dylib`.

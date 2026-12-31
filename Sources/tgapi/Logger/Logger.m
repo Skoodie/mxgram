@@ -2962,7 +2962,7 @@ NSString *MxTestRecorderBuildReport(void) {
     }
     if (scenario == MxTestScenarioColdDelete || roleToOp.count > 0) {
         [r appendString:@"\n--- A/B Summary ---\n"];
-        [r appendString:@"Postbox=unchecked: текущий .dylib не читает Postbox; минимальная точка — Swiftgram Postbox.deleteMessagesWithGlobalIds и UpdateInterpreter.applyDeleteMessages.\n"];
+        [r appendString:@"Postbox=unchecked (не проверено): текущий .dylib не читает Postbox; минимальная точка — submodules/Postbox/Sources/Postbox.swift deleteMessagesWithGlobalIds и submodules/TelegramCore/Sources/State/Sync/UpdateInterpreter+Messages.swift applyDeleteMessages.\n"];
         NSArray<NSString *> *roleOrder = @[@"A", @"B", @"C", @"D", @"X"];
         NSUInteger mappedOps = 0;
         for (NSString *role in roleOrder) {

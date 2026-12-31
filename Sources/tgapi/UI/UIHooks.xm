@@ -2610,23 +2610,25 @@ static void mxTraceChatRecord(int64_t account, int64_t peer, int32_t msgId,
 }
 
 static void mxTraceChatStateForChat(int64_t account, int64_t peer, NSArray *items) {
-    if (!MxTestRecorderIsActive() || account <= 0 || peer == 0 || !items.count || !activeMessageNodes) return;
+    if (!MxTestRecorderIsActive() || account <= 0 || peer == 0 || !items.count) return;
     for (NSDictionary *item in items) {
         int32_t msgId = [item[@"id"] intValue];
         if (msgId <= 0) continue;
         BOOL found = NO, visible = NO, marker = NO;
-        @synchronized(activeMessageNodes) {
-            for (ASDisplayNode *node in activeMessageNodes) {
-                NSNumber *mid = [TLParser getMessageIdFromNode:node];
-                NSNumber *mp = [TLParser getMessagePeerKeyFromNode:node];
-                if (mid.intValue != msgId || mp.longLongValue != peer) continue;
-                found = YES;
-                UIView *v = node.view;
-                if (v && v.window && !v.hidden && !v.window.hidden) visible = YES;
-                for (UIView *sub in v.subviews) {
-                    if (sub.tag == 8898 && !sub.hidden) { marker = YES; break; }
+        if (activeMessageNodes) {
+            @synchronized(activeMessageNodes) {
+                for (ASDisplayNode *node in activeMessageNodes) {
+                    NSNumber *mid = [TLParser getMessageIdFromNode:node];
+                    NSNumber *mp = [TLParser getMessagePeerKeyFromNode:node];
+                    if (mid.intValue != msgId || mp.longLongValue != peer) continue;
+                    found = YES;
+                    UIView *v = node.view;
+                    if (v && v.window && !v.hidden && !v.window.hidden) visible = YES;
+                    for (UIView *sub in v.subviews) {
+                        if (sub.tag == 8898 && !sub.hidden) { marker = YES; break; }
+                    }
+                    if (visible && marker) break;
                 }
-                if (visible && marker) break;
             }
         }
         NSString *nodeState = !found ? @"absent" : (visible ? @"visible" : @"offscreen");
