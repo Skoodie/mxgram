@@ -30,7 +30,9 @@ class GhostPanelTests(unittest.TestCase):
         media = parser.split("private static func stripTTLMedia(", 1)[1].split("default:", 1)[0]
         for kind in ("photo", "document"):
             branch = media.split(f'diagTTLMedia("{kind}"', 1)[1].split("return .messageMedia", 1)[0]
-            self.assertLess(branch.index("if data.ttlSeconds != nil"), branch.index(f'recordActivity("{kind}")'))
+            guard = "guard data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 else { return (media, false) }"
+            self.assertIn(guard, branch)
+            self.assertLess(branch.index(guard), branch.index(f'recordActivity("{kind}")'))
         self.assertIn("mxScreenshotNotificationsSuppressed()", host)
         self.assertIn("mxReadExceptionsAllowed()", host)
 

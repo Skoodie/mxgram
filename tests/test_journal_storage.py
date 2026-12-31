@@ -69,7 +69,7 @@ class JournalStorageTests(unittest.TestCase):
         self.assertIn('MxChatProtectionModeSelected', protection)
         hooks = (root / "UI/UIHooks.xm").read_text(encoding="utf-8")
         chat = hooks.split("static void mxUpdateChatDeletedPill(", 1)[1]
-        self.assertLess(chat.index("mxUpdateChatShield("), chat.index("if (!enabled || !mxBoolDefaultTrue(kShowDeletedPill))"))
+        self.assertLess(chat.index("mxUpdateChatShield("), chat.index("if (!enabled || !showPill)"))
         self.assertIn("presentForPeer:self.peerId fromController:self.hostVC", hooks)
         self.assertIn('addObserverForName:@"MxProtectionPolicyDidChange"', hooks)
         self.assertIn('stringByReplacingOccurrencesOfString:@"&ndsp;"', protection)

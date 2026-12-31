@@ -44,7 +44,7 @@ class SelfDestructSourceInvariants(unittest.TestCase):
         # No artificial size cap was introduced.
         idx = self.src.find("selfDestructIdsByAccount")
         block = self.src[idx:idx + 3500]
-        for bad in ("count > ", "removeFirst", "maxSelfDestruct"):
+        for bad in (".count > ", "removeFirst", "maxSelfDestruct"):
             self.assertNotIn(bad, block)
 
 

@@ -45,7 +45,12 @@ class Stage9Invariants(unittest.TestCase):
         self.assertNotIn("id accountCtx = mxContextForService(self);", body)
         self.assertIn("mxWrapReplyRequest(request, mxContextForService(self), self)", body)
         self.assertIn("handleMessageReadReceipt(request, request.payload, mxContextForService(self), self)", body)
-        self.assertIn("static Ivar ctxIvar = NULL;", s)
+        # Per-class ivar cache must not reuse one class's offset for another.
+        ctx = s[s.index("static id mxContextForService(id service)"):s.index("%hook MTRequestMessageService")]
+        self.assertIn("CFMutableDictionaryRef ivarCache", ctx)
+        self.assertIn("CFDictionaryGetValueIfPresent(ivarCache", ctx)
+        self.assertIn("class_getInstanceVariable(cls, \"_context\")", ctx)
+        self.assertNotIn("static Ivar ctxIvar = NULL;", s)
 
     def test_flags2_mask_removed(self):
         s = TLPARSER.read_text(encoding="utf-8")

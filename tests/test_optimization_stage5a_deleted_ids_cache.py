@@ -35,11 +35,14 @@ class DeletedIdsLockInvariants(unittest.TestCase):
         self.assertIn("deletedIdsLock.lock()", body)
         self.assertNotIn("deletedQueue", body)
         self.assertNotIn("UserDefaults.standard.set", body)
-        self.assertIn("scheduleDeletedIdsPersist(snapshot)", body)
+        self.assertIn("_deletedIdsGeneration &+= 1", body)
+        self.assertIn("scheduleDeletedIdsPersist(snapshot, generation: generation)", body)
         sched = fn_body(self.src, "private static func scheduleDeletedIdsPersist(", "private static var isRu: Bool")
         self.assertIn("deletedIdsPersistQueue.async", sched)
         self.assertIn("while let pending = _deletedIdsPersistPending", sched)
         self.assertIn("_deletedIdsPersistInFlight", sched)
+        self.assertIn("pending.generation > generation", sched)
+        self.assertIn("_deletedIdsPersistWrittenGeneration", sched)
 
     def test_load_uses_dedicated_queue_and_unions(self):
         body = fn_body(self.src, "@objc static func loadPersistedIds()", "// MARK: - Background Notification Cache Import")
