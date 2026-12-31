@@ -54,7 +54,10 @@ class JournalStorageTests(unittest.TestCase):
         self.assertIn("FileManager.default.removeItem(at: dir)", parser)
         self.assertIn('BOOL isFileRef = [encoded hasPrefix:@"file:"];', design)
         self.assertIn('[name containsString:@".."]', design)
-        self.assertIn("kCGImageSourceThumbnailMaxPixelSize: @512", design)
+        self.assertIn("mxDecodeThumbnail(encoded, 512)", design)
+        self.assertIn("mxDecodeThumbnail(encoded, 128)", design)
+        self.assertIn("telegram-peer-photo-size-", parser)
+        self.assertIn("postbox:", parser)
 
     def test_chat_has_one_summary_row_and_stable_feature_switches(self):
         protection = (root / "UI/MxMessageProtectionViewController.m").read_text(encoding="utf-8")

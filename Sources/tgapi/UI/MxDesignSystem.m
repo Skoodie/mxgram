@@ -10,10 +10,11 @@ static NSString *mxPhotoPreviewsDir(void) {
     return [[appSup stringByAppendingPathComponent:@"mx_data"] stringByAppendingPathComponent:@"photo_previews"];
 }
 
-UIImage *mxJournalThumbnail(NSString *encoded) {
+static UIImage *mxDecodeThumbnail(NSString *encoded, NSInteger maxPixelSize) {
     if (![encoded isKindOfClass:NSString.class] || !encoded.length) return nil;
     BOOL isFileRef = [encoded hasPrefix:@"file:"];
-    if (!isFileRef && encoded.length > 131072) return nil;
+    BOOL isPostboxRef = [encoded hasPrefix:@"postbox:"];
+    if (!isFileRef && !isPostboxRef && encoded.length > 131072) return nil;
     static NSCache<NSString *, UIImage *> *cache;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -21,10 +22,17 @@ UIImage *mxJournalThumbnail(NSString *encoded) {
         cache.countLimit = 96;
         cache.totalCostLimit = 12 * 1024 * 1024;
     });
-    UIImage *cached = [cache objectForKey:encoded];
+    NSString *cacheKey = maxPixelSize <= 128 ? [@"av:" stringByAppendingString:encoded] : encoded;
+    UIImage *cached = [cache objectForKey:cacheKey];
     if (cached) return cached;
     CGImageSourceRef source = NULL;
-    if (isFileRef) {
+    if (isPostboxRef) {
+        NSString *path = [encoded substringFromIndex:8];
+        if (!path.length || path.length > 512 || ![path containsString:@"/postbox/media/"] || [path containsString:@".."]) {
+            return nil;
+        }
+        source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    } else if (isFileRef) {
         NSString *name = [encoded substringFromIndex:5];
         if (!name.length || name.length > 160 || [name containsString:@"/"] || [name containsString:@"\\"] || [name containsString:@".."]) {
             return nil;
@@ -42,20 +50,24 @@ UIImage *mxJournalThumbnail(NSString *encoded) {
     if (!source) return nil;
     NSDictionary *options = @{
         (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @512,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(maxPixelSize > 0 ? maxPixelSize : 512),
         (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES
     };
     CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
     CFRelease(source);
     if (!image) return nil;
     UIImage *result = [UIImage imageWithCGImage:image];
-    [cache setObject:result forKey:encoded cost:CGImageGetBytesPerRow(image) * CGImageGetHeight(image)];
+    [cache setObject:result forKey:cacheKey cost:CGImageGetBytesPerRow(image) * CGImageGetHeight(image)];
     CGImageRelease(image);
     return result;
 }
 
+UIImage *mxJournalThumbnail(NSString *encoded) {
+    return mxDecodeThumbnail(encoded, 512);
+}
+
 UIImage *mxJournalAvatar(NSString *encoded, NSString *name, int64_t peer) {
-    UIImage *image = mxJournalThumbnail(encoded);
+    UIImage *image = mxDecodeThumbnail(encoded, 128);
     if (image) return image;
     NSArray *colors = @[UIColor.systemBlueColor, UIColor.systemIndigoColor, UIColor.systemTealColor,
                         UIColor.systemPurpleColor, UIColor.systemOrangeColor, UIColor.systemGreenColor];

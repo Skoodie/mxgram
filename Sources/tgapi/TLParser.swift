@@ -4110,15 +4110,59 @@ class TLParser: NSObject {
     private static var _peerNamesPersistScheduled = false
     private static var peerAvatars = mxLoadJSON("peer_avatars.json", udKey: "", as: [String: [String: String]].self, fallback: [:])
     private static var avatarsDirty = false
+    private static var avatarPostboxPathCache = [String: String]()
+
+    private static func resolvePostboxAvatarPath(accountId: Int64, photoId: Int64, dcId: Int32) -> String? {
+        guard accountId > 0, photoId != 0, dcId > 0 else { return nil }
+        let cacheKey = "\(accountId):\(photoId):\(dcId)"
+        if let cached = peerNameQueue.sync(execute: { avatarPostboxPathCache[cacheKey] }) {
+            return cached.isEmpty ? nil : cached
+        }
+        let fm = FileManager.default
+        let maxBytes = 4 * 1024 * 1024
+        let candidates = [
+            "telegram-peer-photo-size-\(dcId)-\(photoId)-0-0-0", // small avatar (preferred)
+            "telegram-peer-photo-size-\(dcId)-\(photoId)-1-0-0", // full avatar fallback
+        ]
+        var found: String?
+        for mediaDir in postboxMediaDirs(forAccountId: accountId) {
+            let basePath = mediaDir.standardizedFileURL.path + "/"
+            for fname in candidates {
+                let candidate = mediaDir.appendingPathComponent(fname)
+                let stdPath = candidate.standardizedFileURL.path
+                guard stdPath.hasPrefix(basePath),
+                      let attrs = try? fm.attributesOfItem(atPath: stdPath),
+                      let fsize = (attrs[.size] as? NSNumber)?.intValue,
+                      fsize > 32, fsize <= maxBytes,
+                      (attrs[.type] as? FileAttributeType) == .typeRegular else { continue }
+                found = stdPath
+                break
+            }
+            if found != nil { break }
+        }
+        peerNameQueue.async(flags: .barrier) {
+            if avatarPostboxPathCache.count > 500 { avatarPostboxPathCache.removeAll() }
+            avatarPostboxPathCache[cacheKey] = found ?? ""
+        }
+        return found
+    }
 
     @objc static func cachedAvatar(forId id: Int64, accountId: Int64) -> String? {
         guard accountId > 0, id != 0 else { return nil }
-        return peerNameQueue.sync { peerAvatars["\(accountId):\(id)"]?["preview"] }
+        let info = peerNameQueue.sync { peerAvatars["\(accountId):\(id)"] }
+        guard let info = info else { return nil }
+        if let photoIdStr = info["id"], let photoId = Int64(photoIdStr), photoId != 0,
+           let dcStr = info["dc"], let dcId = Int32(dcStr), dcId > 0,
+           let path = resolvePostboxAvatarPath(accountId: accountId, photoId: photoId, dcId: dcId) {
+            return "postbox:\(path)"
+        }
+        return info["preview"]
     }
 
-    private static func updateAvatar(_ batch: inout [Int64: [String: String]], peer: Int64, photoId: Int64, thumbnail: Buffer?) {
+    private static func updateAvatar(_ batch: inout [Int64: [String: String]], peer: Int64, photoId: Int64, dcId: Int32 = 0, thumbnail: Buffer?) {
         guard peer != 0 else { return }
         var info = ["id": String(photoId)]
+        if dcId > 0 { info["dc"] = String(dcId) }
         if let preview = tinyPreview(thumbnail) { info["preview"] = preview }
         batch[peer] = info
     }
@@ -4212,7 +4256,7 @@ class TLParser: NSObject {
                     }
                 }
                 if case let .chatPhoto(photoData) = data.photo {
-                    updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                    updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: photoData.photoId, dcId: photoData.dcId, thumbnail: photoData.strippedThumb)
                 } else {
                     updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: 0, thumbnail: nil)
                 }
@@ -4226,7 +4270,7 @@ class TLParser: NSObject {
                 var info = [String: String]()
                 if !data.title.isEmpty { info["name"] = data.title }
                 if case let .chatPhoto(photoData) = data.photo {
-                    updateAvatar(&avatars, peer: -data.id, photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                    updateAvatar(&avatars, peer: -data.id, photoId: photoData.photoId, dcId: photoData.dcId, thumbnail: photoData.strippedThumb)
                 } else {
                     updateAvatar(&avatars, peer: -data.id, photoId: 0, thumbnail: nil)
                 }
@@ -4267,7 +4311,7 @@ class TLParser: NSObject {
                 }
             }
             if case let .userProfilePhoto(photoData)? = data.photo, (data.flags & (1 << 20)) == 0 {
-                updateAvatar(&avatars, peer: data.id, photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                updateAvatar(&avatars, peer: data.id, photoId: photoData.photoId, dcId: photoData.dcId, thumbnail: photoData.strippedThumb)
             } else if case .userProfilePhotoEmpty? = data.photo, (data.flags & (1 << 20)) == 0 {
                 updateAvatar(&avatars, peer: data.id, photoId: 0, thumbnail: nil)
             }
