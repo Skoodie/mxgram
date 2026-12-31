@@ -27,9 +27,16 @@
 - Компиляция Swift (Theos/Codemagic) и iPhone-проверка — **не выполнялись** (недоступны в окружении).
 - Откат: `git revert <commit Stage 1>`.
 
-## Stage 2 — P0-4 main-thread `MxMessageEditedRealtime` (ожидает)
+## Stage 2 — P0-4 main-thread `MxMessageEditedRealtime` (выполнено)
 
-## Stage 3 — P0-3 `selfDestructingMessageIds` lock + lifecycle (ожидает)
+- Изменён `Sources/tgapi/TLParser.swift`: публикация `MxMessageEditedRealtime` обёрнута в `DispatchQueue.main.async`.
+- Изменён `Sources/tgapi/UI/UIHooks.xm`: в начале `handleMessagesChanged:` добавлен guard `!NSThread.isMainThread` → `dispatch_async(main)`.
+- Добавлен тест `tests/test_optimization_stage2_main_thread.py`.
+- Тесты: `Ran 204 tests in 0.595s — OK (skipped=1)`.
+- Компиляция и Main Thread Checker на iPhone — **не выполнялись**.
+- Откат: `git revert <commit Stage 2>`.
+
+## Stage 3 — P0-3 `selfDestructingMessageIds` lock + lifecycle (в работе)
 
 ## Непроведённые проверки (накопленно)
 

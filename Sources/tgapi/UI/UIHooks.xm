@@ -2679,6 +2679,15 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     [self handleMessagesChanged:note];
 }
 - (void)handleMessagesChanged:(NSNotification *)note {
+    // MxMessageDeletedRealtime / MxMessageEditedRealtime may arrive from the
+    // network parsing thread; this handler touches ASDisplayNode/UIView and must
+    // run on the main thread.
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleMessagesChanged:note];
+        });
+        return;
+    }
     BOOL resume = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
     NSArray *deletedIds = note.userInfo[@"ids"];
     if (!resume && !deletedIds.count) return;

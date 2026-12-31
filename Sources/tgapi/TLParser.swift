@@ -3037,11 +3037,15 @@ class TLParser: NSObject {
         mxLog(logInfo, catAntiEdit, "Version saved", count: Int64(savedCount))
 
         // Only nudge the UI when a new version was actually persisted.
-        NotificationCenter.default.post(
-            name: NSNotification.Name("MxMessageEditedRealtime"),
-            object: nil,
-            userInfo: ["ids": [NSNumber(value: data.id)]]
-        )
+        // This method runs on the network parsing thread; UI observers touch
+        // ASDisplayNode/UIView, so the notification must be delivered on main.
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: NSNotification.Name("MxMessageEditedRealtime"),
+                object: nil,
+                userInfo: ["ids": [NSNumber(value: data.id)]]
+            )
+        }
     }
 
     /// Applied to every batch of loaded messages. Records only; the batch is
