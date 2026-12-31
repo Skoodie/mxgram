@@ -68,7 +68,7 @@ class TestMx45(unittest.TestCase):
         tl = TLPARSER.read_text(encoding="utf-8")
         self.assertIn("+ (void)inspectAndRegisterAccountContext:(id)host;", hh)
         self.assertIn("1047706137", hk)  # auth.logOut
-        self.assertIn("clearAccountMappingForUserId:", hk)
+        self.assertIn("handleLogoutForNetworkContext:", hk)
         self.assertIn("[TLParser inspectAndRegisterAccountContext:self]", ui)
         self.assertNotIn("mxUpdateChatInlineDeletedStrip", ui)
         self.assertNotIn("MxNSEStatLocalMessagesRendered", ui)

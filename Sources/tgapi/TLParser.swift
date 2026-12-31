@@ -343,7 +343,8 @@ class TLParser: NSObject {
             pendingDeletionLock.unlock()
 
             let mappedDistinctCount = accountMapQueue.sync { Set(_accountRecordToUserId.values).count }
-            let knownCount = max(MxProtectionKnownAccountIds().count, mappedDistinctCount)
+            let liveCount = liveAccountIdsOnDisk()?.count
+            let knownCount = liveCount ?? max(MxProtectionKnownAccountIds().count, mappedDistinctCount)
             let now = Date().timeIntervalSince1970
             var doneSeqs = Set<UInt64>()
             var toRecord: [(item: PendingDeletionItem, owner: Int64, peer: Int64)] = []
@@ -622,6 +623,27 @@ class TLParser: NSObject {
             if fallbackAcc > 0, fallbackAcc != primaryAcc, let entry = cloudSnapshotLocked(fallbackAcc, id),
                let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
                 resolved = p
+                return
+            }
+            let targetAcc = primaryAcc > 0 ? primaryAcc : fallbackAcc
+            guard targetAcc > 0 else { return }
+            for (key, _) in _msgTextSnapshots {
+                let parts = key.split(separator: ":")
+                guard parts.count == 3,
+                      Int64(parts[0]) == targetAcc,
+                      Int32(parts[2]) == id,
+                      let p = Int64(parts[1]), p != 0 else { continue }
+                resolved = p
+                return
+            }
+            for entry in _deletedLogCache {
+                let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
+                let eid = (entry["id"] as? NSNumber)?.int32Value ?? 0
+                if acc == targetAcc, eid == id,
+                   let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                    resolved = p
+                    return
+                }
             }
         }
         return resolved
@@ -650,14 +672,19 @@ class TLParser: NSObject {
                                       hookOut: String,
                                       modified: Bool,
                                       didParse: Bool) {
-        guard let op = mxTraceOp(accountId: accountId, peer: peer, id: id) else { return }
-        op.withCString { opC in
-            source.withCString { sC in
-                container.withCString { cC in
-                    owner.withCString { oC in
-                        policy.withCString { pC in
-                            hookOut.withCString { hC in
-                                MxTestRecorderTraceDelete(opC, sC, cC, oC, pC, hC, modified ? 1 : 0, didParse ? 1 : 0)
+        guard MxTestRecorderIsActive() else { return }
+        let op = mxTraceOp(accountId: accountId, peer: peer, id: id)
+        source.withCString { sC in
+            container.withCString { cC in
+                owner.withCString { oC in
+                    policy.withCString { pC in
+                        hookOut.withCString { hC in
+                            if let op = op, !op.isEmpty {
+                                op.withCString { opC in
+                                    MxTestRecorderTraceDelete(opC, sC, cC, oC, pC, hC, modified ? 1 : 0, didParse ? 1 : 0)
+                                }
+                            } else {
+                                MxTestRecorderTraceDelete(nil, sC, cC, oC, pC, hC, modified ? 1 : 0, didParse ? 1 : 0)
                             }
                         }
                     }
@@ -2117,6 +2144,29 @@ class TLParser: NSObject {
     // MARK: - Per-account response context gate
 
     private static let responseAccountGateKey = "MxTLParserResponseAccountAllowed"
+    private static let currentNetworkContextKey = "MxTLParserCurrentNetworkContext"
+    private static let networkContextLock = NSLock()
+    private static let networkContextToUserId = NSMapTable<AnyObject, NSNumber>.weakToStrongObjects()
+
+    private static func registerNetworkContext(_ networkContext: Any?, userId: Int64) {
+        guard let networkContext = networkContext, userId > 0 else { return }
+        let key = networkContext as AnyObject
+        networkContextLock.lock()
+        networkContextToUserId.setObject(NSNumber(value: userId), forKey: key)
+        networkContextLock.unlock()
+    }
+
+    @objc static func accountIdForNetworkContext(_ networkContext: Any?) -> Int64 {
+        guard let networkContext = networkContext else { return 0 }
+        let key = networkContext as AnyObject
+        networkContextLock.lock()
+        defer { networkContextLock.unlock() }
+        return networkContextToUserId.object(forKey: key)?.int64Value ?? 0
+    }
+
+    private static func currentParsingNetworkContext() -> Any? {
+        Thread.current.threadDictionary[currentNetworkContextKey]
+    }
 
     /// Resolves the MTContext of the currently visible AccountContext so a
     /// response arriving on another account's MTProto can be told apart from
@@ -2153,6 +2203,11 @@ class TLParser: NSObject {
         if isForeignResponseContext(networkContext) {
             dict[responseAccountGateKey] = NSNumber(value: false)
         }
+        if let networkContext = networkContext {
+            dict[currentNetworkContextKey] = networkContext
+        } else {
+            dict.removeObject(forKey: currentNetworkContextKey)
+        }
         return prev
     }
 
@@ -2163,6 +2218,7 @@ class TLParser: NSObject {
         } else {
             dict.removeObject(forKey: responseAccountGateKey)
         }
+        dict.removeObject(forKey: currentNetworkContextKey)
     }
 
     private static func responseAccountContextAllowed() -> Bool {
@@ -2272,6 +2328,9 @@ class TLParser: NSObject {
         let userId = userIdNum.int64Value
         MxDebugLogRecordNSEStat(nseStatAccountUserIdResolved, 1)
         mxLog(logDebug, catNSE, "User ID extraction succeeded")
+        if let netCtx = findActiveNetworkContext(in: ctx, depth: 0) {
+            registerNetworkContext(netCtx, userId: userId)
+        }
 
         let prevOwn = confirmedActiveAccountId()
         if prevOwn != userId {
@@ -2377,6 +2436,106 @@ class TLParser: NSObject {
         }
         if confirmedActiveAccountId() == userId {
             invalidateConfirmedActiveAccount(reason: "account_removed")
+        }
+    }
+
+    // MARK: - Live account reconciliation (logout / cold start)
+
+    private static func telegramDataRoots() -> [URL] {
+        let fm = FileManager.default
+        var roots = [URL]()
+        let bundleId = Bundle.main.bundleIdentifier ?? "app.swiftgram.ios"
+        if let grp = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)") {
+            roots.append(grp)
+        }
+        if let appSup = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            roots.append(appSup)
+        }
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            roots.append(docs)
+        }
+        return roots
+    }
+
+    /// Returns record IDs for which a real `telegram-data/account-<id>` directory
+    /// exists on disk. Returns nil when no telegram-data directory is visible at
+    /// all, so callers can fall back to the historical registry instead of
+    /// treating every account as logged out.
+    private static func existingAccountRecordIdsOnDisk() -> Set<Int64>? {
+        let fm = FileManager.default
+        var foundTelegramData = false
+        var ids = Set<Int64>()
+        for root in telegramDataRoots() {
+            let tgData = root.appendingPathComponent("telegram-data", isDirectory: true)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: tgData.path, isDirectory: &isDir), isDir.boolValue else { continue }
+            foundTelegramData = true
+            guard let names = try? fm.contentsOfDirectory(atPath: tgData.path) else { continue }
+            for name in names where name.hasPrefix("account-") {
+                let suffix = String(name.dropFirst("account-".count))
+                if let signed = Int64(suffix) {
+                    ids.insert(signed)
+                } else if let unsigned = UInt64(suffix) {
+                    ids.insert(Int64(bitPattern: unsigned))
+                }
+            }
+        }
+        return foundTelegramData ? ids : nil
+    }
+
+    /// Only accounts whose on-disk account directory still exists count as live.
+    /// Falls back to nil when directories or mappings are not observable.
+    private static func liveAccountIdsOnDisk() -> Set<Int64>? {
+        guard let existing = existingAccountRecordIdsOnDisk() else { return nil }
+        var live = Set<Int64>()
+        accountMapQueue.sync {
+            for (recId, uid) in _accountRecordToUserId where uid > 0 && existing.contains(recId) {
+                live.insert(uid)
+            }
+        }
+        return live.isEmpty ? nil : live
+    }
+
+    @objc static func reconcileLiveAccountsFromDisk() {
+        // Only reconcile when at least one live account directory is visible;
+        // an empty/missing telegram-data root must never wipe every mapping.
+        guard let existing = existingAccountRecordIdsOnDisk(), !existing.isEmpty else { return }
+        var removedUserIds = Set<Int64>()
+        accountMapQueue.sync {
+            let stale = _accountRecordToUserId.filter { !existing.contains($0.key) }
+            if stale.isEmpty { return }
+            for (recId, uid) in stale {
+                _accountRecordToUserId.removeValue(forKey: recId)
+                if uid > 0 { removedUserIds.insert(uid) }
+            }
+            persistAccountMappingLocked()
+            clearPostboxMediaDirsCacheLocked()
+        }
+        guard !removedUserIds.isEmpty else { return }
+        for uid in removedUserIds {
+            MxProtectionRemoveKnownAccountId(uid)
+            clearSelfDestructIds(forAccountId: uid)
+            mxLog(logInfo, catCore, "Logged-out account reconciled", reason: "directory_missing")
+        }
+    }
+
+    /// Called from MTRequestMessageService -addRequest: where the request's own
+    /// MTContext is available. Never guesses from the foreground account.
+    @objc static func handleLogoutForNetworkContext(_ networkContext: Any?) -> Bool {
+        let uid = accountIdForNetworkContext(networkContext)
+        scheduleLiveAccountReconcile()
+        guard uid > 0 else {
+            mxLog(logWarn, catCore, "Logout cleanup deferred", reason: "unknown_network_context")
+            return false
+        }
+        clearAccountMapping(forUserId: uid)
+        mxLog(logInfo, catCore, "Logout cleanup completed", reason: "network_context")
+        return true
+    }
+
+    private static func scheduleLiveAccountReconcile() {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            reconcileLiveAccountsFromDisk()
         }
     }
 
@@ -4673,6 +4832,9 @@ class TLParser: NSObject {
         for user in users {
             guard case let .user(data) = user else { continue }
             guard (Int(data.flags) & Int(1 << 10)) != 0 else { continue }
+            if data.id > 0, let netCtx = currentParsingNetworkContext() {
+                registerNetworkContext(netCtx, userId: data.id)
+            }
             if confirmed > 0 {
                 if data.id != confirmed {
                     mxLog(logDebug, catCore, "Stale account rejected", reason: "background_response_mismatch")
@@ -4691,6 +4853,39 @@ class TLParser: NSObject {
         }
     }
 
+    private static func registerSelfUserMapping(in users: [Api.User]) {
+        guard let netCtx = currentParsingNetworkContext() else { return }
+        for user in users {
+            guard case let .user(data) = user,
+                  (Int(data.flags) & Int(1 << 10)) != 0,
+                  data.id > 0 else { continue }
+            registerNetworkContext(netCtx, userId: data.id)
+            return
+        }
+    }
+
+    private static func registerSelfUserMappingAnywhere(_ result: Any) {
+        if let users = result as? [Api.User] {
+            registerSelfUserMapping(in: users)
+            return
+        }
+        if let uf = result as? Api.users.UserFull,
+           case let .userFull(outer) = uf {
+            registerSelfUserMapping(in: outer.users)
+            return
+        }
+        for child in Mirror(reflecting: result).children {
+            if let users = child.value as? [Api.User] {
+                registerSelfUserMapping(in: users)
+            }
+            for sub in Mirror(reflecting: child.value).children {
+                if let users = sub.value as? [Api.User] {
+                    registerSelfUserMapping(in: users)
+                }
+            }
+        }
+    }
+
     /// True once the id above is on file. Used to keep the response parser
     /// running until it has been learned, and no longer after that.
     private static var isOwnIdKnown: Bool {
@@ -4703,7 +4898,12 @@ class TLParser: NSObject {
     private static func noteUsersAnywhere(_ result: Any) {
         // A response parsed on another account's network must not write names,
         // avatars or profile changes into the foreground account's caches.
-        guard responseAccountContextAllowed() else { return }
+        // Still record its self user for this network context so a later
+        // auth.logOut can be attributed to the right account.
+        guard responseAccountContextAllowed() else {
+            registerSelfUserMappingAnywhere(result)
+            return
+        }
         if let users = result as? [Api.User] {
             noteOwnUser(in: users)
             notePeerNames(in: users)

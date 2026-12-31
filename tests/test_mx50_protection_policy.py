@@ -200,8 +200,8 @@ class TestMx50ProtectionPolicy(unittest.TestCase):
         self.assertIn("MxProtectionShouldCacheMessage", tl)
         self.assertIn("cachedPeersList", tl)
 
-        # Hooks logout invalidation
-        self.assertIn("invalidateConfirmedActiveAccountWithReason:@\"logout\"", hooks)
+        # Hooks logout invalidation (per-request MTContext, not foreground account)
+        self.assertIn("handleLogoutForNetworkContext:", hooks)
 
         # NSE + AppGroup sync
         self.assertIn("MxProtectionResolveMappedUserId", nse)

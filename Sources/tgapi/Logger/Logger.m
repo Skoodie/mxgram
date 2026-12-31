@@ -1,5 +1,6 @@
 #import "Logger.h"
 #import "../Constants.h"
+#import "../MxProtectionPolicy.h"
 #import <UIKit/UIKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <ctype.h>
@@ -1170,7 +1171,6 @@ void MxDebugLogRecordProtectionStat(int32_t statKind, int64_t delta) {
 }
 
 void MxDebugLogSetProtectionStatValue(int32_t statKind, int64_t value) {
-    if (!MxDebugLogIsEnabled()) return;
     if (statKind < 0 || statKind >= 12) return;
     atomic_store(&sMxProtectionStats[statKind], value);
     atomic_store(&sMxPriorProtectionStats[statKind], 0);
@@ -2778,7 +2778,7 @@ void MxTestRecorderTraceDelete(const char *opId,
                                const char *hookOut,
                                int32_t modified,
                                int32_t didParse) {
-    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    if (!MxTestRecorderIsActive()) return;
     NSDictionary *fields = @{
         @"source": mxTestRecToken(source, @"unknown"),
         @"container": mxTestRecToken(container, @"unknown"),
@@ -2918,6 +2918,7 @@ void MxTestRecorderTraceNSEProbe(const char *opId,
 NSString *MxTestRecorderBuildReport(void) {
     mxTestRecEnsureQueue();
     mxTestRecCheckExpiry();
+    MxProtectionRefreshDiagStats();
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     NSString *sid = [d stringForKey:kMxTestRecSessionIdKey] ?: @"";
     MxTestScenario scenario = MxTestRecorderGetScenario();

@@ -39,6 +39,8 @@
 + (void)inspectAndRegisterAccountContext:(id)host;
 + (BOOL)confirmVisibleAccountFromHost:(id)host;
 + (void)clearAccountMappingForUserId:(int64_t)userId;
++ (BOOL)handleLogoutForNetworkContext:(id)networkContext;
++ (void)reconcileLiveAccountsFromDisk;
 + (NSNumber *)getPeerIdFromNode:(id)node;
 + (NSNumber *)getChatPeerKeyFromController:(id)controller;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;

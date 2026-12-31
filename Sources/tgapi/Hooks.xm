@@ -307,18 +307,8 @@ static inline BOOL mxNeedsResponsePatching(void) {
     handleChannelsReadMessageContents(self, payload);
     break;
   case 1047706137: // auth.logOut#3e72ba19
-    {
-      int64_t uid = [TLParser confirmedActiveAccountId];
-      if (uid > 0) {
-        [TLParser clearAccountMappingForUserId:uid];
-        [TLParser invalidateConfirmedActiveAccountWithReason:@"logout"];
-      } else {
-        NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
-        if (saved > 0) {
-          [TLParser clearAccountMappingForUserId:(int64_t)saved];
-        }
-      }
-    }
+    // Handled in MTRequestMessageService -addRequest: where the per-account
+    // MTContext is known. Never clear the foreground account from here.
     break;
   default:
     break;
@@ -435,6 +425,9 @@ static id mxContextForService(id service) {
     case kGetSponsoredMessages:
     case kMessagesGetSponsoredMessages:
       handleGetSponsoredMessages(request, request.payload);
+      break;
+    case 1047706137: // auth.logOut#3e72ba19
+      [TLParser handleLogoutForNetworkContext:mxContextForService(self)];
       break;
     default:
       break;
@@ -889,6 +882,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                    queue:nil
               usingBlock:^(NSNotification *note) {
                 [TLParser refreshFeatureFlags];
+                [TLParser reconcileLiveAccountsFromDisk];
                 [TLParser importBackgroundNotificationCache];
               }];
   // Flush queued JSON writes before iOS suspends the process.
@@ -919,5 +913,6 @@ static NSData *mxDecompressIfGzip(NSData *data) {
   MX_LOG_INFO(MxLogCatHooks, "MainAppHooks installed");
   // Load persisted deleted-message IDs from UserDefaults into memory on launch.
   [TLParser loadPersistedIds];
+  [TLParser reconcileLiveAccountsFromDisk];
   [TLParser importBackgroundNotificationCache];
 }

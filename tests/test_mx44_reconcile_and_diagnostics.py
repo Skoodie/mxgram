@@ -396,7 +396,7 @@ class TestMx44All20(unittest.TestCase):
         self.assertNotIn("kMxChatInlineDeletedStripTag", ui)
         self.assertNotIn("mxUpdateChatInlineDeletedStrip", ui)
         self.assertIn("inspectAndRegisterAccountContext", ui)
-        self.assertIn("clearAccountMappingForUserId:", (HOOKS_XM).read_text(encoding="utf-8"))
+        self.assertIn("handleLogoutForNetworkContext:", (HOOKS_XM).read_text(encoding="utf-8"))
         self.assertIn("AccountRecordIdResolved:", lm)
         self.assertIn("UniqueDeferredEntries:", lm)
         self.assertIn("LocalMessagesRendered:", lm)
