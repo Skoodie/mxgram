@@ -459,14 +459,29 @@ class TLParser: NSObject {
         }
         if _deletedIds.count > 1000 {
             let oldest = _deletedIds.keys.filter { $0 != key }.min {
-                (Int32($0.split(separator: ":").last ?? "0") ?? 0) <
-                (Int32($1.split(separator: ":").last ?? "0") ?? 0)
+                deletedIdsKeyMessageId($0) < deletedIdsKeyMessageId($1)
             }
             if let oldest = oldest { _deletedIds.removeValue(forKey: oldest) }
         }
         let snapshot = _deletedIds
         deletedIdsLock.unlock()
         scheduleDeletedIdsPersist(snapshot)
+    }
+
+    /// Extracts the numeric message id from a `"accountId:id"` key without
+    /// allocating substrings/splits. Mirrors the previous split-based eviction
+    /// ordering exactly (numeric id, smallest first).
+    private static func deletedIdsKeyMessageId(_ key: String) -> Int32 {
+        guard let colon = key.lastIndex(of: ":") else { return 0 }
+        let start = key.index(after: colon)
+        guard start < key.endIndex else { return 0 }
+        var value: Int64 = 0
+        for ch in key[start...] {
+            guard let digit = ch.wholeNumberValue, digit >= 0, digit <= 9 else { return 0 }
+            value = value * 10 + Int64(digit)
+            if value >= Int64(Int32.max) { return Int32.max }
+        }
+        return Int32(value)
     }
 
     /// Serialises MxDeletedMsgIdsByAccount off the hot path. Runs only on
@@ -2292,7 +2307,8 @@ class TLParser: NSObject {
                 let targetAcc = entry.accountId
                 if itemKey.hasPrefix("delete:") {
                     keysToRemove.insert(itemKey)
-                    guard defaults.bool(forKey: "MxAntiRevoke"),
+                    guard defaults.bool(forKey: "MxAntiRevoke") ||
+                          defaults.bool(forKey: "MxAntiAutoDelete"),
                           let ids = entry.item["deletedIds"] as? [NSNumber],
                           !ids.isEmpty, ids.count <= 200,
                           let ts = (entry.item["ts"] as? NSNumber)?.doubleValue, ts >= cutoff,
@@ -2882,25 +2898,40 @@ class TLParser: NSObject {
         }
     }
 
+    private static let editHistoryFileName = "edit_history.json"
+
+    private static func applyLoadedEditHistory(_ saved: [String: [String]], dates: [String: NSNumber]) {
+        for (key, versions) in saved {
+            guard let editKey = EditKey(storageKey: key), !versions.isEmpty else { continue }
+            _editHistory[editKey] = versions
+            if let d = dates[key] {
+                _editLastDate[editKey] = d.int32Value
+            }
+            _editOrder.append(editKey)
+        }
+    }
+
     private static func loadEditHistory() {
         editQueue.async(flags: .barrier) {
             guard !_editLoaded else { return }
             _editLoaded = true
+            // 1) New file format (written alongside the legacy keys).
+            let filePayload = mxLoadJSON(editHistoryFileName, udKey: "", as: [String: Any].self, fallback: [String: Any]())
+            if let saved = filePayload["versions"] as? [String: [String]] {
+                let dates = (filePayload["dates"] as? [String: NSNumber]) ?? [:]
+                applyLoadedEditHistory(saved, dates: dates)
+                mxLog(logInfo, catAntiEdit, "Edit history loaded", count: Int64(_editOrder.count))
+                return
+            }
+            // 2) Legacy UserDefaults keys.
             let savedDates = (UserDefaults.standard.dictionary(forKey: editDateUdKey) as? [String: NSNumber]) ?? [:]
             if let saved = UserDefaults.standard.dictionary(forKey: editUdKey) as? [String: [String]] {
-                for (key, versions) in saved {
-                    guard let editKey = EditKey(storageKey: key), !versions.isEmpty else { continue }
-                    _editHistory[editKey] = versions
-                    if let d = savedDates[key] {
-                        _editLastDate[editKey] = d.int32Value
-                    }
-                    _editOrder.append(editKey)
-                }
+                applyLoadedEditHistory(saved, dates: savedDates)
                 mxLog(logInfo, catAntiEdit, "Edit history loaded", count: Int64(_editOrder.count))
                 return
             }
 
-            // Nothing under the new key: carry across whatever 1.4.3 left, then
+            // 3) Nothing under the new key: carry across whatever 1.4.3 left, then
             // let the next flush write it in the new shape. An entry with no
             // peer came from a build that tracked bare ids and cannot be placed
             // in any conversation, so it is dropped rather than guessed at.
@@ -2947,6 +2978,10 @@ class TLParser: NSObject {
             _editHistoryPersistInFlight = true
             while let pending = _editHistoryPersistPending {
                 _editHistoryPersistPending = nil
+                let payload: [String: Any] = ["versions": pending.0, "dates": pending.1]
+                _ = mxWriteJSONNow(payload, name: editHistoryFileName)
+                // Dual-write the legacy UserDefaults keys: rolling back to the
+                // previous build still sees every edit made by this build.
                 UserDefaults.standard.set(pending.0, forKey: editUdKey)
                 UserDefaults.standard.set(pending.1, forKey: editDateUdKey)
             }

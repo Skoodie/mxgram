@@ -120,8 +120,20 @@
 - **6b (P1-1):** `stripAntiSelfDestruct` получил `parsedFlag`; `handleResponse:functionID:didParse:` и `stripAntiSelfDestruct:didParse:`; `MTRequest`-обёртка вызывает `neutralizePayload` только при `!didParse && !parsed`; `MTProto.parseMessage:` декомпрессит gzip один раз, сначала parsed-путь, raw `neutralizePayload` — только если парсер не обработал payload.
 - Изменены `Sources/tgapi/TLParser.swift`, `Sources/tgapi/Hooks.xm`, `Sources/tgapi/Headers.h`; добавлен тест `tests/test_optimization_stage6_parsing.py`; обновлён `tests/test_optimization_stage1_ttl_indicator.py`.
 - Тесты: `Ran 232 tests in 0.632s — OK (skipped=1)`.
-- Компиляция: **ожидает Codemagic**.
+- Компиляция: **не выполнена** — Codemagic API вернул `BILLING_NOT_ENABLED` при попытке запуска сборки (сборка не создана, минуты не расходовались). Требуется повторить после восстановления биллинга.
 - Откат: `git revert <commit Stage 6>`.
+
+## Stage 7 — хранилище и уведомления (7a–7d; код готов, сборка недоступна)
+
+- **7a (P1-18):** NSE-маркер удаления импортируется при `MxAntiRevoke || MxAntiAutoDelete`.
+- **7b (P1-15):** `deletedIdsKeyMessageId(_:)` — разбор числового id из ключа без `split`/аллокаций; семантика вытеснения (наименьший id) сохранена.
+- **7c (P1-5):** `mxSharedAppGroupDefaults` кэширует экземпляр `NSUserDefaults` (по group, под `@synchronized`) вместо создания на каждый вызов.
+- **7d (P1-7):** `edit_history.json` (`versions`/`dates`) с приоритетным чтением, fallback на старые ключи `UserDefaults` и миграцию 1.4.3; запись — на `mxIOQueue` с коалесцингом; **dual-write** в старые ключи `MxEditHistoryByPeer`/даты для безпотерьного отката на предыдущую сборку.
+- Stage 7e (бэкап) не реализовывался — требует согласования.
+- Изменены `Sources/tgapi/TLParser.swift`, `Sources/tgapi/SideloadAppGroupFix.xm`; добавлен тест `tests/test_optimization_stage7_storage.py`.
+- Тесты: `Ran 237 tests in 0.635s — OK (skipped=1)`.
+- Компиляция: **не выполнена** (`BILLING_NOT_ENABLED`).
+- Откат: `git revert <commit Stage 7>`.
 
 ## Непроведённые проверки (накопленно)
 
