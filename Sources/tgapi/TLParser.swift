@@ -631,6 +631,117 @@ class TLParser: NSObject {
     // Pending previews stay in memory. Only the deleted journal entry owns a persistent copy.
     private static var pendingPhotoPreviews = [String: String]()
     private static let photoPreviewsKey = "MxSavePhotoPreviews"
+    private static let photoPreviewsDirName = "photo_previews"
+    private static var pendingPhotoRefs: [String: [String: Any]] = {
+        guard UserDefaults.standard.bool(forKey: photoPreviewsKey) else { return [:] }
+        return mxLoadJSON("pending_photo_refs.json", udKey: "", as: [String: [String: Any]].self, fallback: [:])
+    }()
+
+    private static var photoPreviewsDir: URL? {
+        guard let base = mxDataDir else { return nil }
+        return base.appendingPathComponent(photoPreviewsDirName, isDirectory: true)
+    }
+
+    private static func photoRef(_ media: Api.MessageMedia?) -> [String: Any]? {
+        guard case let .messageMediaPhoto(item)? = media, item.ttlSeconds == nil, item.video == nil,
+              (item.flags & (1 << 3)) == 0, case let .photo(photo)? = item.photo,
+              photo.id != 0, photo.dcId > 0 else { return nil }
+        var types = [String]()
+        for size in photo.sizes {
+            switch size {
+            case let .photoSize(s):
+                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+            case let .photoSizeProgressive(s):
+                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+            case let .photoCachedSize(s):
+                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+            default: break
+            }
+        }
+        return ["id": NSNumber(value: photo.id), "dc": NSNumber(value: photo.dcId), "sizes": types]
+    }
+
+    private static func isSupportedImageData(_ data: Data) -> Bool {
+        if data.count >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff { return true } // JPEG
+        if data.count >= 8 && data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return true } // PNG
+        if data.count >= 12 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46 &&
+           data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 { return true } // WEBP
+        return false
+    }
+
+    private static func postboxMediaDirs(forAccountId accountId: Int64) -> [URL] {
+        guard accountId > 0 else { return [] }
+        let recordId = accountMapQueue.sync {
+            _accountRecordToUserId.first(where: { $0.value == accountId })?.key
+        }
+        guard let recId = recordId, recId != 0 else { return [] }
+        let unsignedName = "account-\(UInt64(bitPattern: recId))"
+        let signedName = "account-\(recId)"
+        let folderNames = unsignedName == signedName ? [unsignedName] : [unsignedName, signedName]
+
+        let fm = FileManager.default
+        var roots = [URL]()
+        let bundleId = Bundle.main.bundleIdentifier ?? "app.swiftgram.ios"
+        if let grp = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.\(bundleId)") {
+            roots.append(grp)
+        }
+        if let appSup = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            roots.append(appSup)
+        }
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            roots.append(docs)
+        }
+        var out = [URL]()
+        for root in roots {
+            let tgData = root.appendingPathComponent("telegram-data", isDirectory: true)
+            for fname in folderNames {
+                let mediaDir = tgData.appendingPathComponent(fname, isDirectory: true)
+                    .appendingPathComponent("postbox", isDirectory: true)
+                    .appendingPathComponent("media", isDirectory: true)
+                if fm.fileExists(atPath: mediaDir.path) {
+                    out.append(mediaDir)
+                    let cacheDir = mediaDir.appendingPathComponent("cache", isDirectory: true)
+                    if fm.fileExists(atPath: cacheDir.path) { out.append(cacheDir) }
+                }
+            }
+        }
+        return out
+    }
+
+    private static func persistPhotoPreviewFromPostbox(ref: [String: Any], accountId: Int64, peer: Int64, id: Int32) -> String? {
+        guard accountId > 0, id != 0,
+              let photoId = (ref["id"] as? NSNumber)?.int64Value, photoId != 0,
+              let dcId = (ref["dc"] as? NSNumber)?.int32Value, dcId > 0,
+              let dir = photoPreviewsDir else { return nil }
+        let declared = (ref["sizes"] as? [String]) ?? []
+        var preferred = ["x", "m", "y", "w", "z", "s"]
+        for t in declared where !t.isEmpty && !preferred.contains(t) { preferred.append(t) }
+        let fm = FileManager.default
+        let maxBytes = 8 * 1024 * 1024
+        for mediaDir in postboxMediaDirs(forAccountId: accountId) {
+            for spec in preferred {
+                let candidate = mediaDir.appendingPathComponent("telegram-cloud-photo-size-\(dcId)-\(photoId)-\(spec)")
+                guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+                      let fsize = (attrs[.size] as? NSNumber)?.intValue,
+                      fsize > 32, fsize <= maxBytes,
+                      (attrs[.type] as? FileAttributeType) == .typeRegular,
+                      let data = try? Data(contentsOf: candidate, options: .mappedIfSafe),
+                      isSupportedImageData(data) else { continue }
+                if !fm.fileExists(atPath: dir.path) {
+                    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                }
+                let fileName = "\(accountId)_\(peer)_\(id)_\(photoId).jpg"
+                let dest = dir.appendingPathComponent(fileName)
+                do {
+                    try data.write(to: dest, options: .atomic)
+                    return "file:\(fileName)"
+                } catch {
+                    return nil
+                }
+            }
+        }
+        return nil
+    }
 
     // Telegram TinyThumbnail JPEG tables, Swiftgram/Telegram-iOS@25c6e3b6.
     private static let tinyJPEGHeader = Data(base64Encoded:
@@ -678,6 +789,11 @@ class TLParser: NSObject {
     @objc static func clearPhotoPreviews() {
         deletedQueue.async(flags: .barrier) {
             pendingPhotoPreviews.removeAll()
+            pendingPhotoRefs.removeAll()
+            mxSaveJSON([String: [String: Any]](), name: "pending_photo_refs.json")
+            if let dir = photoPreviewsDir {
+                try? FileManager.default.removeItem(at: dir)
+            }
             var changed = false
             for index in _deletedLogCache.indices {
                 if _deletedLogCache[index].removeValue(forKey: "photoPreview") != nil { changed = true }
@@ -971,9 +1087,20 @@ class TLParser: NSObject {
         var dupReason: String?
         deletedQueue.sync(flags: .barrier) {
             let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
-            if let preview = pendingPhotoPreviews.removeValue(forKey: photoKey),
-               UserDefaults.standard.bool(forKey: photoPreviewsKey) {
-                entry["photoPreview"] = preview
+            let memPreview = pendingPhotoPreviews.removeValue(forKey: photoKey)
+            let savedRef = pendingPhotoRefs.removeValue(forKey: photoKey)
+            if savedRef != nil {
+                mxSaveJSON(pendingPhotoRefs, name: "pending_photo_refs.json")
+            }
+            if UserDefaults.standard.bool(forKey: photoPreviewsKey) {
+                var preview: String?
+                if let ref = savedRef {
+                    preview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
+                }
+                if preview == nil { preview = memPreview }
+                if let preview = preview {
+                    entry["photoPreview"] = preview
+                }
             }
             let isCloudScope = (resolvedPeer > -1_000_000_000_000)
             for idx in _deletedLogCache.indices {
@@ -1651,6 +1778,17 @@ class TLParser: NSObject {
             let prefix = "\(userId):"
             groupAuthors = groupAuthors.filter { !$0.key.hasPrefix(prefix) }
             pendingPhotoPreviews = pendingPhotoPreviews.filter { !$0.key.hasPrefix(prefix) }
+            let beforeRefs = pendingPhotoRefs.count
+            pendingPhotoRefs = pendingPhotoRefs.filter { !$0.key.hasPrefix(prefix) }
+            if pendingPhotoRefs.count != beforeRefs {
+                mxSaveJSON(pendingPhotoRefs, name: "pending_photo_refs.json")
+            }
+            if let dir = photoPreviewsDir, let items = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
+                let filePrefix = "\(userId)_"
+                for item in items where item.hasPrefix(filePrefix) {
+                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(item))
+                }
+            }
             groupAuthorsDirty = true
             scheduleSnapshotPersistLocked()
         }
@@ -2742,16 +2880,29 @@ class TLParser: NSObject {
         }
         guard account > 0, peer != 0, UserDefaults.standard.bool(forKey: photoPreviewsKey),
               case .messageMediaPhoto(_)? = data.media, isDeletedScopeAllowed(peer: peer),
-              !isPeerSkippedForDeleted(peer), MxProtectionShouldProtectDelete(account, peer),
-              let preview = photoPreview(data.media) else { return }
+              !isPeerSkippedForDeleted(peer), MxProtectionShouldProtectDelete(account, peer) else { return }
+        let preview = photoPreview(data.media)
+        let ref = photoRef(data.media)
+        guard preview != nil || ref != nil else { return }
         let key = EditKey(accountId: account, peer: peer, id: data.id).storageKey
         deletedQueue.async(flags: .barrier) {
             guard UserDefaults.standard.bool(forKey: photoPreviewsKey) else { return }
-            pendingPhotoPreviews[key] = preview
-            if pendingPhotoPreviews.count > 200 {
-                for old in pendingPhotoPreviews.keys.prefix(40) where old != key {
-                    pendingPhotoPreviews.removeValue(forKey: old)
+            if let preview = preview {
+                pendingPhotoPreviews[key] = preview
+                if pendingPhotoPreviews.count > 200 {
+                    for old in pendingPhotoPreviews.keys.prefix(40) where old != key {
+                        pendingPhotoPreviews.removeValue(forKey: old)
+                    }
                 }
+            }
+            if let ref = ref {
+                pendingPhotoRefs[key] = ref
+                if pendingPhotoRefs.count > 300 {
+                    for old in pendingPhotoRefs.keys.prefix(60) where old != key {
+                        pendingPhotoRefs.removeValue(forKey: old)
+                    }
+                }
+                mxSaveJSON(pendingPhotoRefs, name: "pending_photo_refs.json")
             }
         }
     }

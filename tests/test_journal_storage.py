@@ -43,6 +43,19 @@ class JournalStorageTests(unittest.TestCase):
         self.assertIn("self.photoPreview.image = nil", card)
         self.assertIn('self.photoPreview.hidden = self.photoPreview.image == nil', card)
 
+    def test_postbox_photo_preview_lookup_is_account_scoped_and_safe(self):
+        parser = (root / "TLParser.swift").read_text(encoding="utf-8")
+        design = (root / "UI/MxDesignSystem.m").read_text(encoding="utf-8")
+        self.assertIn("pending_photo_refs.json", parser)
+        self.assertIn("telegram-cloud-photo-size-\\(dcId)-\\(photoId)-\\(spec)", parser)
+        self.assertIn("_accountRecordToUserId.first(where: { $0.value == accountId })?.key", parser)
+        self.assertIn("isSupportedImageData(data)", parser)
+        self.assertIn("persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)", parser)
+        self.assertIn("FileManager.default.removeItem(at: dir)", parser)
+        self.assertIn('BOOL isFileRef = [encoded hasPrefix:@"file:"];', design)
+        self.assertIn('[name containsString:@".."]', design)
+        self.assertIn("kCGImageSourceThumbnailMaxPixelSize: @512", design)
+
     def test_chat_has_one_summary_row_and_stable_feature_switches(self):
         protection = (root / "UI/MxMessageProtectionViewController.m").read_text(encoding="utf-8")
         self.assertIn('return 1 + (NSInteger)self.peerEntries.count;', protection)

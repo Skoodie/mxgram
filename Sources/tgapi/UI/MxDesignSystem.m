@@ -4,24 +4,45 @@
 #import "../Logger/Logger.h"
 
 // Decode only bounded thumbnails. Never fetch media or retain full-sized images.
+static NSString *mxPhotoPreviewsDir(void) {
+    NSString *appSup = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+    if (!appSup.length) return nil;
+    return [[appSup stringByAppendingPathComponent:@"mx_data"] stringByAppendingPathComponent:@"photo_previews"];
+}
+
 UIImage *mxJournalThumbnail(NSString *encoded) {
-    if (![encoded isKindOfClass:NSString.class] || !encoded.length || encoded.length > 16384) return nil;
+    if (![encoded isKindOfClass:NSString.class] || !encoded.length) return nil;
+    BOOL isFileRef = [encoded hasPrefix:@"file:"];
+    if (!isFileRef && encoded.length > 131072) return nil;
     static NSCache<NSString *, UIImage *> *cache;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         cache = [NSCache new];
         cache.countLimit = 96;
-        cache.totalCostLimit = 4 * 1024 * 1024;
+        cache.totalCostLimit = 12 * 1024 * 1024;
     });
     UIImage *cached = [cache objectForKey:encoded];
     if (cached) return cached;
-    NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
-    if (!data.length) return nil;
-    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    CGImageSourceRef source = NULL;
+    if (isFileRef) {
+        NSString *name = [encoded substringFromIndex:5];
+        if (!name.length || name.length > 160 || [name containsString:@"/"] || [name containsString:@"\\"] || [name containsString:@".."]) {
+            return nil;
+        }
+        NSString *dir = mxPhotoPreviewsDir();
+        if (!dir.length) return nil;
+        NSString *fullPath = [dir stringByAppendingPathComponent:name];
+        NSURL *url = [NSURL fileURLWithPath:fullPath];
+        source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    } else {
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+        if (!data.length) return nil;
+        source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    }
     if (!source) return nil;
     NSDictionary *options = @{
         (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @256,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @512,
         (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES
     };
     CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
