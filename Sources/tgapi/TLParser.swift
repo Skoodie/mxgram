@@ -792,8 +792,24 @@ class TLParser: NSObject {
         return false
     }
 
-    private static func postboxMediaDirs(forAccountId accountId: Int64) -> [URL] {
+    // Cache of resolved Postbox media directories per account. Guarded by
+    // accountMapQueue (same queue as the record-id mapping). Invalidated when
+    // the mapping changes or is cleared; lazily rescanned on a lookup miss.
+    private static var _postboxMediaDirsCache: [Int64: [URL]] = [:]
+
+    private static func clearPostboxMediaDirsCacheLocked() {
+        _postboxMediaDirsCache.removeAll()
+    }
+
+    private static func postboxMediaDirs(forAccountId accountId: Int64, forceRefresh: Bool = false) -> [URL] {
         guard accountId > 0 else { return [] }
+        if !forceRefresh {
+            let cached: [URL]? = accountMapQueue.sync {
+                if let hit = _postboxMediaDirsCache[accountId], !hit.isEmpty { return hit }
+                return nil
+            }
+            if let cached = cached { return cached }
+        }
         let recordId = accountMapQueue.sync {
             _accountRecordToUserId.first(where: { $0.value == accountId })?.key
         }
@@ -828,6 +844,15 @@ class TLParser: NSObject {
                 }
             }
         }
+        if !out.isEmpty || forceRefresh {
+            accountMapQueue.sync {
+                if out.isEmpty {
+                    _postboxMediaDirsCache.removeValue(forKey: accountId)
+                } else {
+                    _postboxMediaDirsCache[accountId] = out
+                }
+            }
+        }
         return out
     }
 
@@ -839,9 +864,23 @@ class TLParser: NSObject {
         let declared = (ref["sizes"] as? [String]) ?? []
         var preferred = ["x", "m", "y", "w", "z", "s"]
         for t in declared where !t.isEmpty && !preferred.contains(t) { preferred.append(t) }
+        let cachedDirs = postboxMediaDirs(forAccountId: accountId)
+        if let hit = copyPhotoPreviewFromPostbox(mediaDirs: cachedDirs, preferred: preferred, dcId: dcId, photoId: photoId, accountId: accountId, peer: peer, id: id, dir: dir) {
+            return hit
+        }
+        // Lazy revalidation: the Postbox directories may not have existed (or
+        // may have changed) when the cache was populated.
+        let refreshedDirs = postboxMediaDirs(forAccountId: accountId, forceRefresh: true)
+        if refreshedDirs != cachedDirs {
+            return copyPhotoPreviewFromPostbox(mediaDirs: refreshedDirs, preferred: preferred, dcId: dcId, photoId: photoId, accountId: accountId, peer: peer, id: id, dir: dir)
+        }
+        return nil
+    }
+
+    private static func copyPhotoPreviewFromPostbox(mediaDirs: [URL], preferred: [String], dcId: Int32, photoId: Int64, accountId: Int64, peer: Int64, id: Int32, dir: URL) -> String? {
         let fm = FileManager.default
         let maxBytes = 8 * 1024 * 1024
-        for mediaDir in postboxMediaDirs(forAccountId: accountId) {
+        for mediaDir in mediaDirs {
             for spec in preferred {
                 let candidate = mediaDir.appendingPathComponent("telegram-cloud-photo-size-\(dcId)-\(photoId)-\(spec)")
                 guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
@@ -1210,19 +1249,30 @@ class TLParser: NSObject {
         ]
         var inserted = false
         var dupReason: String?
+        var deferredPreviewRef: [String: Any]?
+        let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
+        let photoPreviewsEnabled = UserDefaults.standard.bool(forKey: photoPreviewsKey)
+        // Copy the Postbox file before taking the barrier: this is file I/O and
+        // must never run while holding deletedQueue's barrier.
+        var precomputedPreview: String?
+        if photoPreviewsEnabled {
+            let peekRef = deletedQueue.sync { pendingPhotoRefs[photoKey] }
+            if let ref = peekRef {
+                precomputedPreview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
+            }
+        }
         deletedQueue.sync(flags: .barrier) {
-            let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
             let memPreview = pendingPhotoPreviews.removeValue(forKey: photoKey)
             let savedRef = pendingPhotoRefs.removeValue(forKey: photoKey)
             if savedRef != nil {
                 mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
             }
-            if UserDefaults.standard.bool(forKey: photoPreviewsKey) {
-                var preview: String?
-                if let ref = savedRef {
-                    preview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
-                }
+            if photoPreviewsEnabled {
+                var preview: String? = precomputedPreview
                 if preview == nil { preview = memPreview }
+                if preview == nil, let ref = savedRef {
+                    deferredPreviewRef = ref
+                }
                 if let preview = preview {
                     entry["photoPreview"] = preview
                 }
@@ -1262,7 +1312,7 @@ class TLParser: NSObject {
                     if exPeer == 0 && !isPending && exStatus != "resolved" {
                         var upgraded = entry
                         if upgraded["photoPreview"] == nil,
-                           UserDefaults.standard.bool(forKey: photoPreviewsKey) {
+                           photoPreviewsEnabled {
                             upgraded["photoPreview"] = existing["photoPreview"]
                         }
                         _deletedLogCache[idx] = upgraded
@@ -1277,6 +1327,23 @@ class TLParser: NSObject {
             if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             inserted = true
+        }
+        // Rare race: the pending ref appeared between the pre-read and the
+        // barrier. Resolve it now, outside the barrier, and attach it afterwards.
+        if photoPreviewsEnabled, let ref = deferredPreviewRef, inserted || dupReason == "upgraded_pending" {
+            if let preview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id) {
+                deletedQueue.sync(flags: .barrier) {
+                    if let idx = _deletedLogCache.firstIndex(where: {
+                        let exAcc = ($0["accountId"] as? NSNumber)?.int64Value ?? 0
+                        let exId = ($0["id"] as? NSNumber)?.int32Value ?? 0
+                        let exPeer = ($0["peer"] as? NSNumber)?.int64Value ?? 0
+                        return exAcc == ownId && exId == id && exPeer == resolvedPeer
+                    }), _deletedLogCache[idx]["photoPreview"] == nil {
+                        _deletedLogCache[idx]["photoPreview"] = preview
+                        mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
+                    }
+                }
+            }
         }
         if inserted || dupReason == "upgraded_pending" {
             let logCount = deletedQueue.sync { _deletedLogCache.count }
@@ -1871,11 +1938,13 @@ class TLParser: NSObject {
                 if existing != userId {
                     _accountRecordToUserId[recordId] = userId
                     persistAccountMappingLocked()
+                    clearPostboxMediaDirsCacheLocked()
                     updated = true
                 }
             } else {
                 _accountRecordToUserId[recordId] = userId
                 persistAccountMappingLocked()
+                clearPostboxMediaDirsCacheLocked()
                 created = true
             }
         }
@@ -1941,6 +2010,7 @@ class TLParser: NSObject {
             if !keys.isEmpty {
                 for k in keys { _accountRecordToUserId.removeValue(forKey: k) }
                 persistAccountMappingLocked()
+                clearPostboxMediaDirsCacheLocked()
             }
         }
         if confirmedActiveAccountId() == userId {

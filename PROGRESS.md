@@ -74,7 +74,7 @@
 - **Codemagic build:** build `6b3662a4ceca346a1b8b115d` (коммит `c6c2ab5`) — `finished`, все шаги `success`, артефакт `mxgram_57_artifacts.zip` (1 194 120 B). Компиляция подтверждена.
 - Откат: `git revert <commit Stage 5a>`.
 
-## Stage 5b — P0-1b I/O-очередь, generation counters, flush (код готов, ожидает сборки)
+## Stage 5b — P0-1b I/O-очередь, generation counters, flush (выполнено)
 
 - Изменены:
   - `Sources/tgapi/TLParser.swift`: `mxIOQueue` (serial, utility), `mxIOLock`, `mxIOPending`/`mxIOGeneration`/`mxIOWrittenGeneration`/`mxIOWorkerActive`, `MxPendingJSONWrite`, `mxWriteJSONNow`, `mxScheduleJSONSave` (коалесцинг, generation guard), `mxScheduleIOBlock`, `mxDrainIOWrites`, `@objc flushPendingWrites`; `mxSaveJSON` оставлен как синхронная обёртка для одноразовых миграций (`mxLoadJSON`, загрузка `_deletedLogCache`);
@@ -86,8 +86,20 @@
   - `Sources/tgapi/Headers.h`: объявлен `+ (void)flushPendingWrites`.
 - Добавлен тест `tests/test_optimization_stage5b_io_queue.py` (включая статическую проверку отсутствия синхронного I/O в barrier-блоках и модель generation counters).
 - Тесты: `Ran 222 tests in 0.726s — OK (skipped=1)`.
-- Компиляция: **ожидает Codemagic**.
+- **Codemagic build:** build `6b36641638c27cd326481350` (коммит `0c4e8df`) — `finished`, все шаги `success`, артефакт `mxgram_58_artifacts.zip` (1 199 351 B). Компиляция подтверждена.
 - Откат: `git revert <commit Stage 5b>`.
+
+## Stage 5c — P1-4 / P1-3(partial): Postbox-кэш и копирование превью вне барьера (код готов, ожидает сборки)
+
+- Изменён `Sources/tgapi/TLParser.swift`:
+  - `_postboxMediaDirsCache: [Int64: [URL]]` под `accountMapQueue`; `clearPostboxMediaDirsCacheLocked()` вызывается при создании/обновлении mapping (`registerAccountContext`) и при `clearAccountMapping`; `postboxMediaDirs(forAccountId:forceRefresh:)` — кэш + ленивый повторный скан;
+  - `persistPhotoPreviewFromPostbox` разделён на `persist…` (кэш + retry с `forceRefresh: true`) и `copyPhotoPreviewFromPostbox` (тот же лимит 8 МБ, без ресайза/ухудшения качества);
+  - `recordDeletedLogEntry`: ref читается через короткий `deletedQueue.sync`, файл копируется **до** барьера (`precomputedPreview`), в барьере — только удаление из `pendingPhotoRefs`/`pendingPhotoPreviews` и вставка записи; для редкой гонки — отложенный `deferredPreviewRef` с добором превью после барьера и повторным коротким барьером для привязки `photoPreview`;
+  - чтение `photoPreviewsKey` вынесено из барьера в локальную константу.
+- Добавлен тест `tests/test_optimization_stage5c_postbox_cache.py`.
+- Тесты: `Ran 227 tests in 0.638s — OK (skipped=1)`.
+- Компиляция: **ожидает Codemagic**.
+- Откат: `git revert <commit Stage 5c>`.
 
 ## Непроведённые проверки (накопленно)
 
