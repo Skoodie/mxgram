@@ -1008,7 +1008,12 @@ class TLParser: NSObject {
                         return
                     }
                     if exPeer == 0 && !isPending && exStatus != "resolved" {
-                        _deletedLogCache[idx] = entry
+                        var upgraded = entry
+                        if upgraded["photoPreview"] == nil,
+                           UserDefaults.standard.bool(forKey: photoPreviewsKey) {
+                            upgraded["photoPreview"] = existing["photoPreview"]
+                        }
+                        _deletedLogCache[idx] = upgraded
                         mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
                         dupReason = "upgraded_pending"
                         return

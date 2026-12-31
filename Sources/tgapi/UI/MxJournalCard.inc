@@ -44,7 +44,7 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   _photoPreview.contentMode = UIViewContentModeScaleAspectFit;
   _photoPreview.clipsToBounds = YES;
   _photoPreview.layer.cornerRadius = 12;
-  _photoPreview.backgroundColor = UIColor.tertiarySystemFill;
+  _photoPreview.backgroundColor = UIColor.tertiarySystemFillColor;
   NSLayoutConstraint *previewHeight = [_photoPreview.heightAnchor constraintEqualToConstant:108];
   previewHeight.priority = UILayoutPriorityRequired - 1;
   previewHeight.active = YES;
