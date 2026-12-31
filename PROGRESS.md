@@ -36,7 +36,16 @@
 - Компиляция и Main Thread Checker на iPhone — **не выполнялись**.
 - Откат: `git revert <commit Stage 2>`.
 
-## Stage 3 — P0-3 `selfDestructingMessageIds` lock + lifecycle (в работе)
+## Stage 3 — P0-3 `selfDestructingMessageIds` lock + lifecycle (выполнено)
+
+- Изменён `Sources/tgapi/TLParser.swift`:
+  - `selfDestructingMessageIds` заменён на `selfDestructIdsByAccount: [Int64: Set<Int32>]` под `NSLock` (`selfDestructLock`);
+  - helper'ы `rememberSelfDestructingMessage`, `isSelfDestructingMessageId` (объединение по всем аккаунтам — прежняя семантика), `adoptUnscopedSelfDestructIds` (перенос id из ключа 0 при подтверждении аккаунта), `clearSelfDestructIds` (очистка только своего аккаунта при `clearAccountMapping` и `invalidateConfirmedActiveAccount` для `logout`/`account_removed`);
+  - искусственных лимитов количества записей не введено; `autoDeleteMessageIds`/`isMessageAutoDelete` не тронуты.
+- Добавлен тест `tests/test_optimization_stage3_selfdestruct.py` (инварианты + модель жизненного цикла).
+- Тесты: `Ran 210 tests in 0.577s — OK (skipped=1)`.
+- Компиляция Swift/ObjC, TSan и проверка на iPhone — **не выполнялись**.
+- Откат: `git revert <commit Stage 3>`.
 
 ## Непроведённые проверки (накопленно)
 

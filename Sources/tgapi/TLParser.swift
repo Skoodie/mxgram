@@ -86,6 +86,7 @@ class TLParser: NSObject {
         accountStateLock.unlock()
 
         if changed {
+            adoptUnscopedSelfDestructIds(for: userId)
             UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
             MxProtectionRegisterKnownAccountId(userId)
             mxLog(logInfo, catCore, "Active account confirmed", reason: reason)
@@ -139,6 +140,7 @@ class TLParser: NSObject {
         mxLog(logInfo, catCore, "Log cache invalidated", reason: reason)
         if reason == "logout" || reason == "account_removed" {
             clearPendingDeletions(forAccountId: prev)
+            clearSelfDestructIds(forAccountId: prev)
         }
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
@@ -1768,6 +1770,7 @@ class TLParser: NSObject {
     @objc static func clearAccountMapping(forUserId userId: Int64) {
         guard userId > 0 else { return }
         MxProtectionRemoveKnownAccountId(userId)
+        clearSelfDestructIds(forAccountId: userId)
         peerNameQueue.async(flags: .barrier) {
             let prefix = "\(userId):"
             peerAvatars = peerAvatars.filter { !$0.key.hasPrefix(prefix) }
@@ -4612,10 +4615,52 @@ class TLParser: NSObject {
     //
     // `_deletedIds` is still recorded; it is what the icon asks about.
     // IDs of messages that originally had a self-destruct timer (one-time media ttlSeconds)
-    private static var selfDestructingMessageIds = Set<Int32>()
+    // IDs of messages that originally had a self-destruct timer (one-time media ttlSeconds).
+    // Guarded by selfDestructLock. Stored per account so logout/account removal can
+    // release only that account's entries without any artificial size cap.
+    private static let selfDestructLock = NSLock()
+    private static var selfDestructIdsByAccount = [Int64: Set<Int32>]()
+    private static let selfDestructUnknownAccountKey: Int64 = 0
+
+    private static func rememberSelfDestructingMessage(_ id: Int32) {
+        guard id != 0 else { return }
+        let account = currentAccountId()
+        selfDestructLock.lock()
+        selfDestructIdsByAccount[account, default: []].insert(id)
+        selfDestructLock.unlock()
+    }
+
+    private static func isSelfDestructingMessageId(_ id: Int32) -> Bool {
+        guard id != 0 else { return false }
+        selfDestructLock.lock()
+        defer { selfDestructLock.unlock() }
+        for (_, ids) in selfDestructIdsByAccount where ids.contains(id) {
+            return true
+        }
+        return false
+    }
+
+    /// Ids parsed before the active account is confirmed are filed under the
+    /// unknown-account key; adopt them once the account becomes known so they
+    /// keep behaving exactly like the previous process-wide set.
+    private static func adoptUnscopedSelfDestructIds(for accountId: Int64) {
+        guard accountId > 0 else { return }
+        selfDestructLock.lock()
+        if let pending = selfDestructIdsByAccount.removeValue(forKey: selfDestructUnknownAccountKey), !pending.isEmpty {
+            selfDestructIdsByAccount[accountId, default: []].formUnion(pending)
+        }
+        selfDestructLock.unlock()
+    }
+
+    private static func clearSelfDestructIds(forAccountId accountId: Int64) {
+        guard accountId > 0 else { return }
+        selfDestructLock.lock()
+        selfDestructIdsByAccount.removeValue(forKey: accountId)
+        selfDestructLock.unlock()
+    }
 
     @objc static func isMessageSelfDestructing(_ msgId: NSNumber) -> Bool {
-        return selfDestructingMessageIds.contains(msgId.int32Value)
+        return isSelfDestructingMessageId(msgId.int32Value)
     }
 
     // IDs of messages in chats with auto-delete (ttlPeriod)
@@ -4663,7 +4708,7 @@ class TLParser: NSObject {
             diagTTLMedia("photo", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
                 recordActivity("photo")
-                selfDestructingMessageIds.insert(messageId)
+                rememberSelfDestructingMessage(messageId)
             }
             // Clear ttlSeconds (bit 2) and spoiler (bit 3) and media_unread (bit 5) just in case
             return .messageMediaPhoto(Api.MessageMedia.Cons_messageMediaPhoto(flags: data.flags & ~(1 << 2) & ~(1 << 3) & ~(1 << 5), photo: data.photo, ttlSeconds: nil, video: data.video))
@@ -4671,7 +4716,7 @@ class TLParser: NSObject {
             diagTTLMedia("document", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
                 recordActivity("document")
-                selfDestructingMessageIds.insert(messageId)
+                rememberSelfDestructingMessage(messageId)
             }
             // Clear ttlSeconds (bit 2) and spoiler (bit 3) and video stuff
             return .messageMediaDocument(Api.MessageMedia.Cons_messageMediaDocument(flags: data.flags & ~(1 << 2) & ~(1 << 3), document: data.document, altDocuments: data.altDocuments, videoCover: data.videoCover, videoTimestamp: data.videoTimestamp, ttlSeconds: nil))
@@ -4894,12 +4939,12 @@ class TLParser: NSObject {
         var isDestructing = false
         if stripForwards && (data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0) {
             isDestructing = true
-            selfDestructingMessageIds.insert(data.id)
+            rememberSelfDestructingMessage(data.id)
         }
 
         let newMedia = stripForwards ? data.media.map { stripTTLMedia($0, messageId: data.id) } : data.media
         
-        let isMediaDestructing = stripForwards && selfDestructingMessageIds.contains(data.id)
+        let isMediaDestructing = stripForwards && isSelfDestructingMessageId(data.id)
         let shouldStripFlags = isDestructing || isMediaDestructing
         
         let (newMessageText, newEntities) = stripForwards
@@ -5092,7 +5137,7 @@ class TLParser: NSObject {
                 keptIds.append(id)
                 return 0
             }
-            if antiSelfDestruct && selfDestructingMessageIds.contains(id) && allow {
+            if antiSelfDestruct && isSelfDestructingMessageId(id) && allow {
                 return 0
             }
             return id
@@ -5301,7 +5346,7 @@ class TLParser: NSObject {
                 var isDestructing = false
                 if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
                     isDestructing = true
-                    selfDestructingMessageIds.insert(data.id)
+                    rememberSelfDestructingMessage(data.id)
                 }
                 var newFlags = data.flags
                 if isDestructing {
@@ -5337,7 +5382,7 @@ class TLParser: NSObject {
                 var isDestructing = false
                 if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
                     isDestructing = true
-                    selfDestructingMessageIds.insert(data.id)
+                    rememberSelfDestructingMessage(data.id)
                 }
                 var newFlags = data.flags
                 if isDestructing {
@@ -5366,7 +5411,7 @@ class TLParser: NSObject {
                 }
             case let .updateShortSentMessage(data):
                 let newMedia = data.media.map { stripTTLMedia($0, messageId: data.id) }
-                let isMediaDestructing = selfDestructingMessageIds.contains(data.id) || data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0
+                let isMediaDestructing = isSelfDestructingMessageId(data.id) || data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0
                 let newFlags = isMediaDestructing ? (data.flags & ~(1 << 25) & ~(1 << 5)) : data.flags
                 
                 if newFlags != data.flags || isMediaDestructing {
