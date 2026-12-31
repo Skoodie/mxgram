@@ -1224,7 +1224,7 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
     return nil;
 }
 
-@interface MxDeleteBannerView : UIVisualEffectView
+@interface MxDeleteBannerView : UIVisualEffectView <UIGestureRecognizerDelegate>
 @property(nonatomic, assign) int64_t peerId;
 @property(nonatomic, copy) NSString *username;
 @property(nonatomic, assign) BOOL islandStyle;
@@ -1241,6 +1241,32 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
     if (url) {
         MxOpenTelegramURL(url);
     }
+}
+- (void)mxCloseTapped:(UIButton *)btn {
+    MxHapticLight();
+    [self mxDismiss];
+}
+- (void)mxHandlePan:(UIPanGestureRecognizer *)pan {
+    if (self.isDismissing) return;
+    CGPoint tr = [pan translationInView:self.superview];
+    CGPoint vel = [pan velocityInView:self.superview];
+    if (pan.state == UIGestureRecognizerStateChanged) {
+        CGFloat dx = tr.x * 0.85;
+        CGFloat dy = tr.y < 0 ? tr.y : (tr.y * 0.25);
+        self.transform = CGAffineTransformMakeTranslation(dx, dy);
+    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        BOOL shouldDismiss = (tr.y < -24.0 || vel.y < -260.0 || fabs(tr.x) > 70.0 || fabs(vel.x) > 400.0);
+        if (shouldDismiss) {
+            [self mxDismiss];
+        } else {
+            [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.4 options:0 animations:^{
+                self.transform = CGAffineTransformIdentity;
+            } completion:nil];
+        }
+    }
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return NO;
 }
 - (void)mxDismiss {
     if (self.isDismissing) return;
@@ -1351,30 +1377,37 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     bodyLbl.text = text;
     bodyLbl.font = [UIFont systemFontOfSize:13.0];
     bodyLbl.numberOfLines = 2;
-    CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(maxW - 64, 40)];
+    BOOL showCloseBtn = (duration <= 0.0);
+    CGFloat rightPad = showCloseBtn ? 42.0 : 16.0;
+    CGFloat textMaxW = maxW - 56.0 - rightPad;
+
+    CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(textMaxW, 40)];
     CGFloat bodyH = MAX(16.0, MIN(36.0, bodySize.height));
 
     CGFloat bannerH = MAX(useIsland ? 62.0 : 56.0, (useIsland ? 44.0 : 38.0) + bodyH);
     if (useIsland) {
         banner.backgroundColor = [UIColor blackColor];
         banner.layer.borderWidth = 0.75;
-        banner.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.14].CGColor;
+        banner.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
         banner.layer.cornerRadius = 24.0;
         iconView.frame = CGRectMake(16, (bannerH - 30.0) * 0.5, 30, 30);
         titleLbl.textColor = [UIColor whiteColor];
-        titleLbl.frame = CGRectMake(56, 12, maxW - 72, 18);
+        titleLbl.frame = CGRectMake(56, 12, textMaxW, 18);
         bodyLbl.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
-        bodyLbl.frame = CGRectMake(56, 32, maxW - 72, bodyH);
+        bodyLbl.frame = CGRectMake(56, 32, textMaxW, bodyH);
         [banner.contentView addSubview:iconView];
         [banner.contentView addSubview:titleLbl];
         [banner.contentView addSubview:bodyLbl];
 
-        CGFloat islandTop = hasDynamicIsland ? 11.0 : (topInset + 6.0);
-        CGRect expanded = CGRectMake(bannerX, islandTop, maxW, bannerH);
-        CGFloat pillW = 126.0, pillH = 37.0;
-        CGRect collapsed = hasDynamicIsland
-            ? CGRectMake((window.bounds.size.width - pillW) * 0.5, 11.0, pillW, pillH)
-            : CGRectMake(bannerX + (maxW - pillW) * 0.5, topInset - 10.0, pillW, pillH);
+        // Position strictly BELOW the status bar / hardware Dynamic Island cutout so
+        // time, battery, and text are never occluded.
+        CGFloat safeTop = topInset + 4.0;
+        CGRect expanded = CGRectMake(bannerX, safeTop, maxW, bannerH);
+        CGFloat pillW = 126.0, pillH = 34.0;
+        CGRect collapsed = CGRectMake((window.bounds.size.width - pillW) * 0.5,
+                                      hasDynamicIsland ? (topInset - 14.0) : (topInset - 8.0),
+                                      pillW,
+                                      pillH);
         banner.collapsedFrame = collapsed;
         banner.expandedFrame = expanded;
         banner.frame = collapsed;
@@ -1387,9 +1420,9 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         banner.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
         iconView.frame = CGRectMake(16, 14, 28, 28);
         titleLbl.textColor = [UIColor labelColor];
-        titleLbl.frame = CGRectMake(52, 10, maxW - 64, 18);
+        titleLbl.frame = CGRectMake(52, 10, textMaxW + 4.0, 18);
         bodyLbl.textColor = [UIColor secondaryLabelColor];
-        bodyLbl.frame = CGRectMake(52, 30, maxW - 64, bodyH);
+        bodyLbl.frame = CGRectMake(52, 30, textMaxW + 4.0, bodyH);
         UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(6, 10, 3.5, bannerH - 20)];
         accentBar.backgroundColor = [UIColor systemRedColor];
         accentBar.layer.cornerRadius = 1.75;
@@ -1402,8 +1435,29 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         banner.transform = CGAffineTransformMakeTranslation(0, -32);
     }
 
+    if (showCloseBtn) {
+        UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        UIImageSymbolConfiguration *xCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightBold];
+        [closeBtn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:xCfg] forState:UIControlStateNormal];
+        closeBtn.tintColor = useIsland ? [UIColor colorWithWhite:0.75 alpha:1.0] : [UIColor secondaryLabelColor];
+        closeBtn.backgroundColor = useIsland ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.5 alpha:0.15];
+        closeBtn.layer.cornerRadius = 13.0;
+        closeBtn.frame = CGRectMake(maxW - 38.0, (bannerH - 26.0) * 0.5, 26.0, 26.0);
+        [closeBtn addTarget:banner action:@selector(mxCloseTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [banner.contentView addSubview:closeBtn];
+    }
+
+    banner.userInteractionEnabled = YES;
+    banner.contentView.userInteractionEnabled = YES;
+
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:banner action:@selector(mxTapped:)];
+    tap.delegate = banner;
     [banner addGestureRecognizer:tap];
+
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:banner action:@selector(mxHandlePan:)];
+    pan.delegate = banner;
+    [banner addGestureRecognizer:pan];
+
     UISwipeGestureRecognizer *swipeUp = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
     swipeUp.direction = UISwipeGestureRecognizerDirectionUp;
     [banner addGestureRecognizer:swipeUp];
@@ -1413,6 +1467,8 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     UISwipeGestureRecognizer *swipeRight = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
     swipeRight.direction = UISwipeGestureRecognizerDirectionRight;
     [banner addGestureRecognizer:swipeRight];
+
+    [tap requireGestureRecognizerToFail:pan];
 
     [window addSubview:banner];
     if (banner.superview == window) {
