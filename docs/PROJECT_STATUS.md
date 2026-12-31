@@ -1,6 +1,23 @@
 # Project Status — MxGram
 
-Last updated against branch `test/mx70-delete-diag` at commit `8c72606` (`v13.5.1-mx70-test37`, Feather `13.5.1.77`).
+Last updated on branch `fix/audit-mx70-full` (branched from `test/mx70-delete-diag` @ `37358bd`).
+> **Note:** Compilation via Theos/Codemagic and physical iPhone verification have **not** yet been run for `37358bd..HEAD`. Python tests (`204 OK, skipped=1`) do not compile Swift/ObjC.
+
+## Audit Remediation Summary (`fix/audit-mx70-full`)
+- **Stage 0 (`37358bd`):** `Buffer.swift` empty `Data` crash guards, `decompressGzip` 64 MB cap + `Z_STREAM_END` + progress guard, `neutralizePayload` recursion depth limit (`<= 4`), `kMessagesReadEncryptedHistory` fid fixed to `2135648522`, Layer 236 bit masks fixed (`stripTTLMedia`, `stripNoForwards`, `stripNoForwardsFromFullChat`, `stripTTLMessage`), `isSafePhotoSizeSpec` path-traversal whitelist, `kShowPeerInfo` gating, `applyTTLIndicator` safe prefix removal.
+- **Stage 1 (`dbfa7ba`):** Main-thread UI layout guards, `MxMessageEditedRealtime` dispatched on main, node extraction cache.
+- **Stage 2 (`9aaa3b9`):** Synchronized `sharedContext`/`TGLocalizationShared`, account-scoped `selfDestructingMessageIds` under lock, immutable `MxProtectionPolicy` rule snapshots.
+- **Stage 3 (`7429d79`):** Explicit `accountId` / `MTContext` propagation (`MTRequest` / `MTRequestMessageService` / `MTProto`), `parseFailed`-gated raw fallback, truly per-account `GhostExceptions`, account-scoped `_peerNames` / `cachedPeersList`, `auth.logOut` uses request `MTContext` (never blind active fallback).
+- **Stage 4 (`247eed0`):** `MxProtectionReloadCache()`, `mxSyncSettingsToSharedGroup()`, and `[TLParser clearPhotoPreviews]` on reset/import; expanded reset keys (without exposing policies in export schema); logout clears `_deletedIds`, `_deletedLogCache`, `_editedLogCache` for that account; real `.jpg`/`.png`/`.webp` extensions for Postbox previews.
+- **Stage 5 (`bcb8513`):** `MxAntiAutoDelete` enabled for NSE deletion markers (`NSENotificationCache.xm` + `TLParser.swift`), `MxLogCatChatUI` added to Debug Log UI filter, cached `mxSharedAppGroupDefaults`, `Headers.h` selector aligned to `getMessageIdFrom:`.
+
+## Still Open / Requires Decision or Upstream Patch
+- **NSE `MESSAGE_DELETED` on unpatched Swiftgram (`P0-3`):** Upstream `25c6e3b6` decrypts `p` internally and delivers an empty `NotificationContent`; keeping messages in Postbox when force-closed requires a patched Swiftgram build (`Skoodie/Telegram-iOS` branch `mx-antidelete-13.5`).
+- **`MxDownloadBoost` (`P1-7`):** Upstream `FetchingState` is a pure-Swift private class; ObjC hooking does not attach on Swiftgram `13.5.1`.
+- **`LocationHook` (`P1-8`):** `objc_getClass("DeviceLocationManager.DeviceLocationManager")` needs Swift runtime name verification on device.
+- **Read on Reply for groups (`P1-9`) & selective Keep Voice Unplayed:** Still limited to `InputPeerUser` / full `readMessageContents`.
+- **Photo preview IO off `deletedQueue` barrier & orphan pruning (`P1-10` / `P2-3`):** Extension fixed; moving full copy out of barrier and pruning orphans on trim/retention remains open (see `optimization/deepseek` Stage 5c for reference).
+- **Logger I/O pruning (`P2-2`), Profile `extractPhotoId` nil handling (`P2-4`), Announcements cache (`P2-5`):** Not yet changed in `fix/audit-mx70-full`.
 
 ## Feature Status Matrix
 | Feature | Status | Evidence / Notes |
