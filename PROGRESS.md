@@ -168,7 +168,10 @@
 - Повторно проверены Stage 1–5c: найдена и исправлена регрессия Stage 4 (ObjectIdentifier reuse) — коммит `62e756d`.
 - Реализованы Stage 6, 7 (7a–7d, без 7e), 8 (8a–8d, 8g), 9 (выборочно безопасные P2).
 - Финальный прогон Python-тестов: `Ran 251 tests in 0.668s — OK (skipped=1)`.
-- Финальная сборка Codemagic: **не выполнена** — `BILLING_NOT_ENABLED` (проверено трижды; сборки не создавались).
+- **Codemagic (новый аккаунт/приложение `6b366db7d34d15045f4e68de`):**
+  - build `6b366dd90270e74c4687d383` (коммит `6ce8f9f`) — **failed** на шаге `Build Mx.dylib`: `UIHooks.xm:3565/3570/3581/3592: no known instance method for selector 'mxEnsureChatObservers' / 'mxRemoveChatObservers'` (Logos `%new`-методы не видны компилятору в точках вызова). Остальные файлы (включая `TLParser.swift`, `Hooks.xm`, `MxDownloadBoost.m`, `Mx.m`, `GhostExceptions.m`) скомпилировались.
+  - Исправление: объявление `@interface UIViewController (MxChatObserversPrivate)` с селекторами перед `%hook ChatControllerImpl` — коммит `ba1430a`.
+  - Повторная сборка `6b366f9359f7fdeb3203ebc7` (коммит `ba1430a`) — запущена, результат ожидается.
 - Создан `FINAL_REPORT.md`; ветка отправлена в `origin/optimization/deepseek`.
 - Stage 10 (P0-5) и Stage 7e (бэкап) не реализованы — требуют согласования.
 
