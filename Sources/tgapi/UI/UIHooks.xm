@@ -3041,10 +3041,6 @@ static void mxApplyProfileHeaderUI(ASDisplayNode *node) {
     injectGhostExceptionButton(node, peerId);
 }
 
-@interface ASDisplayNode (MxSupportGesture)
-- (void)mxAttachSupportGestureForLabel:(NSString *)label;
-@end
-
 %hook ASDisplayNode
 - (void)didEnterHierarchy {
     %orig;

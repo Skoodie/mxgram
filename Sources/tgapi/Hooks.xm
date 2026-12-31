@@ -140,8 +140,6 @@ NSInteger mxParserResponsesCount(void) {
 }
 
 // Forward declaration — defined later in this file, used inside hooked_block
-static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
-                                 BOOL antiSelfDestruct);
 static NSData *mxDecompressIfGzip(NSData *data);
 
 static atomic_bool sMxDisableScreenshot = false;
