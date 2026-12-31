@@ -14,7 +14,7 @@
   - Stage 3 — жизненный цикл `selfDestructingMessageIds` без искусственного лимита (account-scoped + очистка при logout/remove);
   - Stage 7e (бэкап) — вынесен в «требует согласования», не реализуется.
 - [x] Python-тесты до изменений: `Ran 198 tests in 0.499s — OK (skipped=1)`.
-- [ ] Сборка `Mx.dylib` (Codemagic/Theos) — **недоступна в текущем окружении (Windows, нет Theos/Xcode)**.
+- [x] **Codemagic build Stage 0–3:** build `6b365f78c76d6478d55038ea` (ветка `optimization/deepseek`, коммит `86fdc3b`) — `finished`, все шаги `success` (`Verify Swift deletion owner resolution`, `Install Theos`, `Build Mx.dylib`, `Publishing`), артефакт `mxgram_55_artifacts.zip` (1 193 281 B). Компиляция Swift/ObjC подтверждена.
 - [ ] Instruments baseline на физическом iPhone — **недоступно в текущем окружении**.
 
 ## Stage 1 — P1-2 `applyTTLIndicator` / ложный `modified` (выполнено)
@@ -46,6 +46,19 @@
 - Тесты: `Ran 210 tests in 0.577s — OK (skipped=1)`.
 - Компиляция Swift/ObjC, TSan и проверка на iPhone — **не выполнялись**.
 - Откат: `git revert <commit Stage 3>`.
+
+## Stage 4 — P0-2 кэш `msgId`/`peerKey`, убрать regex/dump из горячего пути (код готов, ожидает сборки)
+
+- Изменён `Sources/tgapi/TLParser.swift`:
+  - `import ObjectiveC`;
+  - статические `NSRegularExpression` (`msgIdDescRegex`, `rawValueIdRegex`, `messageIdFallbackRegex`, `dumpMessageIdRegex`) + `firstInt32Group`;
+  - `getMessageId(from:)`: Mirror-путь первым; description/dump-фолбэки — только при неудаче Mirror;
+  - `MxNodeCacheEntry` + `cachedNodeNumber`/`storeNodeNumber` (associated object на узле, ключ — `ObjectIdentifier` элемента, без сильной ссылки на item);
+  - `getMessageIdFromNode`/`getMessagePeerKeyFromNode` используют кэш; regex-фолбэк в `getMessageIdFromNode` — на статических regex, без `dump`.
+- Добавлен тест `tests/test_optimization_stage4_msgid_cache.py`.
+- Тесты: `Ran 213 tests in 0.571s — OK (skipped=1)`.
+- Компиляция: **ожидает Codemagic**. iPhone-проверка (Time Profiler, бейджи/маркеры) — не выполнялась.
+- Откат: `git revert <commit Stage 4>`.
 
 ## Непроведённые проверки (накопленно)
 
