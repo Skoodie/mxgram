@@ -6,6 +6,8 @@
 
 static char kMxRequestAccountContextKey;
 static id mxContextForService(id service);
+static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
+                                 BOOL antiSelfDestruct, int64_t accountId);
 
 static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;

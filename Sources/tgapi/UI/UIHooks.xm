@@ -542,6 +542,10 @@ void showUI() {
 // is shared with the late-attach path.
 // ============================================================
 
+@interface ASDisplayNode (MxSupportGesture)
+- (void)mxAttachSupportGestureForLabel:(NSString *)label;
+@end
+
 %hook ASDisplayNode
 
 %property (nonatomic, strong) UILongPressGestureRecognizer *mxLongPressGesture;
@@ -569,12 +573,12 @@ void showUI() {
     // setAccessibilityLabel: may run on a background ASDisplayNode update queue.
     // Gesture creation/attachment touches UIView, so perform it on main.
     if (!NSThread.isMainThread) {
-        __weak ASDisplayNode *weakParent = parent;
+        __weak ASDisplayNode *weakSelf = self;
         NSString *labelCopy = [label copy];
         dispatch_async(dispatch_get_main_queue(), ^{
-            ASDisplayNode *strongParent = weakParent;
-            if (strongParent) {
-                [strongParent mxAttachSupportGestureForLabel:labelCopy];
+            ASDisplayNode *strongSelf = weakSelf;
+            if (strongSelf) {
+                [strongSelf mxAttachSupportGestureForLabel:labelCopy];
             }
         });
         return;
@@ -3036,6 +3040,10 @@ static void mxApplyProfileHeaderUI(ASDisplayNode *node) {
     mxDiagProfileNode(cls, peerId, node);
     injectGhostExceptionButton(node, peerId);
 }
+
+@interface ASDisplayNode (MxSupportGesture)
+- (void)mxAttachSupportGestureForLabel:(NSString *)label;
+@end
 
 %hook ASDisplayNode
 - (void)didEnterHierarchy {
