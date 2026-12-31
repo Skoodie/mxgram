@@ -54,7 +54,14 @@ enum {
     kMxNodeFlagPinnedPanel       = 1 << 5,
 };
 
+static atomic_uintptr_t sMxLastNodeClass = 0;
+static atomic_uint_fast32_t sMxLastNodeFlags = 0;
+
 static uint32_t mxNodeFlagsForClass(Class cls) {
+    uintptr_t clsBits = (uintptr_t)(__bridge void *)cls;
+    if (atomic_load_explicit(&sMxLastNodeClass, memory_order_relaxed) == clsBits) {
+        return (uint32_t)atomic_load_explicit(&sMxLastNodeFlags, memory_order_relaxed);
+    }
     static CFMutableDictionaryRef cache = NULL;
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     os_unfair_lock_lock(&lock);
@@ -64,7 +71,10 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
     uintptr_t cached = 0;
     if (CFDictionaryGetValueIfPresent(cache, (__bridge const void *)cls, (const void **)&cached)) {
         os_unfair_lock_unlock(&lock);
-        return (uint32_t)(cached - 1);
+        uint32_t flags = (uint32_t)(cached - 1);
+        atomic_store_explicit(&sMxLastNodeClass, clsBits, memory_order_relaxed);
+        atomic_store_explicit(&sMxLastNodeFlags, flags, memory_order_relaxed);
+        return flags;
     }
     os_unfair_lock_unlock(&lock);
 
@@ -86,6 +96,8 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
     os_unfair_lock_lock(&lock);
     CFDictionarySetValue(cache, (__bridge const void *)cls, (const void *)(uintptr_t)(flags + 1));
     os_unfair_lock_unlock(&lock);
+    atomic_store_explicit(&sMxLastNodeClass, clsBits, memory_order_relaxed);
+    atomic_store_explicit(&sMxLastNodeFlags, flags, memory_order_relaxed);
     return flags;
 }
 
@@ -2534,6 +2546,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 }
 
 static NSHashTable *activeMessageNodes = nil;
+static NSMapTable *activeMessageNodesById = nil;
 
 // A journal entry or a deletion marker alone does not prove that the chat still has the message.
 UIView *MxVisibleJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted) {
@@ -2692,9 +2705,18 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     NSArray *deletedIds = note.userInfo[@"ids"];
     if (!resume && !deletedIds.count) return;
     
-    NSHashTable *nodesCopy = nil;
+    NSMutableArray<ASDisplayNode *> *nodesCopy = [NSMutableArray array];
     @synchronized(activeMessageNodes) {
-        nodesCopy = [activeMessageNodes copy];
+        if (resume) {
+            for (ASDisplayNode *n in activeMessageNodes) [nodesCopy addObject:n];
+        } else if (activeMessageNodesById) {
+            for (NSNumber *deletedId in deletedIds) {
+                ASDisplayNode *n = [activeMessageNodesById objectForKey:deletedId];
+                if (n && ![nodesCopy containsObject:n]) [nodesCopy addObject:n];
+            }
+        } else {
+            for (ASDisplayNode *n in activeMessageNodes) [nodesCopy addObject:n];
+        }
     }
     
     for (ASDisplayNode *node in nodesCopy) {
@@ -3033,6 +3055,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         activeMessageNodes = [NSHashTable weakObjectsHashTable];
+        activeMessageNodesById = [NSMapTable strongToWeakObjectsMapTable];
     });
 
     @synchronized(activeMessageNodes) {
@@ -3040,6 +3063,11 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     }
 
     NSNumber *msgId = [TLParser getMessageIdFromNode:self];
+    if (msgId) {
+        @synchronized(activeMessageNodes) {
+            [activeMessageNodesById setObject:self forKey:msgId];
+        }
+    }
     NSNumber *nodePeerKey = msgId ? [TLParser getMessagePeerKeyFromNode:self] : nil;
     BOOL isDeletedMsg = (needRevoke && msgId && [TLParser isDeleted:msgId peer:nodePeerKey]);
     BOOL isSelfDestructMsg = (needSelfDestruct && msgId && [TLParser isMessageSelfDestructing:msgId]);
@@ -3374,24 +3402,41 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     int64_t activeAcc = [TLParser confirmedActiveAccountId];
     int64_t peerId = activeAcc > 0 ? mxExtractChatPeerId(vc) : 0;
     mxUpdateChatShield(vc, activeAcc, peerId, refresh);
+    // Layout-only refreshes (viewDidLayoutSubviews) must not re-read the
+    // deleted journal when account/peer/feature state has not changed.
+    static char kMxPillCacheKey;
+    if (!refresh) {
+        NSArray *cached = objc_getAssociatedObject(vc, &kMxPillCacheKey);
+        if (cached.count == 4 &&
+            [cached[0] longLongValue] == activeAcc &&
+            [cached[1] longLongValue] == peerId &&
+            [cached[2] boolValue] == enabled) {
+            mxLayoutChatControls(vc.view);
+            return;
+        }
+    }
     if (!enabled || !mxBoolDefaultTrue(kShowDeletedPill)) {
         [existing removeFromSuperview];
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
         return;
     }
     if (activeAcc <= 0) {
         [existing removeFromSuperview];
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         MxDebugLogRecordChatUIStat(MxChatUIStatAccountResFailure, 1);
         mxLogChatUIReasonOnce(vc, "Render failed", "account_unresolved");
         return;
     }
     if (peerId == 0) {
         [existing removeFromSuperview];
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     NSArray<NSDictionary *> *items = [TLParser deletedMessagesLogForPeer:peerId];
     if (items.count == 0) {
         [existing removeFromSuperview];
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxLogChatUIReasonOnce(vc, "No matching entries", "empty_history");
         return;
     }
@@ -3439,12 +3484,64 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     UILabel *lbl = (UILabel *)[pill.contentView viewWithTag:2];
     lbl.text = [NSString stringWithFormat:@"%lu", (unsigned long)items.count];
     pill.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённые сообщения: %lu", @"Deleted messages: %lu"), (unsigned long)items.count];
+    objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(items.count)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     mxLayoutChatControls(vc.view);
     [vc.view bringSubviewToFront:pill];
 }
 
 %hook _TtC10TelegramUI18ChatControllerImpl
+%new
+- (void)mxEnsureChatObservers {
+    if (objc_getAssociatedObject(self, "mxDeletedPillObs")) return;
+    __weak UIViewController *weakSelf = (UIViewController *)self;
+    id tok = [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"MxDeletedLogUpdated"
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(__unused NSNotification *n) {
+                    mxUpdateChatDeletedPill(weakSelf, YES);
+                }];
+    objc_setAssociatedObject(self, "mxDeletedPillObs", tok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id policyToken = [NSNotificationCenter.defaultCenter addObserverForName:@"MxProtectionPolicyDidChange"
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+            mxUpdateChatDeletedPill(weakSelf, YES);
+        }];
+    objc_setAssociatedObject(self, "mxProtectionObs", policyToken, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id accTok = [[NSNotificationCenter defaultCenter]
+        addObserverForName:@"MxAccountDidChange"
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(__unused NSNotification *n) {
+                    UIViewController *s = weakSelf;
+                    if (s && s.isViewLoaded) {
+                        [[s.view viewWithTag:kMxChatDeletedPillTag] removeFromSuperview];
+                        [[s.view viewWithTag:kMxChatProtectionTag] removeFromSuperview];
+                        objc_setAssociatedObject(s, "mxCachedChatPeerKey", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    }
+                    mxUpdateChatDeletedPill(s, YES);
+                    MX_LOG_DEBUG(MxLogCatChatUI, "Account UI refreshed");
+                }];
+    objc_setAssociatedObject(self, "mxAccountChangeObs", accTok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+%new
+- (void)mxRemoveChatObservers {
+    id policyToken = objc_getAssociatedObject(self, "mxProtectionObs");
+    if (policyToken) {
+        [NSNotificationCenter.defaultCenter removeObserver:policyToken];
+        objc_setAssociatedObject(self, "mxProtectionObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id tok = objc_getAssociatedObject(self, "mxDeletedPillObs");
+    if (tok) {
+        [[NSNotificationCenter defaultCenter] removeObserver:tok];
+        objc_setAssociatedObject(self, "mxDeletedPillObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id accTok = objc_getAssociatedObject(self, "mxAccountChangeObs");
+    if (accTok) {
+        [[NSNotificationCenter defaultCenter] removeObserver:accTok];
+        objc_setAssociatedObject(self, "mxAccountChangeObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
 - (void)viewDidLoad {
     %orig;
     @try {
@@ -3465,36 +3562,12 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         });
         MxDebugLogRecordChatUIStat(MxChatUIStatControllersAttached, 1);
         MX_LOG_DEBUG(MxLogCatChatUI, "Controller attached");
-        __weak UIViewController *weakSelf = (UIViewController *)self;
-        id tok = [[NSNotificationCenter defaultCenter]
-            addObserverForName:@"MxDeletedLogUpdated"
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(__unused NSNotification *n) {
-                        mxUpdateChatDeletedPill(weakSelf, YES);
-                    }];
-        objc_setAssociatedObject(self, "mxDeletedPillObs", tok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        id policyToken = [NSNotificationCenter.defaultCenter addObserverForName:@"MxProtectionPolicyDidChange"
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-                mxUpdateChatDeletedPill(weakSelf, YES);
-            }];
-        objc_setAssociatedObject(self, "mxProtectionObs", policyToken, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        id accTok = [[NSNotificationCenter defaultCenter]
-            addObserverForName:@"MxAccountDidChange"
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(__unused NSNotification *n) {
-                        UIViewController *s = weakSelf;
-                        if (s && s.isViewLoaded) {
-                            [[s.view viewWithTag:kMxChatDeletedPillTag] removeFromSuperview];
-                            [[s.view viewWithTag:kMxChatProtectionTag] removeFromSuperview];
-                            objc_setAssociatedObject(s, "mxCachedChatPeerKey", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                        }
-                        mxUpdateChatDeletedPill(s, YES);
-                        MX_LOG_DEBUG(MxLogCatChatUI, "Account UI refreshed");
-                    }];
-        objc_setAssociatedObject(self, "mxAccountChangeObs", accTok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self mxEnsureChatObservers];
     } @catch (NSException *e) {}
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    @try { [self mxEnsureChatObservers]; } @catch (NSException *e) {}
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
@@ -3502,6 +3575,10 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     MX_LOG_DEBUG(MxLogCatChatUI, "Controller appeared");
     @try { [TLParser inspectAndRegisterAccountContext:self]; } @catch (NSException *e) {}
     mxUpdateChatDeletedPill((UIViewController *)self, YES);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    @try { [self mxRemoveChatObservers]; } @catch (NSException *e) {}
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
@@ -3512,18 +3589,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     mxUpdateChatDeletedPill((UIViewController *)self, NO);
 }
 - (void)dealloc {
-    id policyToken = objc_getAssociatedObject(self, "mxProtectionObs");
-    if (policyToken) [NSNotificationCenter.defaultCenter removeObserver:policyToken];
-    id tok = objc_getAssociatedObject(self, "mxDeletedPillObs");
-    if (tok) {
-        [[NSNotificationCenter defaultCenter] removeObserver:tok];
-        objc_setAssociatedObject(self, "mxDeletedPillObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    id accTok = objc_getAssociatedObject(self, "mxAccountChangeObs");
-    if (accTok) {
-        [[NSNotificationCenter defaultCenter] removeObserver:accTok];
-        objc_setAssociatedObject(self, "mxAccountChangeObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    [self mxRemoveChatObservers];
     %orig;
 }
 %end

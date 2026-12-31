@@ -1781,6 +1781,12 @@ class TLParser: NSObject {
         }
         loadEditHistory()
         installApiLogger()
+        // Warm the lazy peer-name/avatar JSON caches off the main thread so the
+        // first journal/protection screen does not parse them on the UI thread.
+        peerNameQueue.async {
+            _ = _peerNames
+            _ = peerAvatars
+        }
     }
 
     // MARK: - Background Notification Cache Import (from NotificationServiceExtension)
@@ -5147,7 +5153,7 @@ class TLParser: NSObject {
             // Bit 10 is noforwards in some versions, clearing multiple bits for safety
             let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
             let newFlags = data.flags & mask
-            let newFlags2 = data.flags2 & mask
+            var newFlags2 = data.flags2 & mask
             
             if newFlags == data.flags && newFlags2 == data.flags2 {
                 return (chatFull, false)
