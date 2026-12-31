@@ -2,6 +2,7 @@
 #import <os/lock.h>
 #include <stdatomic.h>
 #include <zlib.h>
+#define kChannelsReadHistory -871347913
 
 static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
@@ -168,7 +169,6 @@ static inline BOOL mxNeedsResponsePatching(void) {
   return atomic_load(&sMxNeedsPatching) || atomic_load(&sMxUserIdUnknown);
 }
 
-#define kChannelsReadHistory -871347913
 
 %group MainAppHooks
 
