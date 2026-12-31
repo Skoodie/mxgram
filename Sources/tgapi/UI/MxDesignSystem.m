@@ -1,6 +1,7 @@
 #import "MxDesignSystem.h"
 #import <ImageIO/ImageIO.h>
 #import "../Constants.h"
+#import "../Headers.h"
 #import "../Logger/Logger.h"
 
 // Decode only bounded thumbnails. Never fetch media or retain full-sized images.
@@ -52,6 +53,54 @@ UIImage *mxJournalThumbnail(NSString *encoded) {
     [cache setObject:result forKey:encoded cost:CGImageGetBytesPerRow(image) * CGImageGetHeight(image)];
     CGImageRelease(image);
     return result;
+}
+
+UIImage *mxJournalSavedMediaThumbnail(NSString *fileRef) {
+    if (![fileRef isKindOfClass:NSString.class] || !fileRef.length) return nil;
+    if (![fileRef hasPrefix:@"file:"]) return nil;
+    NSString *path = [TLParser savedMediaPathForFileRef:fileRef];
+    if (!path.length) return nil;
+    static NSCache<NSString *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 48;
+        cache.totalCostLimit = 8 * 1024 * 1024;
+    });
+    NSString *cacheKey = [@"media:" stringByAppendingString:fileRef];
+    UIImage *cached = [cache objectForKey:cacheKey];
+    if (cached) return cached;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!source) return nil;
+    NSDictionary *options = @{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @512,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!image) return nil;
+    UIImage *result = [UIImage imageWithCGImage:image];
+    [cache setObject:result forKey:cacheKey cost:CGImageGetBytesPerRow(image) * CGImageGetHeight(image)];
+    CGImageRelease(image);
+    return result;
+}
+
+BOOL mxPresentSavedMedia(UIViewController *presenter, NSString *fileRef, NSString *kind) {
+    if (!presenter || ![fileRef isKindOfClass:NSString.class] || !fileRef.length) return NO;
+    NSString *path = [TLParser savedMediaPathForFileRef:fileRef];
+    if (!path.length) return NO;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    (void)kind;
+    UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    if (activity.popoverPresentationController) {
+        activity.popoverPresentationController.sourceView = presenter.view;
+        activity.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),
+                                                                       CGRectGetMidY(presenter.view.bounds), 1, 1);
+    }
+    [presenter presentViewController:activity animated:YES completion:nil];
+    return YES;
 }
 
 UIImage *mxJournalAvatar(NSString *encoded, NSString *name, int64_t peer) {

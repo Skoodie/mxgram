@@ -17,6 +17,8 @@
 + (int64_t)confirmedActiveAccountId;
 + (NSString *)cachedAvatarForId:(int64_t)peerId accountId:(int64_t)accountId;
 + (void)clearPhotoPreviews;
++ (void)clearSavedMedia;
++ (NSString *)savedMediaPathForFileRef:(NSString *)fileRef;
 + (uint64_t)accountStateVersion;
 + (NSDictionary<NSString *, NSNumber *> *)journalActivityForAccountId:(int64_t)accountId;
 + (NSDictionary<NSString *, NSNumber *> *)parserActivity;

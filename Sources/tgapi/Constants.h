@@ -145,6 +145,7 @@
 #define kBackgroundNotificationCache @"MxBackgroundNotificationCache"
 #define kShowDeletedPill @"MxShowDeletedPill"
 #define kSavePhotoPreviews @"MxSavePhotoPreviews"
+#define kSaveProtectedMedia @"MxSaveProtectedMedia"
 
 // The two addresses this tweak reaches out to. Kept here so both the settings
 // screen and the first-run welcome alert open the same channel.

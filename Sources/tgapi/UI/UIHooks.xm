@@ -2990,6 +2990,29 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 
 static const NSInteger kMxChatDeletedPillTag = 998811;
 static const NSInteger kMxChatProtectionTag = 998812;
+static const NSInteger kMxChatDeletedCardTag = 998813;
+
+static void mxLayoutChatDeletedCardContent(UIView *card) {
+    if (!card) return;
+    CGFloat width = CGRectGetWidth(card.bounds);
+    if (width <= 0) return;
+    UIImageView *thumb = (UIImageView *)[card viewWithTag:10];
+    UILabel *header = (UILabel *)[card viewWithTag:11];
+    UIButton *close = (UIButton *)[card viewWithTag:12];
+    UILabel *text = (UILabel *)[card viewWithTag:13];
+    UILabel *badge = (UILabel *)[card viewWithTag:14];
+    UIButton *open = (UIButton *)[card viewWithTag:15];
+    BOOL hasThumb = thumb && !thumb.hidden && thumb.image != nil;
+    CGFloat contentX = hasThumb ? 72.0 : 12.0;
+    CGFloat contentRight = width - 12.0;
+    if (thumb) thumb.frame = CGRectMake(10.0, 10.0, 52.0, 52.0);
+    if (close) close.frame = CGRectMake(width - 36.0, 6.0, 30.0, 30.0);
+    if (header) header.frame = CGRectMake(contentX, 8.0, MAX(0.0, contentRight - contentX - 38.0), 16.0);
+    if (text) text.frame = CGRectMake(contentX, 26.0, MAX(0.0, contentRight - contentX), 42.0);
+    CGFloat openW = MIN(126.0, MAX(88.0, width * 0.36));
+    if (open) open.frame = CGRectMake(contentRight - openW, 72.0, openW, 28.0);
+    if (badge) badge.frame = CGRectMake(contentX, 74.0, MAX(0.0, contentRight - contentX - openW - 8.0), 18.0);
+}
 
 // Keep the panel weak and scoped to the chat that owns it. Its height changes
 // with the pinned item, the font and the current Swiftgram layout.
@@ -3012,6 +3035,14 @@ static void mxLayoutChatControls(UIView *root) {
     CGRect pillFrame = CGRectMake(right - 104.0, top, 64.0, 32.0);
     if (shield && !CGRectEqualToRect(shield.frame, shieldFrame)) shield.frame = shieldFrame;
     if (pill && !CGRectEqualToRect(pill.frame, pillFrame)) pill.frame = pillFrame;
+    UIView *card = [root viewWithTag:kMxChatDeletedCardTag];
+    if (card && !card.hidden) {
+        CGFloat left = root.safeAreaInsets.left + 12.0;
+        CGFloat width = MAX(0.0, CGRectGetWidth(root.bounds) - root.safeAreaInsets.left - root.safeAreaInsets.right - 24.0);
+        CGRect cardFrame = CGRectMake(left, top + 40.0, width, 104.0);
+        if (!CGRectEqualToRect(card.frame, cardFrame)) card.frame = cardFrame;
+        mxLayoutChatDeletedCardContent(card);
+    }
 }
 
 static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
@@ -3179,6 +3210,22 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
     return MxHookTxt(@"Ожидание / недоступно", @"Pending / unavailable");
 }
 
+static NSString *mxDeletedMediaKindLabel(NSString *kind) {
+    if ([kind isEqualToString:@"photo"] || [kind isEqualToString:@"image"]) return MxHookTxt(@"Фото", @"Photo");
+    if ([kind isEqualToString:@"video"]) return MxHookTxt(@"Видео", @"Video");
+    if ([kind isEqualToString:@"voice"]) return MxHookTxt(@"Голосовое", @"Voice");
+    if ([kind isEqualToString:@"audio"]) return MxHookTxt(@"Аудио", @"Audio");
+    if ([kind isEqualToString:@"sticker"]) return MxHookTxt(@"Стикер", @"Sticker");
+    return MxHookTxt(@"Файл", @"File");
+}
+
+static NSString *mxDeletedMediaBadge(NSDictionary *item) {
+    NSString *mediaFile = [item[@"mediaFile"] isKindOfClass:NSString.class] ? item[@"mediaFile"] : @"";
+    if (!mediaFile.length) return nil;
+    NSString *kind = [item[@"mediaKind"] isKindOfClass:NSString.class] ? item[@"mediaKind"] : @"document";
+    return [NSString stringWithFormat:MxHookTxt(@"Сохранено: %@", @"Saved: %@"), mxDeletedMediaKindLabel(kind)];
+}
+
 @interface MxChatDeletedSheetController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, assign) int64_t peerId;
 @property (nonatomic, assign) int64_t accountId;
@@ -3310,8 +3357,26 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
     cell.textLabel.text = text;
     NSString *author = [item[@"authorName"] isKindOfClass:NSString.class] ? item[@"authorName"] : nil;
     NSString *detail = [NSString stringWithFormat:@"%@ · %@", timeStr, mxDeletedSourceLabel(src)];
+    NSString *mediaBadge = mxDeletedMediaBadge(item);
+    if (mediaBadge.length) detail = [NSString stringWithFormat:@"%@ · %@", detail, mediaBadge];
     cell.detailTextLabel.text = author.length ? [NSString stringWithFormat:@"%@ · %@", author, detail] : detail;
-    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", text, mxDeletedSourceLabel(src)];
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", text, detail];
+    cell.imageView.image = nil;
+    UIImage *thumb = mxJournalThumbnail(item[@"photoPreview"]);
+    if (!thumb && [item[@"mediaFile"] isKindOfClass:NSString.class] &&
+        ([item[@"mediaKind"] isEqualToString:@"photo"] || [item[@"mediaKind"] isEqualToString:@"image"])) {
+        thumb = mxJournalSavedMediaThumbnail(item[@"mediaFile"]);
+    }
+    if (thumb) {
+        cell.imageView.image = thumb;
+        cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+        cell.imageView.clipsToBounds = YES;
+        cell.imageView.layer.cornerRadius = 6.0;
+    } else if ([item[@"mediaFile"] isKindOfClass:NSString.class] && [item[@"mediaFile"] length]) {
+        cell.imageView.image = [UIImage systemImageNamed:@"paperclip"];
+        cell.imageView.tintColor = [UIColor secondaryLabelColor];
+        cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    }
     return cell;
 }
 
@@ -3339,6 +3404,11 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSDictionary *item = self.entries[(NSUInteger)indexPath.row];
+    NSString *mediaFile = [item[@"mediaFile"] isKindOfClass:NSString.class] ? item[@"mediaFile"] : @"";
+    if (mediaFile.length && mxPresentSavedMedia(self, mediaFile, item[@"mediaKind"])) {
+        MxHapticLight();
+        return;
+    }
     NSString *text = [item[@"text"] isKindOfClass:[NSString class]] ? item[@"text"] : @"";
     if (text.length > 0) {
         [UIPasteboard generalPasteboard].string = text;
@@ -3347,18 +3417,22 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
 }
 @end
 
-@interface MxChatDeletedPillHelper : NSObject
+@interface MxChatDeletedPillHelper : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, assign) int64_t peerId;
+@property (nonatomic, copy) NSString *cardEntryKey;
 - (void)didTapPill:(id)sender;
 - (void)didTapShield:(id)sender;
+- (void)didTapCard:(id)sender;
+- (void)didTapCardOpenLog:(id)sender;
+- (void)didTapCardClose:(id)sender;
 @end
 
 @implementation MxChatDeletedPillHelper
 - (void)didTapShield:(id)sender {
     [MxAccountChatProtectionViewController presentForPeer:self.peerId fromController:self.hostVC];
 }
-- (void)didTapPill:(id)sender {
+- (void)mxPresentDeletedSheet {
     UIViewController *vc = self.hostVC;
     if (!vc || self.peerId == 0) return;
     MxChatDeletedSheetController *sheet = [[MxChatDeletedSheetController alloc] init];
@@ -3368,6 +3442,34 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     mxApplyClientThemeToViewController(nav, vc);
     [vc presentViewController:nav animated:YES completion:nil];
+}
+- (void)didTapPill:(id)sender {
+    [self mxPresentDeletedSheet];
+}
+- (void)didTapCard:(id)sender {
+    [self mxPresentDeletedSheet];
+}
+- (void)didTapCardOpenLog:(id)sender {
+    [self mxPresentDeletedSheet];
+}
+- (void)didTapCardClose:(id)sender {
+    UIViewController *vc = self.hostVC;
+    if (!vc || !vc.isViewLoaded) return;
+    if (self.cardEntryKey.length) {
+        objc_setAssociatedObject(vc, "mxChatCardDismissedKey", self.cardEntryKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    UIView *card = [vc.view viewWithTag:kMxChatDeletedCardTag];
+    [card removeFromSuperview];
+    mxLayoutChatControls(vc.view);
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    UIView *view = touch.view;
+    while (view) {
+        if ([view isKindOfClass:[UIControl class]]) return NO;
+        if (view == self.hostVC.view) break;
+        view = view.superview;
+    }
+    return YES;
 }
 @end
 
@@ -3453,6 +3555,127 @@ static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t pe
     mxLayoutChatControls(vc.view);
 }
 
+static void mxUpdateChatDeletedCard(UIViewController *vc, MxChatDeletedPillHelper *helper,
+                                    int64_t activeAcc, int64_t peerId, NSArray<NSDictionary *> *items) {
+    if (!vc || !vc.isViewLoaded || !helper) return;
+    UIView *existing = [vc.view viewWithTag:kMxChatDeletedCardTag];
+    NSDictionary *entry = items.firstObject;
+    if (!entry || activeAcc <= 0 || peerId == 0) {
+        [existing removeFromSuperview];
+        return;
+    }
+    int32_t msgId = [entry[@"id"] intValue];
+    double ts = [entry[@"ts"] doubleValue];
+    NSString *entryKey = [NSString stringWithFormat:@"%d|%.3f", msgId, ts];
+    NSString *dismissed = objc_getAssociatedObject(vc, "mxChatCardDismissedKey");
+    if (dismissed.length && [dismissed isEqualToString:entryKey]) {
+        [existing removeFromSuperview];
+        return;
+    }
+    if (existing) {
+        MxChatDeletedPillHelper *bound = objc_getAssociatedObject(existing, @selector(didTapCard:));
+        if (bound != helper) {
+            [existing removeFromSuperview];
+            existing = nil;
+        }
+    }
+    UIVisualEffectView *card = [existing isKindOfClass:[UIVisualEffectView class]]
+        ? (UIVisualEffectView *)existing : nil;
+    if (!card) {
+        card = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+        card.tag = kMxChatDeletedCardTag;
+        card.layer.cornerRadius = 16.0;
+        card.layer.masksToBounds = YES;
+        card.layer.borderWidth = 0.5;
+        card.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
+        card.layer.zPosition = 890.0;
+
+        UIImageView *thumb = [[UIImageView alloc] initWithFrame:CGRectZero];
+        thumb.tag = 10;
+        thumb.contentMode = UIViewContentModeScaleAspectFill;
+        thumb.clipsToBounds = YES;
+        thumb.layer.cornerRadius = 10.0;
+        thumb.backgroundColor = [UIColor tertiarySystemFillColor];
+        thumb.hidden = YES;
+        [card.contentView addSubview:thumb];
+
+        UILabel *header = [[UILabel alloc] initWithFrame:CGRectZero];
+        header.tag = 11;
+        header.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+        header.textColor = [UIColor secondaryLabelColor];
+        header.lineBreakMode = NSLineBreakByTruncatingTail;
+        [card.contentView addSubview:header];
+
+        UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+        close.tag = 12;
+        close.tintColor = [UIColor secondaryLabelColor];
+        [close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
+        close.accessibilityLabel = MxHookTxt(@"Скрыть карточку", @"Hide card");
+        [card.contentView addSubview:close];
+
+        UILabel *text = [[UILabel alloc] initWithFrame:CGRectZero];
+        text.tag = 13;
+        text.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightRegular];
+        text.textColor = [UIColor labelColor];
+        text.numberOfLines = 2;
+        text.lineBreakMode = NSLineBreakByTruncatingTail;
+        [card.contentView addSubview:text];
+
+        UILabel *badge = [[UILabel alloc] initWithFrame:CGRectZero];
+        badge.tag = 14;
+        badge.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
+        badge.textColor = [UIColor systemBlueColor];
+        badge.lineBreakMode = NSLineBreakByTruncatingTail;
+        [card.contentView addSubview:badge];
+
+        UIButton *open = [UIButton buttonWithType:UIButtonTypeSystem];
+        open.tag = 15;
+        open.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+        open.layer.cornerRadius = 14.0;
+        open.backgroundColor = [UIColor tertiarySystemFillColor];
+        [open setTitle:MxHookTxt(@"Открыть журнал", @"Open log") forState:UIControlStateNormal];
+        open.accessibilityLabel = MxHookTxt(@"Открыть журнал удалённых сообщений", @"Open deleted messages log");
+        [card.contentView addSubview:open];
+
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:helper action:@selector(didTapCard:)];
+        tap.delegate = helper;
+        [card addGestureRecognizer:tap];
+        [close addTarget:helper action:@selector(didTapCardClose:) forControlEvents:UIControlEventTouchUpInside];
+        [open addTarget:helper action:@selector(didTapCardOpenLog:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(card, @selector(didTapCard:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [vc.view addSubview:card];
+    }
+    helper.hostVC = vc;
+    helper.peerId = peerId;
+    helper.cardEntryKey = entryKey;
+
+    NSString *textValue = [entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : @"";
+    NSString *author = [entry[@"authorName"] isKindOfClass:NSString.class] ? entry[@"authorName"] : @"";
+    UILabel *header = (UILabel *)[card.contentView viewWithTag:11];
+    header.text = author.length ? [NSString stringWithFormat:MxHookTxt(@"Удалённое сообщение · %@", @"Deleted message · %@"), author]
+                                : MxHookTxt(@"Удалённое сообщение", @"Deleted message");
+    UILabel *textLabel = (UILabel *)[card.contentView viewWithTag:13];
+    textLabel.text = textValue.length ? textValue : MxHookTxt(@"Текст недоступен", @"Text unavailable");
+    UILabel *badge = (UILabel *)[card.contentView viewWithTag:14];
+    NSString *badgeText = mxDeletedMediaBadge(entry);
+    badge.text = badgeText ?: @"";
+    badge.hidden = (badgeText.length == 0);
+    UIImageView *thumb = (UIImageView *)[card.contentView viewWithTag:10];
+    UIImage *image = mxJournalThumbnail(entry[@"photoPreview"]);
+    if (!image && [entry[@"mediaFile"] isKindOfClass:NSString.class] &&
+        ([entry[@"mediaKind"] isEqualToString:@"photo"] || [entry[@"mediaKind"] isEqualToString:@"image"])) {
+        image = mxJournalSavedMediaThumbnail(entry[@"mediaFile"]);
+    }
+    thumb.image = image;
+    thumb.hidden = (image == nil);
+    card.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённое сообщение: %@", @"Deleted message: %@"), textValue];
+    card.accessibilityHint = MxHookTxt(@"Нажмите, чтобы открыть журнал чата", @"Tap to open the chat log");
+    mxLayoutChatControls(vc.view);
+    [vc.view bringSubviewToFront:card];
+    UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
+    if (shield) [vc.view bringSubviewToFront:shield];
+}
+
 static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     if (!vc) {
         mxLogChatUIReasonOnce(nil, "Refresh failed", "controller_nil");
@@ -3470,6 +3693,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     BOOL enabled = [d boolForKey:kAntiRevoke] || [d boolForKey:kAntiAutoDelete];
     UIView *existing = [vc.view viewWithTag:kMxChatDeletedPillTag];
+    UIView *existingCard = [vc.view viewWithTag:kMxChatDeletedCardTag];
     int64_t activeAcc = [TLParser confirmedActiveAccountId];
     int64_t peerId = activeAcc > 0 ? mxExtractChatPeerId(vc) : 0;
     mxUpdateChatShield(vc, activeAcc, peerId, refresh);
@@ -3495,12 +3719,14 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     }
     if (!enabled || !showPill) {
         [existing removeFromSuperview];
+        [existingCard removeFromSuperview];
         objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
         return;
     }
     if (activeAcc <= 0) {
         [existing removeFromSuperview];
+        [existingCard removeFromSuperview];
         objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         MxDebugLogRecordChatUIStat(MxChatUIStatAccountResFailure, 1);
         mxLogChatUIReasonOnce(vc, "Render failed", "account_unresolved");
@@ -3508,6 +3734,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     }
     if (peerId == 0) {
         [existing removeFromSuperview];
+        [existingCard removeFromSuperview];
         objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
@@ -3515,6 +3742,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     mxTraceChatOpen(activeAcc, peerId, items.count);
     if (items.count == 0) {
         [existing removeFromSuperview];
+        [existingCard removeFromSuperview];
         objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxLogChatUIReasonOnce(vc, "No matching entries", "empty_history");
         return;
@@ -3566,8 +3794,11 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     pill.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённые сообщения: %lu", @"Deleted messages: %lu"), (unsigned long)items.count];
     objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(items.count)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
+    mxUpdateChatDeletedCard(vc, helper, activeAcc, peerId, items);
     mxLayoutChatControls(vc.view);
     [vc.view bringSubviewToFront:pill];
+    UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
+    if (shield) [vc.view bringSubviewToFront:shield];
 }
 
 @interface UIViewController (MxChatObserversPrivate)
@@ -3602,7 +3833,9 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
                     if (s && s.isViewLoaded) {
                         [[s.view viewWithTag:kMxChatDeletedPillTag] removeFromSuperview];
                         [[s.view viewWithTag:kMxChatProtectionTag] removeFromSuperview];
+                        [[s.view viewWithTag:kMxChatDeletedCardTag] removeFromSuperview];
                         objc_setAssociatedObject(s, "mxCachedChatPeerKey", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        objc_setAssociatedObject(s, "mxChatCardDismissedKey", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                     }
                     mxUpdateChatDeletedPill(s, YES);
                     MX_LOG_DEBUG(MxLogCatChatUI, "Account UI refreshed");

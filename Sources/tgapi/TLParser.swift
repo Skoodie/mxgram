@@ -1049,10 +1049,24 @@ class TLParser: NSObject {
         guard UserDefaults.standard.bool(forKey: photoPreviewsKey) else { return [:] }
         return mxLoadJSON("pending_photo_refs.json", udKey: "", as: [String: [String: Any]].self, fallback: [:])
     }()
+    // Opt-in copies of media from deleted/expiring messages. Files stay in
+    // mx_data/media and are never uploaded, logged or included in backups.
+    private static let savedMediaKey = "MxSaveProtectedMedia"
+    private static let savedMediaDirName = "media"
+    private static let maxSavedMediaBytes = 50 * 1024 * 1024
+    private static var pendingMediaRefs: [String: [String: Any]] = {
+        guard UserDefaults.standard.bool(forKey: savedMediaKey) else { return [:] }
+        return mxLoadJSON("pending_media_refs.json", udKey: "", as: [String: [String: Any]].self, fallback: [:])
+    }()
 
     private static var photoPreviewsDir: URL? {
         guard let base = mxDataDir else { return nil }
         return base.appendingPathComponent(photoPreviewsDirName, isDirectory: true)
+    }
+
+    private static var savedMediaDir: URL? {
+        guard let base = mxDataDir else { return nil }
+        return base.appendingPathComponent(savedMediaDirName, isDirectory: true)
     }
 
     private static func photoRef(_ media: Api.MessageMedia?) -> [String: Any]? {
@@ -1253,6 +1267,328 @@ class TLParser: NSObject {
                 if _deletedLogCache[index].removeValue(forKey: "photoPreview") != nil { changed = true }
             }
             if changed { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
+        }
+    }
+
+    private static func bytesEqual(_ bytes: [UInt8], _ ascii: String, at offset: Int = 0) -> Bool {
+        let target = Array(ascii.utf8)
+        guard offset >= 0, bytes.count >= offset + target.count else { return false }
+        for index in 0..<target.count where bytes[offset + index] != target[index] { return false }
+        return true
+    }
+
+    private static func mediaMimeExtension(_ mime: String) -> String {
+        switch mime.lowercased() {
+        case "image/jpeg", "image/jpg": return "jpg"
+        case "image/png": return "png"
+        case "image/webp": return "webp"
+        case "image/gif": return "gif"
+        case "video/mp4": return "mp4"
+        case "video/quicktime": return "mov"
+        case "video/webm": return "webm"
+        case "audio/ogg", "audio/opus": return "ogg"
+        case "audio/mpeg": return "mp3"
+        case "audio/mp4", "audio/x-m4a": return "m4a"
+        case "audio/wav", "audio/x-wav": return "wav"
+        case "audio/flac": return "flac"
+        case "application/pdf": return "pdf"
+        case "application/zip": return "zip"
+        default: return ""
+        }
+    }
+
+    private static func mediaFilePrefix(_ url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let data = handle.readData(ofLength: 16)
+        return data.isEmpty ? nil : data
+    }
+
+    private static func detectMediaExtension(_ prefix: Data, kind: String, mime: String, fileName: String) -> String? {
+        let bytes = [UInt8](prefix)
+        var ext: String?
+        if bytes.count >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff {
+            ext = "jpg"
+        } else if bytes.count >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47 &&
+                  bytes[4] == 0x0d && bytes[5] == 0x0a && bytes[6] == 0x1a && bytes[7] == 0x0a {
+            ext = "png"
+        } else if bytes.count >= 12 && bytesEqual(bytes, "RIFF") && bytesEqual(bytes, "WEBP", at: 8) {
+            ext = "webp"
+        } else if bytesEqual(bytes, "GIF87a") || bytesEqual(bytes, "GIF89a") {
+            ext = "gif"
+        } else if bytesEqual(bytes, "OggS") {
+            ext = "ogg"
+        } else if bytesEqual(bytes, "fLaC") {
+            ext = "flac"
+        } else if bytesEqual(bytes, "ftyp", at: 4) {
+            ext = (kind == "audio" || kind == "voice") ? "m4a" : "mp4"
+        } else if bytes.count >= 4 && bytes[0] == 0x1a && bytes[1] == 0x45 && bytes[2] == 0xdf && bytes[3] == 0xa3 {
+            ext = "webm"
+        } else if bytes.count >= 12 && bytesEqual(bytes, "RIFF") && bytesEqual(bytes, "WAVE", at: 8) {
+            ext = "wav"
+        } else if bytesEqual(bytes, "ID3") {
+            ext = "mp3"
+        } else if bytes.count >= 2 && bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0 {
+            ext = "mp3"
+        } else if bytesEqual(bytes, "%PDF") {
+            ext = "pdf"
+        } else if bytes.count >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b && bytes[2] == 0x03 && bytes[3] == 0x04 {
+            ext = "zip"
+        }
+        if kind == "photo" || kind == "image" {
+            guard let value = ext, ["jpg", "png", "webp", "gif"].contains(value) else { return nil }
+            return value
+        }
+        if kind == "video" {
+            guard let value = ext, ["mp4", "webm"].contains(value) else { return nil }
+            return value
+        }
+        if kind == "voice" || kind == "audio" {
+            guard let value = ext, ["ogg", "mp3", "m4a", "wav", "flac", "webm"].contains(value) else { return nil }
+            return value
+        }
+        if let value = ext { return value }
+        let nameExt = (fileName as NSString).pathExtension.lowercased()
+        if !nameExt.isEmpty && nameExt.count <= 8 &&
+           nameExt.allSatisfy({ $0.isLetter || $0.isNumber }) {
+            return nameExt
+        }
+        let mimeExt = mediaMimeExtension(mime)
+        if !mimeExt.isEmpty { return mimeExt }
+        return "bin"
+    }
+
+    private static func copyVerifiedMediaFile(source: URL, dir: URL, baseName: String, kind: String,
+                                             mime: String, fileName: String, ttl: Bool) -> [String: Any]? {
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: source.path),
+              let fsize = (attrs[.size] as? NSNumber)?.int64Value,
+              fsize > 32, fsize <= Int64(maxSavedMediaBytes),
+              (attrs[.type] as? FileAttributeType) == .typeRegular,
+              let prefix = mediaFilePrefix(source),
+              let ext = detectMediaExtension(prefix, kind: kind, mime: mime, fileName: fileName) else { return nil }
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let dest = dir.appendingPathComponent("\(baseName).\(ext)")
+        do {
+            if fm.fileExists(atPath: dest.path) { try? fm.removeItem(at: dest) }
+            try fm.copyItem(at: source, to: dest)
+            var out: [String: Any] = [
+                "mediaFile": "file:\(dest.lastPathComponent)",
+                "mediaKind": kind,
+                "mediaSize": NSNumber(value: fsize),
+                "mediaTTL": NSNumber(value: ttl)
+            ]
+            if !mime.isEmpty { out["mediaMime"] = mime }
+            return out
+        } catch {
+            return nil
+        }
+    }
+
+    private static func copyProtectedMediaFromPostbox(mediaDirs: [URL], ref: [String: Any], kind: String,
+                                                      ttl: Bool, accountId: Int64, peer: Int64,
+                                                      id: Int32, dir: URL) -> [String: Any]? {
+        if kind == "photo" || kind == "image" {
+            guard let photoId = (ref["id"] as? NSNumber)?.int64Value, photoId != 0,
+                  let dcId = (ref["dc"] as? NSNumber)?.int32Value, dcId > 0 else { return nil }
+            let declared = (ref["sizes"] as? [String]) ?? []
+            var preferred = ["x", "m", "y", "w", "z", "s"]
+            for t in declared where !t.isEmpty && !preferred.contains(t) { preferred.append(t) }
+            let baseName = "\(accountId)_\(peer)_\(id)_\(photoId)"
+            for mediaDir in mediaDirs {
+                for spec in preferred {
+                    let candidate = mediaDir.appendingPathComponent("telegram-cloud-photo-size-\(dcId)-\(photoId)-\(spec)")
+                    if let saved = copyVerifiedMediaFile(source: candidate, dir: dir, baseName: baseName,
+                                                         kind: "photo", mime: "image/jpeg", fileName: "", ttl: ttl) {
+                        return saved
+                    }
+                }
+            }
+            return nil
+        }
+        guard let docId = (ref["docId"] as? NSNumber)?.int64Value, docId != 0,
+              let dcId = (ref["dc"] as? NSNumber)?.int32Value, dcId > 0 else { return nil }
+        let mime = (ref["mime"] as? String) ?? ""
+        let fileName = (ref["name"] as? String) ?? ""
+        let baseName = "\(accountId)_\(peer)_\(id)_\(docId)"
+        let candidateName = "telegram-cloud-document-\(dcId)-\(docId)"
+        for mediaDir in mediaDirs {
+            let candidate = mediaDir.appendingPathComponent(candidateName)
+            if let saved = copyVerifiedMediaFile(source: candidate, dir: dir, baseName: baseName,
+                                                 kind: kind, mime: mime, fileName: fileName, ttl: ttl) {
+                return saved
+            }
+        }
+        return nil
+    }
+
+    private static func persistProtectedMediaFromPostbox(ref: [String: Any], accountId: Int64, peer: Int64,
+                                                         id: Int32) -> [String: Any]? {
+        guard accountId > 0, peer != 0, id != 0, let dir = savedMediaDir else { return nil }
+        let kind = (ref["kind"] as? String) ?? "document"
+        let ttl = (ref["ttl"] as? NSNumber)?.boolValue ?? false
+        let cachedDirs = postboxMediaDirs(forAccountId: accountId)
+        if let hit = copyProtectedMediaFromPostbox(mediaDirs: cachedDirs, ref: ref, kind: kind, ttl: ttl,
+                                                   accountId: accountId, peer: peer, id: id, dir: dir) {
+            return hit
+        }
+        let refreshedDirs = postboxMediaDirs(forAccountId: accountId, forceRefresh: true)
+        if refreshedDirs != cachedDirs {
+            return copyProtectedMediaFromPostbox(mediaDirs: refreshedDirs, ref: ref, kind: kind, ttl: ttl,
+                                                 accountId: accountId, peer: peer, id: id, dir: dir)
+        }
+        return nil
+    }
+
+    private static func protectedMediaRef(for media: Api.MessageMedia?) -> [String: Any]? {
+        guard let media = media else { return nil }
+        switch media {
+        case let .messageMediaPhoto(item):
+            if let videoDoc = item.video, case let .document(doc) = videoDoc, doc.id != 0, doc.dcId > 0 {
+                return documentMediaRef(videoDoc, ttl: item.ttlSeconds != nil)
+            }
+            guard case let .photo(photo)? = item.photo, photo.id != 0, photo.dcId > 0 else { return nil }
+            var types = [String]()
+            for size in photo.sizes {
+                switch size {
+                case let .photoSize(s):
+                    if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                case let .photoSizeProgressive(s):
+                    if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                case let .photoCachedSize(s):
+                    if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                default: break
+                }
+            }
+            return ["kind": "photo", "id": NSNumber(value: photo.id), "dc": NSNumber(value: photo.dcId),
+                    "sizes": types, "ttl": NSNumber(value: item.ttlSeconds != nil)]
+        case let .messageMediaDocument(item):
+            guard let document = item.document else { return nil }
+            return documentMediaRef(document, ttl: item.ttlSeconds != nil)
+        default:
+            return nil
+        }
+    }
+
+    private static func documentMediaRef(_ document: Api.Document, ttl: Bool) -> [String: Any]? {
+        guard case let .document(doc) = document, doc.id != 0, doc.dcId > 0 else { return nil }
+        var isVideo = false
+        var isVoice = false
+        var isAudio = false
+        var isSticker = false
+        var fileName = ""
+        for attr in doc.attributes {
+            switch attr {
+            case .documentAttributeVideo(_):
+                isVideo = true
+            case let .documentAttributeAudio(audio):
+                if (Int(audio.flags) & Int(1 << 10)) != 0 { isVoice = true } else { isAudio = true }
+            case .documentAttributeSticker(_):
+                isSticker = true
+            case let .documentAttributeFilename(nameData):
+                fileName = nameData.fileName
+            default:
+                break
+            }
+        }
+        let mime = doc.mimeType.lowercased()
+        let kind: String
+        if isVideo || mime.hasPrefix("video/") {
+            kind = "video"
+        } else if isVoice {
+            kind = "voice"
+        } else if isAudio || mime.hasPrefix("audio/") {
+            kind = "audio"
+        } else if isSticker {
+            kind = "sticker"
+        } else if mime.hasPrefix("image/") {
+            kind = "image"
+        } else {
+            kind = "document"
+        }
+        var ref: [String: Any] = [
+            "kind": kind,
+            "docId": NSNumber(value: doc.id),
+            "dc": NSNumber(value: doc.dcId),
+            "size": NSNumber(value: doc.size),
+            "mime": doc.mimeType,
+            "ttl": NSNumber(value: ttl)
+        ]
+        if !fileName.isEmpty { ref["name"] = String(fileName.prefix(120)) }
+        return ref
+    }
+
+    @objc static func savedMediaPath(forFileRef fileRef: String) -> String? {
+        guard fileRef.hasPrefix("file:") else { return nil }
+        let name = String(fileRef.dropFirst(5))
+        guard !name.isEmpty, name.count <= 160,
+              !name.contains("/"), !name.contains("\\"), !name.contains(".."),
+              let dir = savedMediaDir else { return nil }
+        let path = dir.appendingPathComponent(name).path
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        return path
+    }
+
+    @objc static func clearSavedMedia() {
+        deletedQueue.async(flags: .barrier) {
+            pendingMediaRefs.removeAll()
+            mxScheduleJSONSave([String: [String: Any]](), name: "pending_media_refs.json")
+            if let dir = savedMediaDir {
+                mxScheduleIOBlock {
+                    try? FileManager.default.removeItem(at: dir)
+                }
+            }
+            var changed = false
+            for index in _deletedLogCache.indices {
+                for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] {
+                    if _deletedLogCache[index].removeValue(forKey: key) != nil { changed = true }
+                }
+            }
+            if changed { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
+        }
+    }
+
+    private static func removeMediaFiles(forEntries entries: [[String: Any]]) {
+        guard let dir = savedMediaDir else { return }
+        var names = [String]()
+        for entry in entries {
+            guard let ref = entry["mediaFile"] as? String, ref.hasPrefix("file:") else { continue }
+            let name = String(ref.dropFirst(5))
+            if !name.isEmpty, name.count <= 160,
+               !name.contains("/"), !name.contains("\\"), !name.contains("..") {
+                names.append(name)
+            }
+        }
+        guard !names.isEmpty else { return }
+        mxScheduleIOBlock {
+            let fm = FileManager.default
+            for name in names {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private static func removeMediaFiles(accountId: Int64, peer: Int64? = nil) {
+        guard accountId > 0, let dir = savedMediaDir else { return }
+        let prefix = (peer != nil && peer! != 0) ? "\(accountId)_\(peer!)_" : "\(accountId)_"
+        mxScheduleIOBlock {
+            let fm = FileManager.default
+            if let items = try? fm.contentsOfDirectory(atPath: dir.path) {
+                for item in items where item.hasPrefix(prefix) {
+                    try? fm.removeItem(at: dir.appendingPathComponent(item))
+                }
+            }
+        }
+    }
+
+    private static func dropPendingMediaRefs(accountId: Int64, peer: Int64? = nil) {
+        let prefix = (peer != nil && peer! != 0) ? "\(accountId):\(peer!):" : "\(accountId):"
+        let before = pendingMediaRefs.count
+        pendingMediaRefs = pendingMediaRefs.filter { !$0.key.hasPrefix(prefix) }
+        if pendingMediaRefs.count != before {
+            mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json")
         }
     }
 
@@ -1554,15 +1890,24 @@ class TLParser: NSObject {
         var inserted = false
         var dupReason: String?
         var deferredPreviewRef: [String: Any]?
+        var deferredMediaRef: [String: Any]?
         let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
         let photoPreviewsEnabled = UserDefaults.standard.bool(forKey: photoPreviewsKey)
+        let savedMediaEnabled = UserDefaults.standard.bool(forKey: savedMediaKey)
         // Copy the Postbox file before taking the barrier: this is file I/O and
         // must never run while holding deletedQueue's barrier.
         var precomputedPreview: String?
+        var precomputedMedia: [String: Any]?
         if photoPreviewsEnabled {
             let peekRef = deletedQueue.sync { pendingPhotoRefs[photoKey] }
             if let ref = peekRef {
                 precomputedPreview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
+            }
+        }
+        if savedMediaEnabled {
+            let peekMediaRef = deletedQueue.sync { pendingMediaRefs[photoKey] }
+            if let ref = peekMediaRef {
+                precomputedMedia = persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
             }
         }
         deletedQueue.sync(flags: .barrier) {
@@ -1570,6 +1915,10 @@ class TLParser: NSObject {
             let savedRef = pendingPhotoRefs.removeValue(forKey: photoKey)
             if savedRef != nil {
                 mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
+            }
+            let savedMediaRef = pendingMediaRefs.removeValue(forKey: photoKey)
+            if savedMediaRef != nil {
+                mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json")
             }
             if photoPreviewsEnabled {
                 var preview: String? = precomputedPreview
@@ -1579,6 +1928,13 @@ class TLParser: NSObject {
                 }
                 if let preview = preview {
                     entry["photoPreview"] = preview
+                }
+            }
+            if savedMediaEnabled {
+                if let precomputedMedia = precomputedMedia {
+                    for (key, value) in precomputedMedia { entry[key] = value }
+                } else if let ref = savedMediaRef {
+                    deferredMediaRef = ref
                 }
             }
             let isCloudScope = (resolvedPeer > -1_000_000_000_000)
@@ -1596,6 +1952,11 @@ class TLParser: NSObject {
                     if !isPending && exStatus == "pending" {
                         var upgraded = entry
                         if upgraded["photoPreview"] == nil { upgraded["photoPreview"] = existing["photoPreview"] }
+                        if savedMediaEnabled {
+                            for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] where upgraded[key] == nil {
+                                if let value = existing[key] { upgraded[key] = value }
+                            }
+                        }
                         upgraded["ts"] = exTs
                         upgraded["deletionTimestamp"] = exTs
                         _deletedLogCache[idx] = upgraded
@@ -1619,6 +1980,11 @@ class TLParser: NSObject {
                            photoPreviewsEnabled {
                             upgraded["photoPreview"] = existing["photoPreview"]
                         }
+                        if savedMediaEnabled {
+                            for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] where upgraded[key] == nil {
+                                if let value = existing[key] { upgraded[key] = value }
+                            }
+                        }
                         _deletedLogCache[idx] = upgraded
                         mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                         dupReason = "upgraded_pending"
@@ -1628,7 +1994,11 @@ class TLParser: NSObject {
             }
             _deletedLogCache.insert(entry, at: 0)
             journalActivity[ownId, default: (0, 0)].deleted += 1
-            if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
+            if _deletedLogCache.count > 200 {
+                let dropped = Array(_deletedLogCache.suffix(from: 200))
+                _deletedLogCache = Array(_deletedLogCache.prefix(200))
+                removeMediaFiles(forEntries: dropped)
+            }
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             inserted = true
         }
@@ -1644,6 +2014,21 @@ class TLParser: NSObject {
                         return exAcc == ownId && exId == id && exPeer == resolvedPeer
                     }), _deletedLogCache[idx]["photoPreview"] == nil {
                         _deletedLogCache[idx]["photoPreview"] = preview
+                        mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
+                    }
+                }
+            }
+        }
+        if savedMediaEnabled, let ref = deferredMediaRef, inserted || dupReason == "upgraded_pending" {
+            if let saved = persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id) {
+                deletedQueue.sync(flags: .barrier) {
+                    if let idx = _deletedLogCache.firstIndex(where: {
+                        let exAcc = ($0["accountId"] as? NSNumber)?.int64Value ?? 0
+                        let exId = ($0["id"] as? NSNumber)?.int32Value ?? 0
+                        let exPeer = ($0["peer"] as? NSNumber)?.int64Value ?? 0
+                        return exAcc == ownId && exId == id && exPeer == resolvedPeer
+                    }), _deletedLogCache[idx]["mediaFile"] == nil {
+                        for (key, value) in saved { _deletedLogCache[idx][key] = value }
                         mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                     }
                 }
@@ -1865,6 +2250,8 @@ class TLParser: NSObject {
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
                 return acc != accountId
             }
+            dropPendingMediaRefs(accountId: accountId)
+            removeMediaFiles(accountId: accountId)
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
             mxLog(logInfo, catAntiDelete, "Account-scoped journal cleared", count: Int64(_deletedLogCache.count))
@@ -1937,8 +2324,10 @@ class TLParser: NSObject {
     private static func removeMessageJournalRecords(where matches: ([String: Any]) -> Bool) -> Bool {
         let beforeDeleted = _deletedLogCache.count
         let beforeEdited = _editedLogCache.count
+        let removedDeleted = _deletedLogCache.filter(matches)
         _deletedLogCache.removeAll(where: matches)
         _editedLogCache.removeAll(where: matches)
+        if !removedDeleted.isEmpty { removeMediaFiles(forEntries: removedDeleted) }
         if beforeDeleted != _deletedLogCache.count { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
         if beforeEdited != _editedLogCache.count { mxScheduleJSONSave(_editedLogCache, name: "edited_log.json") }
         return beforeDeleted != _deletedLogCache.count || beforeEdited != _editedLogCache.count
@@ -1959,6 +2348,8 @@ class TLParser: NSObject {
                 let p = (entry["peer"] as? NSNumber)?.int64Value ?? 0
                 return !(acc == accountId && p == peer)
             }
+            dropPendingMediaRefs(accountId: accountId, peer: peer)
+            removeMediaFiles(accountId: accountId, peer: peer)
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             MxDebugLogRecordAccountStat(accStatScopedClearOps, 1)
             notifyMessageJournalChanged(accountId)
@@ -2423,6 +2814,12 @@ class TLParser: NSObject {
                     }
                 }
             }
+            let beforeMediaRefs = pendingMediaRefs.count
+            pendingMediaRefs = pendingMediaRefs.filter { !$0.key.hasPrefix(prefix) }
+            if pendingMediaRefs.count != beforeMediaRefs {
+                mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json")
+            }
+            removeMediaFiles(accountId: userId)
             groupAuthorsDirty = true
             scheduleSnapshotPersistLocked()
         }
@@ -3825,31 +4222,47 @@ class TLParser: NSObject {
             mxTracePreview(accountId: account, peer: peer, id: data.id,
                            source: "network", state: "cached", reconciled: false)
         }
-        guard account > 0, peer != 0, UserDefaults.standard.bool(forKey: photoPreviewsKey),
-              case .messageMediaPhoto(_)? = data.media, isDeletedScopeAllowed(peer: peer),
-              !isPeerSkippedForDeleted(peer), MxProtectionShouldProtectDelete(account, peer) else { return }
-        let preview = photoPreview(data.media)
-        let ref = photoRef(data.media)
-        guard preview != nil || ref != nil else { return }
         let key = EditKey(accountId: account, peer: peer, id: data.id).storageKey
-        deletedQueue.async(flags: .barrier) {
-            guard UserDefaults.standard.bool(forKey: photoPreviewsKey) else { return }
-            if let preview = preview {
-                pendingPhotoPreviews[key] = preview
-                if pendingPhotoPreviews.count > 200 {
-                    for old in pendingPhotoPreviews.keys.prefix(40) where old != key {
-                        pendingPhotoPreviews.removeValue(forKey: old)
+        let previewsEnabled = UserDefaults.standard.bool(forKey: photoPreviewsKey)
+        let mediaEnabled = UserDefaults.standard.bool(forKey: savedMediaKey)
+        let inScope = account > 0 && peer != 0 && isDeletedScopeAllowed(peer: peer) &&
+            !isPeerSkippedForDeleted(peer) && MxProtectionShouldProtectDelete(account, peer)
+        if previewsEnabled && inScope, case .messageMediaPhoto(_)? = data.media {
+            let preview = photoPreview(data.media)
+            let ref = photoRef(data.media)
+            if preview != nil || ref != nil {
+                deletedQueue.async(flags: .barrier) {
+                    guard UserDefaults.standard.bool(forKey: photoPreviewsKey) else { return }
+                    if let preview = preview {
+                        pendingPhotoPreviews[key] = preview
+                        if pendingPhotoPreviews.count > 200 {
+                            for old in pendingPhotoPreviews.keys.prefix(40) where old != key {
+                                pendingPhotoPreviews.removeValue(forKey: old)
+                            }
+                        }
+                    }
+                    if let ref = ref {
+                        pendingPhotoRefs[key] = ref
+                        if pendingPhotoRefs.count > 300 {
+                            for old in pendingPhotoRefs.keys.prefix(60) where old != key {
+                                pendingPhotoRefs.removeValue(forKey: old)
+                            }
+                        }
+                        mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
                     }
                 }
             }
-            if let ref = ref {
-                pendingPhotoRefs[key] = ref
-                if pendingPhotoRefs.count > 300 {
-                    for old in pendingPhotoRefs.keys.prefix(60) where old != key {
-                        pendingPhotoRefs.removeValue(forKey: old)
+        }
+        if mediaEnabled && inScope, let mediaRef = protectedMediaRef(for: data.media) {
+            deletedQueue.async(flags: .barrier) {
+                guard UserDefaults.standard.bool(forKey: savedMediaKey) else { return }
+                pendingMediaRefs[key] = mediaRef
+                if pendingMediaRefs.count > 300 {
+                    for old in pendingMediaRefs.keys.prefix(60) where old != key {
+                        pendingMediaRefs.removeValue(forKey: old)
                     }
                 }
-                mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
+                mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json")
             }
         }
     }

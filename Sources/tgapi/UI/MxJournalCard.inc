@@ -104,6 +104,10 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.eventBadge.hidden = !entry;
   self.eventBadge.image = entry ? mxBadgedIconStyled(symbol, accent, 16, 8, 8, NO, self.traitCollection) : nil;
   self.photoPreview.image = mxJournalThumbnail(entry[@"photoPreview"]);
+  if (!self.photoPreview.image && [entry[@"mediaFile"] length] &&
+      ([entry[@"mediaKind"] isEqualToString:@"photo"] || [entry[@"mediaKind"] isEqualToString:@"image"])) {
+    self.photoPreview.image = mxJournalSavedMediaThumbnail(entry[@"mediaFile"]);
+  }
   self.photoPreview.hidden = self.photoPreview.image == nil;
   self.icon.backgroundColor = UIColor.clearColor;
   self.peer.text = entry ? (entry[@"displayName"] ?: entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
@@ -114,6 +118,15 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
       [type isEqualToString:@"channel"] ? MxTxt(@"Канал", @"Channel") : MxTxt(@"Личный чат", @"Private chat")];
   }
   if ([entry[@"timeStr"] length]) [info addObject:entry[@"timeStr"]];
+  NSString *mediaKind = entry[@"mediaKind"];
+  if (mediaKind.length && !edits) {
+    NSString *mediaName = ([mediaKind isEqualToString:@"photo"] || [mediaKind isEqualToString:@"image"]) ? MxTxt(@"фото", @"photo") :
+      [mediaKind isEqualToString:@"video"] ? MxTxt(@"видео", @"video") :
+      [mediaKind isEqualToString:@"voice"] ? MxTxt(@"голосовое", @"voice") :
+      [mediaKind isEqualToString:@"audio"] ? MxTxt(@"аудио", @"audio") :
+      [mediaKind isEqualToString:@"sticker"] ? MxTxt(@"стикер", @"sticker") : MxTxt(@"файл", @"file");
+    [info addObject:[NSString stringWithFormat:MxTxt(@"Медиа сохранено: %@", @"Media saved: %@"), mediaName]];
+  }
   self.metadata.text = [info componentsJoinedByString:@"  ·  "];
   self.metadata.hidden = !info.count;
   self.beforeLabel.hidden = !edits;

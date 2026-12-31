@@ -40,6 +40,8 @@ UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor);
 UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitCollection * _Nullable traits);
 NSString *mxSymbolFallbackName(NSString *symbolName);
 UIImage * _Nullable mxJournalThumbnail(NSString * _Nullable encoded);
+UIImage * _Nullable mxJournalSavedMediaThumbnail(NSString * _Nullable fileRef);
+BOOL mxPresentSavedMedia(UIViewController *presenter, NSString * _Nullable fileRef, NSString * _Nullable kind);
 UIImage *mxJournalAvatar(NSString * _Nullable encoded, NSString * _Nullable name, int64_t peer);
 
 // Resolves Swiftgram/Telegram's active light/dark style from the presenting controller/window.

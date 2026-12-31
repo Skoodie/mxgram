@@ -731,6 +731,9 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     [self presentViewController:nav animated:YES completion:nil];
     return;
   }
+  if (entry[@"mediaFile"] && [NSUserDefaults.standardUserDefaults boolForKey:kSaveProtectedMedia]) {
+    if (mxPresentSavedMedia(self, entry[@"mediaFile"], entry[@"mediaKind"])) return;
+  }
   [self openChatForEntry:entry];
 }
 
@@ -1387,6 +1390,7 @@ static uint64_t mxCheckAccountVersion;
     @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed"), @"sub": MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played."), @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Сохранять превью фото", @"Save photo previews"), @"sub": MxTxt(@"Миниатюры удалённых фото в журнале", @"Thumbnails of deleted photos in the journal"), @"key": kSavePhotoPreviews, @"icon": @"photo.fill", @"color": UIColor.systemBlueColor},
+    @{@"title": MxTxt(@"Сохранять защищённые медиа", @"Save protected media"), @"sub": MxTxt(@"Фото, видео, голосовые и файлы из удаляемых сообщений — локально, до удаления.", @"Photos, videos, voice notes & files from deleted messages saved locally before deletion."), @"key": kSaveProtectedMedia, @"icon": @"folder.fill.badge.plus", @"color": UIColor.systemIndigoColor},
     @{@"title": TGLoc(@"ANTI_REVOKE_TITLE"), @"sub": TGLoc(@"ANTI_REVOKE_SUBTITLE"), @"key": kAntiRevoke, @"icon": @"trash.slash.fill", @"color": [UIColor systemPinkColor]},
     @{@"title": MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache"), @"sub": MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden)."), @"key": kBackgroundNotificationCache, @"icon": @"bell.and.waves.left.and.right.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": TGLoc(@"ANTI_EDIT_TITLE"), @"sub": TGLoc(@"ANTI_EDIT_SUBTITLE"), @"key": kAntiEdit, @"icon": @"pencil.slash", @"color": [UIColor systemOrangeColor]},
@@ -1890,7 +1894,7 @@ static uint64_t mxCheckAccountVersion;
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 17 : 0);
+    return 1 + (self.isMessagesExpanded ? 18 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
@@ -2275,6 +2279,11 @@ static uint64_t mxCheckAccountVersion;
       cell.titleLabel.text = MxTxt(@"Сохранять превью фото", @"Save photo previews");
       cell.subtitleLabel.text = MxTxt(@"Миниатюры удалённых фото в журнале. При выключении все превью удаляются.",
                                        @"Thumbnails of deleted photos in the journal. Turning this off removes all previews.");
+    } else if (mIdx == 17) {
+      [cell configureIconSymbol:@"folder.fill.badge.plus" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Сохранять защищённые медиа", @"Save protected media");
+      cell.subtitleLabel.text = MxTxt(@"Фото, видео, голосовые и файлы из удаляемых сообщений — локально, до удаления. При выключении сохранённые файлы удаляются.",
+                                       @"Photos, videos, voice notes & files from deleted messages saved locally before deletion. Turning this off deletes saved files.");
     } else if (mIdx == 12) {
       [cell configureIconSymbol:@"trash.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
@@ -3388,6 +3397,7 @@ static uint64_t mxCheckAccountVersion;
       int64_t avatarPeer = [entry[@"authorId"] longLongValue];
       if (!avatarPeer) avatarPeer = [entry[@"peer"] longLongValue];
       NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, displayName, timeStr];
+      NSString *savedMediaFile = [NSUserDefaults.standardUserDefaults boolForKey:kSaveProtectedMedia] ? (entry[@"mediaFile"] ?: @"") : @"";
       [deletedMapped addObject:@{
         @"title": title,
         @"peerName": pName,
@@ -3399,6 +3409,8 @@ static uint64_t mxCheckAccountVersion;
         @"journalDate": dt,
         @"subtitle": entry[@"text"] ?: @"",
         @"photoPreview": [NSUserDefaults.standardUserDefaults boolForKey:kSavePhotoPreviews] ? (entry[@"photoPreview"] ?: @"") : @"",
+        @"mediaFile": savedMediaFile,
+        @"mediaKind": savedMediaFile.length ? (entry[@"mediaKind"] ?: @"") : @"",
         @"type": ptype,
         @"peer": entry[@"peer"] ?: @0,
         @"msgId": entry[@"id"] ?: @0,
@@ -3629,6 +3641,7 @@ static uint64_t mxCheckAccountVersion;
                                handler:^(UIAlertAction *action) {
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  mxResetUserSettings(defaults);
+                                 [TLParser clearSavedMedia];
                                  MxProtectionReloadCache();
                                  mxSyncSettingsToSharedGroup();
                                  [MxGhostExceptions resetAll];
@@ -3871,6 +3884,7 @@ static uint64_t mxCheckAccountVersion;
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
     if ([switchKey isEqualToString:kSavePhotoPreviews] && !sender.isOn) [TLParser clearPhotoPreviews];
+    if ([switchKey isEqualToString:kSaveProtectedMedia] && !sender.isOn) [TLParser clearSavedMedia];
     if ([switchKey isEqualToString:kAntiRevoke] ||
         [switchKey isEqualToString:kAntiAutoDelete] ||
         [switchKey isEqualToString:kAntiEdit]) {
@@ -3949,6 +3963,7 @@ static uint64_t mxCheckAccountVersion;
     case 9: return kBackgroundNotificationCache;
     case 12: return kShowDeletedPill;
     case 16: return kSavePhotoPreviews;
+    case 17: return kSaveProtectedMedia;
     default: return nil;
     }
   case CONTENT:
