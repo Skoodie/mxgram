@@ -5411,11 +5411,13 @@ class TLParser: NSObject {
             return (update, false)
         case let .updateDeleteMessages(data):
             guard let kept = neutralizeDeletions(data.messages, peer: cloudScope, owner: owner) else { return (update, false) }
+            mxLog(logDebug, catAntiDelete, "Deletion update rewritten", reason: "cloud", count: Int64(kept.count))
             return (.updateDeleteMessages(Api.Update.Cons_updateDeleteMessages(
                 messages: kept, pts: data.pts, ptsCount: data.ptsCount)), true)
         case let .updateDeleteChannelMessages(data):
             let channelPeer = -(1_000_000_000_000 + data.channelId)
             guard let kept = neutralizeDeletions(data.messages, peer: channelPeer, owner: owner) else { return (update, false) }
+            mxLog(logDebug, catAntiDelete, "Deletion update rewritten", reason: "channel", count: Int64(kept.count))
             return (.updateDeleteChannelMessages(Api.Update.Cons_updateDeleteChannelMessages(
                 channelId: data.channelId, messages: kept,
                 pts: data.pts, ptsCount: data.ptsCount)), true)
@@ -5435,9 +5437,8 @@ class TLParser: NSObject {
     /// Anti-Revoke held in private chats and not in groups or channels.
     ///
     /// Returns the replacement id list, or nil when nothing needs changing.
-    /// Ids are zeroed rather than dropped, exactly as the byte path does: the
-    /// count, pts and pts_count stay as the server sent them, and message 0
-    /// exists nowhere, so Telegram applies the deletion to nothing.
+    /// Protected ids are removed from the vector (an empty vector is a no-op
+    /// for Telegram) while pts/pts_count stay as the server sent them.
     private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner) -> [Int32]? {
         let flags = featureFlags()
         let antiRevoke = flags.antiRevoke || flags.antiAutoDelete
@@ -5466,20 +5467,22 @@ class TLParser: NSObject {
             }
         }
         var keptIds = [Int32]()
-        let kept = ids.map { id -> Int32 in
-            if id == 0 { return 0 }
+        var kept = [Int32]()
+        kept.reserveCapacity(ids.count)
+        for id in ids {
+            if id == 0 { continue }
             let allow = shouldKeepDeletedId(id, peer: peer)
             if allow {
                 addDeletedId(id, peer: peer)
             }
             if antiRevoke && allow {
                 keptIds.append(id)
-                return 0
+                continue
             }
             if antiSelfDestruct && isSelfDestructingMessageId(id) && allow {
-                return 0
+                continue
             }
-            return id
+            kept.append(id)
         }
         guard kept != ids else { return nil }
 
@@ -5683,6 +5686,7 @@ class TLParser: NSObject {
             case let .updateShort(data):
                 let (stripped, changed) = stripTTLUpdate(data.update)
                 if changed {
+                    mxLog(logDebug, catAntiDelete, "Stripped wrapper", reason: "updateShort")
                     newResult = Api.Updates.updateShort(Api.Updates.Cons_updateShort(update: stripped, date: data.date))
                     modified = true
                 }

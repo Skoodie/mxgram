@@ -768,6 +768,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             [TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse];
         parsed = didParse;
         if (strippedData) {
+          MX_LOG(MxLogLevelDebug, MxLogCatAntiDelete, "parseMessage stripped payload", NULL, NULL, -1.0, (int64_t)strippedData.length, NULL);
           MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage TTL stripped");
           data = strippedData;
           modified = YES;
