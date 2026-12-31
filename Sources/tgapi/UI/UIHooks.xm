@@ -1231,35 +1231,61 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
 @property(nonatomic, assign) CGRect collapsedFrame;
 @property(nonatomic, assign) CGRect expandedFrame;
 @property(nonatomic, assign) BOOL isDismissing;
+@property(nonatomic, copy) NSString *testOperation;
+- (void)mxDismissWithReason:(NSString *)reason;
 @end
 
 @implementation MxDeleteBannerView
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    if (self.isDismissing) return NO;
+    if ([recognizer isKindOfClass:UITapGestureRecognizer.class]) {
+        for (UIView *view = touch.view; view && view != self; view = view.superview) {
+            if ([view isKindOfClass:UIControl.class]) return NO;
+        }
+    }
+    return YES;
+}
+
 - (void)mxTapped:(UITapGestureRecognizer *)gr {
+    if (self.isDismissing || !self.superview) return;
     MxHapticLight();
     NSURL *url = MxChatURLForPeer(self.peerId, self.username);
-    [self mxDismiss];
+    [self mxDismissWithReason:@"tap"];
     if (url) {
         MxOpenTelegramURL(url);
     }
 }
+- (BOOL)accessibilityActivate {
+    if (self.isDismissing || !self.superview) return NO;
+    [self mxTapped:nil];
+    return YES;
+}
+
+- (BOOL)mxAccessibilityDismiss:(UIAccessibilityCustomAction *)action {
+    if (self.isDismissing || !self.superview) return NO;
+    [self mxDismissWithReason:@"accessibility"];
+    return YES;
+}
+
 - (void)mxCloseTapped:(UIButton *)btn {
     MxHapticLight();
-    [self mxDismiss];
+    [self mxDismissWithReason:@"close_button"];
 }
 - (void)mxHandlePan:(UIPanGestureRecognizer *)pan {
-    if (self.isDismissing) return;
+    if (self.isDismissing || !self.superview) return;
     CGPoint tr = [pan translationInView:self.superview];
     CGPoint vel = [pan velocityInView:self.superview];
-    if (pan.state == UIGestureRecognizerStateChanged) {
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
         CGFloat dx = tr.x * 0.85;
         CGFloat dy = tr.y < 0 ? tr.y : (tr.y * 0.25);
         self.transform = CGAffineTransformMakeTranslation(dx, dy);
     } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
-        BOOL shouldDismiss = (tr.y < -24.0 || vel.y < -260.0 || fabs(tr.x) > 70.0 || fabs(vel.x) > 400.0);
+        BOOL shouldDismiss = pan.state == UIGestureRecognizerStateEnded &&
+            (tr.y < -20.0 || vel.y < -230.0 || fabs(tr.x) > 36.0 || fabs(vel.x) > 300.0);
         if (shouldDismiss) {
-            [self mxDismiss];
+            [self mxDismissWithReason:@"swipe"];
         } else {
-            [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.4 options:0 animations:^{
+            [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.4 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
                 self.transform = CGAffineTransformIdentity;
             } completion:nil];
         }
@@ -1268,28 +1294,37 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     return NO;
 }
-- (void)mxDismiss {
-    if (self.isDismissing) return;
+- (void)mxDismissWithReason:(NSString *)reason {
+    if (self.isDismissing || !self.superview) return;
     self.isDismissing = YES;
-    if (UIAccessibilityIsReduceMotionEnabled()) {
+    self.userInteractionEnabled = NO;
+    void (^removeBanner)(void) = ^{
         [self removeFromSuperview];
+        if (self.testOperation.length && MxTestRecorderIsActive()) {
+            MxTestRecorderRecordEvent("banner_dismissed", "confirmed", self.testOperation.UTF8String,
+                                      @{@"reason": reason});
+        }
+    };
+    if (UIAccessibilityIsReduceMotionEnabled()) {
+        removeBanner();
         return;
     }
     if (self.islandStyle) {
-        [UIView animateWithDuration:0.24 delay:0.0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        [UIView animateWithDuration:0.24 delay:0.0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            self.transform = CGAffineTransformIdentity;
             self.frame = self.collapsedFrame;
             self.layer.cornerRadius = CGRectGetHeight(self.collapsedFrame) * 0.5;
             self.contentView.alpha = 0.0;
             self.alpha = 0.0;
         } completion:^(BOOL finished) {
-            [self removeFromSuperview];
+            removeBanner();
         }];
     } else {
         [UIView animateWithDuration:0.22 animations:^{
             self.alpha = 0.0;
             self.transform = CGAffineTransformMakeTranslation(0, -24);
         } completion:^(BOOL finished) {
-            [self removeFromSuperview];
+            removeBanner();
         }];
     }
 }
@@ -1351,9 +1386,13 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     UIVisualEffect *effect = useIsland ? nil : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
     MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:effect];
     banner.tag = 998877;
+    banner.testOperation = testOpId;
     banner.peerId = peerId;
     banner.username = username;
     banner.islandStyle = useIsland;
+    UIUserInterfaceStyle style = mxResolveClientInterfaceStyle(mxTopViewController());
+    if (style == UIUserInterfaceStyleUnspecified) style = window.traitCollection.userInterfaceStyle;
+    banner.overrideUserInterfaceStyle = style;
     banner.layer.masksToBounds = YES;
     banner.layer.zPosition = 99998;
     banner.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1377,8 +1416,8 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     bodyLbl.text = text;
     bodyLbl.font = [UIFont systemFontOfSize:13.0];
     bodyLbl.numberOfLines = 2;
-    BOOL showCloseBtn = (duration <= 0.0);
-    CGFloat rightPad = showCloseBtn ? 42.0 : 16.0;
+    BOOL showCloseBtn = !useIsland && duration <= 0.0;
+    CGFloat rightPad = showCloseBtn ? 54.0 : 16.0;
     CGFloat textMaxW = maxW - 56.0 - rightPad;
 
     CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(textMaxW, 40)];
@@ -1386,14 +1425,15 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
 
     CGFloat bannerH = MAX(useIsland ? 62.0 : 56.0, (useIsland ? 44.0 : 38.0) + bodyH);
     if (useIsland) {
-        banner.backgroundColor = [UIColor blackColor];
+        BOOL light = style == UIUserInterfaceStyleLight;
+        banner.backgroundColor = light ? UIColor.systemBackgroundColor : UIColor.blackColor;
         banner.layer.borderWidth = 0.75;
-        banner.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.16].CGColor;
+        banner.layer.borderColor = [UIColor colorWithWhite:light ? 0.0 : 1.0 alpha:0.16].CGColor;
         banner.layer.cornerRadius = 24.0;
         iconView.frame = CGRectMake(16, (bannerH - 30.0) * 0.5, 30, 30);
-        titleLbl.textColor = [UIColor whiteColor];
+        titleLbl.textColor = light ? UIColor.labelColor : UIColor.whiteColor;
         titleLbl.frame = CGRectMake(56, 12, textMaxW, 18);
-        bodyLbl.textColor = [UIColor colorWithWhite:0.78 alpha:1.0];
+        bodyLbl.textColor = light ? UIColor.secondaryLabelColor : [UIColor colorWithWhite:0.78 alpha:1.0];
         bodyLbl.frame = CGRectMake(56, 32, textMaxW, bodyH);
         [banner.contentView addSubview:iconView];
         [banner.contentView addSubview:titleLbl];
@@ -1435,14 +1475,30 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         banner.transform = CGAffineTransformMakeTranslation(0, -32);
     }
 
+    if (useIsland) {
+        banner.isAccessibilityElement = YES;
+        banner.accessibilityTraits = UIAccessibilityTraitButton;
+        banner.accessibilityLabel = titleLbl.text;
+        banner.accessibilityValue = bodyLbl.text;
+        banner.accessibilityHint = MxHookTxt(@"Открыть чат", @"Open chat");
+        banner.accessibilityCustomActions = @[
+            [[UIAccessibilityCustomAction alloc] initWithName:MxHookTxt(@"Закрыть", @"Dismiss")
+                target:banner selector:@selector(mxAccessibilityDismiss:)]
+        ];
+    }
+
     if (showCloseBtn) {
         UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
         UIImageSymbolConfiguration *xCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightBold];
         [closeBtn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:xCfg] forState:UIControlStateNormal];
         closeBtn.tintColor = useIsland ? [UIColor colorWithWhite:0.75 alpha:1.0] : [UIColor secondaryLabelColor];
-        closeBtn.backgroundColor = useIsland ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.5 alpha:0.15];
-        closeBtn.layer.cornerRadius = 13.0;
-        closeBtn.frame = CGRectMake(maxW - 38.0, (bannerH - 26.0) * 0.5, 26.0, 26.0);
+        closeBtn.frame = CGRectMake(maxW - 48.0, (bannerH - 44.0) * 0.5, 44.0, 44.0);
+        closeBtn.accessibilityLabel = MxHookTxt(@"Закрыть баннер", @"Dismiss banner");
+        UIView *circle = [[UIView alloc] initWithFrame:CGRectMake(9, 9, 26, 26)];
+        circle.backgroundColor = useIsland ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.5 alpha:0.15];
+        circle.layer.cornerRadius = 13;
+        circle.userInteractionEnabled = NO;
+        [closeBtn insertSubview:circle atIndex:0];
         [closeBtn addTarget:banner action:@selector(mxCloseTapped:) forControlEvents:UIControlEventTouchUpInside];
         [banner.contentView addSubview:closeBtn];
     }
@@ -1456,17 +1512,8 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
 
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:banner action:@selector(mxHandlePan:)];
     pan.delegate = banner;
+    pan.maximumNumberOfTouches = 1;
     [banner addGestureRecognizer:pan];
-
-    UISwipeGestureRecognizer *swipeUp = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
-    swipeUp.direction = UISwipeGestureRecognizerDirectionUp;
-    [banner addGestureRecognizer:swipeUp];
-    UISwipeGestureRecognizer *swipeLeft = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
-    swipeLeft.direction = UISwipeGestureRecognizerDirectionLeft;
-    [banner addGestureRecognizer:swipeLeft];
-    UISwipeGestureRecognizer *swipeRight = [[UISwipeGestureRecognizer alloc] initWithTarget:banner action:@selector(mxDismiss)];
-    swipeRight.direction = UISwipeGestureRecognizerDirectionRight;
-    [banner addGestureRecognizer:swipeRight];
 
     [tap requireGestureRecognizerToFail:pan];
 
@@ -1504,16 +1551,16 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         banner.alpha = 1.0;
         banner.transform = CGAffineTransformIdentity;
     } else if (useIsland) {
-        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:0 animations:^{
+        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
             banner.frame = banner.expandedFrame;
             banner.layer.cornerRadius = 24.0;
             banner.alpha = 1.0;
         } completion:nil];
-        [UIView animateWithDuration:0.24 delay:0.10 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        [UIView animateWithDuration:0.24 delay:0.10 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
             banner.contentView.alpha = 1.0;
         } completion:nil];
     } else {
-        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:0 animations:^{
+        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
             banner.alpha = 1.0;
             banner.transform = CGAffineTransformIdentity;
         } completion:nil];
@@ -1524,7 +1571,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             MxDeleteBannerView *b = weakBanner;
             if (b && b.superview) {
-                [b mxDismiss];
+                [b mxDismissWithReason:@"timeout"];
             }
         });
     }

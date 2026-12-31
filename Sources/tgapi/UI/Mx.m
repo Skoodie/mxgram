@@ -43,7 +43,9 @@ static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 static NSString *const kMxTweakVersion = @"1.2.0";
 
 @class MXMenuSource;
+@class MxCompatibilityViewController;
 @interface Mx () <UISearchBarDelegate>
++ (void)populateCompatibility:(MxCompatibilityViewController *)vc;
 @property(nonatomic, strong) MXMenuSource *menuSource;
 @property(nonatomic, strong) UIBarButtonItem *menuSearch;
 @property(nonatomic, weak) Mx *menuParent;
@@ -761,6 +763,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
 @interface MxCompatibilityViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic, strong) NSArray<NSDictionary *> *sections;
 @property(nonatomic, copy) NSString *fullReport;
+@property(nonatomic, strong) UITableView *tableView;
 @end
 
 @implementation MxCompatibilityViewController
@@ -782,11 +785,23 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
   ]];
 
-  self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-      initWithImage:[UIImage systemImageNamed:@"doc.on.doc"]
-              style:UIBarButtonItemStylePlain
-             target:self
-             action:@selector(copyReportTapped)];
+  self.tableView = tv;
+  tv.rowHeight = UITableViewAutomaticDimension;
+  tv.estimatedRowHeight = 70;
+  UIBarButtonItem *refresh = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh
+                                                                           target:self action:@selector(refreshReport)];
+  refresh.accessibilityLabel = MxTxt(@"Обновить", @"Refresh");
+  UIBarButtonItem *copy = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"doc.on.doc"]
+                                                         style:UIBarButtonItemStylePlain
+                                                        target:self action:@selector(copyReportTapped)];
+  copy.accessibilityLabel = MxTxt(@"Скопировать отчёт", @"Copy report");
+  self.navigationItem.rightBarButtonItems = @[copy, refresh];
+  [self refreshReport];
+}
+
+- (void)refreshReport {
+  [Mx populateCompatibility:self];
+  [self.tableView reloadData];
 }
 
 - (void)copyReportTapped {
@@ -2849,6 +2864,21 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
 }
 
 - (void)showCompatibilityCheck {
+  MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
+  if (self.navigationController) {
+    [self.navigationController pushViewController:vc animated:YES];
+  } else {
+    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:MxTxt(@"Закрыть", @"Close")
+                style:UIBarButtonItemStyleDone
+               target:self
+               action:@selector(mxDismissPresentedModal)];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+  }
+}
+
++ (void)populateCompatibility:(MxCompatibilityViewController *)vc {
   NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
   NSString *appName = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: @"Telegram";
   NSString *appVer = info[@"CFBundleShortVersionString"] ?: @"?";
@@ -2870,8 +2900,11 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   BOOL okChatCtrl = hasMethod(@"_TtC10TelegramUI18ChatControllerImpl", nil);
   BOOL okStory = hasMethod(@"_TtCC20StoryContainerScreen30StoryItemSetContainerComponent4View", nil);
 
-  NSNumber *ownId = [TLParser getCurrentUserId];
+  NSDictionary *stats = MxDebugLogGetStats();
+  NSDictionary *nse = stats[@"nseStats"];
   int64_t confirmedAcc = [TLParser confirmedActiveAccountId];
+  NSUInteger deletedCount = confirmedAcc > 0 ? [TLParser deletedMessagesLogForAccountId:confirmedAcc].count : 0;
+  NSUInteger editedCount = confirmedAcc > 0 ? [TLParser editedMessagesLogForAccountId:confirmedAcc].count : 0;
   NSUInteger profileChangesCount = confirmedAcc > 0 ? [TLParser profileChangesForAccountId:confirmedAcc].count : 0;
   NSUInteger ghostExCount = [MxGhostExceptions all].count;
   NSInteger netReq = mxNetworkRequestsCount();
@@ -2895,7 +2928,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   BOOL peerInfoOn = [d boolForKey:kShowPeerInfo];
   BOOL profLogOn = [d boolForKey:kProfileChangesLog];
 
-  BOOL netOk = okMTReq && okMTSvc && (netReq > 0);
+  BOOL networkPointsFound = okMTReq && okMTSvc;
   BOOL screensOk = okPeerHdr && okChatCtrl && okASNode && okStory;
   BOOL allGood = okMTReq && okMTSvc && screensOk;
 
@@ -2927,7 +2960,8 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
                          allGood ? okBg : [UIColor systemOrangeColor],
                          okFg),
       @"label": [NSString stringWithFormat:@"%@ %@ (%@)", appName, appVer, buildVer],
-      @"value": allGood ? MxTxt(@"Проблем не найдено", @"No problems found") : MxTxt(@"Обнаружены проблемы с хуками", @"Hook issues detected"),
+      @"value": allGood ? MxTxt(@"Точки подключения найдены", @"Integration points found")
+                          : MxTxt(@"Часть точек подключения не найдена", @"Some integration points missing"),
       @"color": allGood ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
     }
   ];
@@ -2936,27 +2970,25 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     @{
       @"icon": statusBox(@"checkmark", okBg, okFg),
       @"label": MxTxt(@"Версия API", @"API Version"),
-      @"value": [NSString stringWithFormat:MxTxt(@"API 236, Mx %@ поддерживает.", @"API 236, supported by Mx %@."), kMxTweakVersion],
+      @"value": [NSString stringWithFormat:@"API %@ · Mx %@ · %@", stats[@"tlStats"][@"bundledApiLayer"] ?: @"?", kMxTweakVersion, stats[@"buildCommit"] ?: @"?"],
       @"color": [UIColor secondaryLabelColor]
     },
     @{
-      @"icon": statusBox(netOk ? @"checkmark" : @"questionmark",
-                         netOk ? okBg : mutedBg,
-                         netOk ? okFg : mutedFg),
+      @"icon": statusBox(networkPointsFound ? @"checkmark" : @"questionmark",
+                         networkPointsFound ? okBg : mutedBg,
+                         networkPointsFound ? okFg : mutedFg),
       @"label": MxTxt(@"Сетевые хуки", @"Network Hooks"),
-      @"value": netOk
-          ? [NSString stringWithFormat:MxTxt(@"Работают: %ld запр., %ld заблок. (голос: %ld).", @"Working: %ld req, %ld blocked (voice: %ld)."), (long)netReq, (long)outBlk, (long)voiceBlk]
-          : MxTxt(@"0 запросов — проверьте Rust MTProto в Debug-меню.", @"0 requests — check Rust MTProto in Debug menu."),
-      @"color": netOk ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
+      @"value": networkPointsFound
+          ? [NSString stringWithFormat:MxTxt(@"Запросов: %ld · Отфильтровано: %ld · Блокировок отметок о просмотре: %ld", @"Requests: %ld · Filtered: %ld · Content receipts blocked: %ld"), (long)netReq, (long)outBlk, (long)voiceBlk]
+          : MxTxt(@"Сетевые методы не найдены.", @"Network methods missing."),
+      @"color": networkPointsFound ? [UIColor secondaryLabelColor] : [UIColor systemOrangeColor]
     },
     @{
       @"icon": statusBox(parsedResp > 0 ? @"checkmark" : @"questionmark",
                          parsedResp > 0 ? okBg : mutedBg,
                          parsedResp > 0 ? okFg : mutedFg),
       @"label": MxTxt(@"Разбор ответов", @"Response Parsing"),
-      @"value": parsedResp > 0
-          ? [NSString stringWithFormat:MxTxt(@"Обработано ответов: %ld.", @"Parsed %ld responses."), (long)parsedResp]
-          : MxTxt(@"Пока нечего проверять: включите функцию из Сообщений или Контента.", @"Nothing to check yet: enable a feature in Messages or Content."),
+      @"value": [NSString stringWithFormat:MxTxt(@"Передано обработчику: %ld", @"Responses passed to parser: %ld"), (long)parsedResp],
       @"color": [UIColor secondaryLabelColor]
     },
     @{
@@ -2965,17 +2997,17 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
                          okFg),
       @"label": MxTxt(@"Экраны Telegram", @"Telegram Screens"),
       @"value": screensOk
-          ? MxTxt(@"Профиль и чат найдены, кнопки Mx на месте.", @"Profile and chat found, Mx buttons are in place.")
+          ? MxTxt(@"Классы экранов найдены.", @"Screen classes found.")
           : MxTxt(@"Некоторые классы экранов не найдены.", @"Some screen classes were not found."),
       @"color": screensOk ? [UIColor secondaryLabelColor] : [UIColor systemRedColor]
     },
     @{
-      @"icon": statusBox(ownId != nil ? @"checkmark" : @"questionmark",
-                         ownId != nil ? okBg : mutedBg,
-                         ownId != nil ? okFg : mutedFg),
+      @"icon": statusBox(confirmedAcc > 0 ? @"checkmark" : @"questionmark",
+                         confirmedAcc > 0 ? okBg : mutedBg,
+                         confirmedAcc > 0 ? okFg : mutedFg),
       @"label": MxTxt(@"Профиль и метки", @"Profile & Labels"),
-      @"value": [NSString stringWithFormat:MxTxt(@"User ID: %@ · Исключений: %lu · Лог: %lu", @"User ID: %@ · Exceptions: %lu · Log: %lu"),
-                 ownId ? ownId.stringValue : MxTxt(@"не определён", @"unknown"),
+      @"value": [NSString stringWithFormat:MxTxt(@"%@ · Исключений: %lu · Записей профилей: %lu", @"%@ · Exceptions: %lu · Profile entries: %lu"),
+                 confirmedAcc > 0 ? MxTxt(@"Аккаунт определён", @"Account confirmed") : MxTxt(@"Аккаунт не определён", @"Account unconfirmed"),
                  (unsigned long)ghostExCount,
                  (unsigned long)profileChangesCount],
       @"color": [UIColor secondaryLabelColor]
@@ -2984,39 +3016,54 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
 
   NSString *(^feat)(BOOL, BOOL) = ^NSString *(BOOL enabled, BOOL hookOk) {
     if (!enabled) return MxTxt(@"Выключено", @"Off");
-    return hookOk ? MxTxt(@"Активно и работает", @"Active & working") : MxTxt(@"Включено, но хук не активен", @"On, but hook not active yet");
+    return hookOk ? MxTxt(@"Включено · срабатывание не подтверждено", @"On · activation unverified")
+                  : MxTxt(@"Включено · точка подключения не найдена", @"On · integration point missing");
   };
   UIImage *(^featIcon)(BOOL, BOOL) = ^UIImage *(BOOL enabled, BOOL hookOk) {
     if (!enabled) return statusBox(@"minus", mutedBg, mutedFg);
-    return statusBox(hookOk ? @"checkmark" : @"exclamationmark",
+    return statusBox(hookOk ? @"questionmark" : @"exclamationmark",
                      hookOk ? okBg : [UIColor systemOrangeColor],
                      okFg);
   };
 
+  NSString *(^journalStatus)(BOOL, NSUInteger) = ^NSString *(BOOL enabled, NSUInteger count) {
+    NSString *status = feat(enabled, networkPointsFound);
+    if (confirmedAcc <= 0) return status;
+    return [NSString stringWithFormat:MxTxt(@"%@\nВ журнале аккаунта: %lu", @"%@\nAccount journal: %lu"), status, (unsigned long)count];
+  };
   NSArray *funcRows = @[
     @{@"icon": featIcon(antiShotOn, okMTReq), @"label": MxTxt(@"Анти-скриншот", @"Anti-Screenshot"), @"value": feat(antiShotOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(readReceiptOff, netOk), @"label": MxTxt(@"Не читать сообщения", @"Disable Read Receipts"), @"value": feat(readReceiptOff, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(voiceUnplayedOn, netOk && voiceBlk > 0), @"label": MxTxt(@"Голосовые и кружочки", @"Keep Voice Unplayed"), @"value": [NSString stringWithFormat:MxTxt(@"%@ (блок: %ld)", @"%@ (blocked: %ld)"), feat(voiceUnplayedOn, netOk && voiceBlk > 0), (long)voiceBlk], @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(onlineHidden, netOk), @"label": MxTxt(@"Скрыть онлайн", @"Hide Online"), @"value": feat(onlineHidden, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiRevokeOn, netOk), @"label": MxTxt(@"Анти-удаление (Anti-Revoke)", @"Save Deleted (Anti-Revoke)"), @"value": feat(antiRevokeOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiAutoDelOn, netOk), @"label": @"Save Auto-Delete", @"value": feat(antiAutoDelOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiEditOn, netOk), @"label": MxTxt(@"История редактирования", @"Edit History"), @"value": feat(antiEditOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(sensitiveOn, netOk), @"label": MxTxt(@"Контент 18+", @"18+ Content"), @"value": feat(sensitiveOn, netOk), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(blockedOn, netOk), @"label": MxTxt(@"Скрытые App Store чаты", @"Blocked Chats"), @"value": feat(blockedOn, netOk), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(readReceiptOff, networkPointsFound), @"label": MxTxt(@"Не читать сообщения", @"Disable Read Receipts"), @"value": feat(readReceiptOff, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(voiceUnplayedOn, networkPointsFound), @"label": MxTxt(@"Голосовые и кружочки", @"Keep Voice Unplayed"), @"value": feat(voiceUnplayedOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(onlineHidden, networkPointsFound), @"label": MxTxt(@"Скрыть онлайн", @"Hide Online"), @"value": feat(onlineHidden, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiRevokeOn, networkPointsFound), @"label": MxTxt(@"Анти-удаление (Anti-Revoke)", @"Save Deleted (Anti-Revoke)"), @"value": journalStatus(antiRevokeOn, deletedCount), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiAutoDelOn, networkPointsFound), @"label": MxTxt(@"Автоудаляемые сообщения", @"Save Auto-Delete"), @"value": feat(antiAutoDelOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiEditOn, networkPointsFound), @"label": MxTxt(@"История редактирования", @"Edit History"), @"value": journalStatus(antiEditOn, editedCount), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(sensitiveOn, networkPointsFound), @"label": MxTxt(@"Контент 18+", @"18+ Content"), @"value": feat(sensitiveOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(blockedOn, networkPointsFound), @"label": MxTxt(@"Скрытые App Store чаты", @"Blocked Chats"), @"value": feat(blockedOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
     @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": MxTxt(@"Защищённый контент", @"Protected Content"), @"value": feat(fwdUnlockOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
     @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"value": feat(fwdDropAuthorOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
     @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": MxTxt(@"ID / год / DC (#)", @"ID / Year / DC (#)"), @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(profLogOn, netOk), @"label": MxTxt(@"Лог профилей", @"Profile Log"), @"value": [NSString stringWithFormat:MxTxt(@"%@ (записей: %lu)", @"%@ (entries: %lu)"), feat(profLogOn, netOk), (unsigned long)profileChangesCount], @"color": [UIColor secondaryLabelColor]}
+    @{@"icon": featIcon(profLogOn, networkPointsFound), @"label": MxTxt(@"Лог профилей", @"Profile Log"), @"value": [NSString stringWithFormat:MxTxt(@"%@ (записей: %lu)", @"%@ (entries: %lu)"), feat(profLogOn, networkPointsFound), (unsigned long)profileChangesCount], @"color": [UIColor secondaryLabelColor]}
   ];
+
+  NSString *debugStatus = MxDebugLogIsEnabled() ? MxTxt(@"Отладка включена", @"Debugging on") : MxTxt(@"Отладка выключена", @"Debugging off");
+  NSString *cacheSummary = [NSString stringWithFormat:
+      MxTxt(@"%@ · Все аккаунты\nЗаписей в кеш: %@ · Импортировано: %@\nСовпадений: %@ · Без совпадения: %@",
+            @"%@ · All accounts\nCache writes: %@ · Imported: %@\nMatches: %@ · Misses: %@"),
+      debugStatus, nse[@"cacheWritesCompleted"], nse[@"cacheEntriesImported"], nse[@"mappingLookupSuccess"], nse[@"mappingLookupFailure"]];
+  checkRows = [checkRows arrayByAddingObject:@{
+    @"icon": statusBox(@"bell", mutedBg, mutedFg),
+    @"label": MxTxt(@"Кеш уведомлений", @"Notification cache"),
+    @"value": cacheSummary
+  }];
 
   NSMutableString *full = [NSMutableString string];
   [full appendFormat:@"Client: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
   for (NSDictionary *r in checkRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
   [full appendString:@"\n— Features —\n"];
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
-  [full appendFormat:@"\nRecent RPC: %@\n", mxRecentFunctionIDs()];
-
-  // Include sanitized App Group status and anonymized debug log tail in copied report
+  // Export only aggregate App Group availability.
   @try {
     Class bpCls = NSClassFromString(@"LSBundleProxy");
     if (bpCls && [bpCls respondsToSelector:@selector(bundleProxyForCurrentProcess)]) {
@@ -3038,37 +3085,16 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     }
   } @catch (NSException *e) {}
 
-  NSString *sanitizedLog = MxDebugLogExportSanitizedText();
-  if (sanitizedLog.length > 0) {
-    if (sanitizedLog.length > 2000) {
-      sanitizedLog = [sanitizedLog substringFromIndex:sanitizedLog.length - 2000];
-    }
-    [full appendFormat:@"\n— Debug Log (anonymized) —\n%@\n", sanitizedLog];
-  }
-
-  MxCompatibilityViewController *vc = [[MxCompatibilityViewController alloc] init];
   vc.sections = @[
     @{@"rows": summaryRows},
     @{
       @"rows": checkRows,
-      @"footer": MxTxt(@"Проверки работают в реальном времени; часть данных заполняется через пару минут. Кнопка сверху копирует отчёт.",
-                       @"These checks run live; some fill in after a couple of minutes. The button at the top copies a report.")
+      @"footer": MxTxt(@"Нажмите «Обновить», чтобы пересчитать показатели. Кнопка копирования сохраняет текущий отчёт.",
+                       @"Tap Refresh to recalculate. Copy saves the current report.")
     },
-    @{@"title": MxTxt(@"Функции", @"Features"), @"rows": funcRows}
+    @{@"title": MxTxt(@"Общие настройки функций", @"General feature settings"), @"rows": funcRows}
   ];
   vc.fullReport = full;
-
-  if (self.navigationController) {
-    [self.navigationController pushViewController:vc animated:YES];
-  } else {
-    vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:MxTxt(@"Закрыть", @"Close")
-                style:UIBarButtonItemStyleDone
-               target:self
-               action:@selector(mxDismissPresentedModal)];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    [self presentViewController:nav animated:YES completion:nil];
-  }
 }
 
 - (void)presentLogScreenWithTitle:(NSString *)title
