@@ -197,12 +197,84 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 @property (nonatomic, strong) NSArray<NSDictionary *> *peerEntries;
 @property (nonatomic, assign) MxChatProtectionMode chatMode;
 @property (nonatomic) int64_t editingPeer;
+@property (nonatomic) BOOL openedFromChat;
 @property (nonatomic, assign) BOOL hasLoadedOnce;
 @property (nonatomic, assign) MxChatProtectionMode lastRenderedChatMode;
 @property (nonatomic, copy) NSString *activeTestOpId;
 @end
 
 @implementation MxAccountChatProtectionViewController
+
++ (void)presentForPeer:(int64_t)peer fromController:(UIViewController *)controller {
+    int64_t account = [TLParser confirmedActiveAccountId];
+    if (!controller || controller.presentedViewController || account <= 0 || !peer) return;
+    MxAccountChatProtectionViewController *detail = [self new];
+    detail.accountId = account;
+    detail.openedFromChat = YES;
+    detail.editingPeer = peer;
+    detail.accountDisplayName = [TLParser cachedPeerInfoForId:@(peer)][@"name"] ?: MxPTxt(@"Защита сообщений", @"Message protection");
+    detail.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+        target:detail action:@selector(closeChatProtection)];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:detail];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.overrideUserInterfaceStyle = controller.traitCollection.userInterfaceStyle;
+    [controller presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)closeChatProtection {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+static NSString *mxProtScopeKey(int64_t peer) {
+    if (peer < -1000000000000LL) return kAntiRevokeChannels;
+    return peer < 0 ? kAntiRevokeGroups : kAntiRevokePrivate;
+}
+
+static BOOL mxProtScopeEnabled(int64_t peer) {
+    NSNumber *flag = [NSUserDefaults.standardUserDefaults objectForKey:mxProtScopeKey(peer)];
+    return !flag || flag.boolValue;
+}
+
+static NSString *mxProtBlockReason(NSDictionary *account, int64_t peer, BOOL edit) {
+    if (MxProtectionGetMode() == MxAccountProtectionModeOff)
+        return MxPTxt(@"Защита выключена для всех аккаунтов", @"Protection off for all accounts");
+    if (!mxProtGlobalFlag(edit))
+        return MxPTxt(@"Выключено в общих настройках сообщений", @"Off in general message settings");
+    if (!mxProtAccountFlag(account, edit))
+        return MxPTxt(@"Выключено для этого аккаунта", @"Off for this account");
+    if ([account[@"chatMode"] integerValue] == MxChatProtectionModeOff)
+        return MxPTxt(@"Выключено для всех чатов аккаунта", @"Off for all chats in this account");
+    if (!edit && [TLParser isPeerSkippedForDeleted:peer])
+        return MxPTxt(@"Чат в исключениях для удалённых сообщений", @"Chat excluded from deleted messages");
+    if (!edit && !mxProtScopeEnabled(peer))
+        return MxPTxt(@"Тип чата выключен в «Где сохранять удалённые»", @"Chat type disabled in Keep Deleted In");
+    return nil;
+}
+
+static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL edit) {
+    return rule ? [rule[edit ? @"antiEdit" : @"antiDelete"] boolValue] : mode != MxChatProtectionModeSelected;
+}
+
++ (BOOL)hasProtectionForAccount:(int64_t)account peer:(int64_t)peer {
+    if (account <= 0 || !peer) return NO;
+    NSDictionary *flags = MxProtectionGetAccountRule(account);
+    NSDictionary *chat = MxProtectionGetPeerRule(account, peer);
+    MxChatProtectionMode mode = [flags[@"chatMode"] integerValue];
+    return (mxProtChatFlag(chat, mode, NO) && !mxProtBlockReason(flags, peer, NO)) ||
+           (mxProtChatFlag(chat, mode, YES) && !mxProtBlockReason(flags, peer, YES));
+}
+
+- (void)updateChatCell:(MXSettingsRowCell *)cell edit:(BOOL)edit {
+    NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
+    NSString *reason = mxProtBlockReason(MxProtectionGetAccountRule(self.accountId), self.editingPeer, edit);
+    BOOL enabled = !reason && mxProtChatFlag(rule, self.chatMode, edit);
+    cell.subtitleLabel.text = reason ?: (enabled ? MxPTxt(@"Включено для этого чата", @"On for this chat")
+                                                 : MxPTxt(@"Выключено для этого чата", @"Off for this chat"));
+    cell.subtitleLabel.hidden = NO;
+    cell.toggleSwitch.enabled = !reason;
+    cell.toggleSwitch.accessibilityHint = cell.subtitleLabel.text;
+    [cell.toggleSwitch setOn:enabled animated:NO];
+}
 
 - (instancetype)init {
     return [super initWithStyle:UITableViewStyleInsetGrouped];
@@ -233,16 +305,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
         MXSettingsRowCell *cell = [self.tableView cellForRowAtIndexPath:path];
         if (![cell isKindOfClass:[MXSettingsRowCell class]]) continue;
         if (self.editingPeer) {
-            BOOL edit = path.row == 1;
-            BOOL available = [self canUseChatSwitchForEdits:edit];
-            NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
-            BOOL targetOn = available && [rule[edit ? @"antiEdit" : @"antiDelete"] boolValue];
-            cell.subtitleLabel.text = available ? nil : MxPTxt(@"Выключено выше · правило сохранено", @"Disabled above · rule saved");
-            cell.subtitleLabel.hidden = available;
-            cell.toggleSwitch.enabled = available && rule != nil;
-            if (cell.toggleSwitch.on != targetOn) {
-                [cell.toggleSwitch setOn:targetOn animated:NO];
-            }
+            if (path.row < 2) [self updateChatCell:cell edit:path.row == 1];
             continue;
         }
         if (path.section == 0) {
@@ -260,7 +323,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
             NSDictionary *entry = self.peerEntries[path.row - 1];
             NSString *ns = entry[@"ns"];
             NSString *type = [ns isEqualToString:@"user"] ? @"private" : ns;
-            BOOL deleted = [self canUseChatSwitchForEdits:NO] && [entry[@"antiDelete"] boolValue];
+            BOOL deleted = [entry[@"antiDelete"] boolValue] && !mxProtBlockReason(MxProtectionGetAccountRule(self.accountId), [entry[@"peerId"] longLongValue], NO);
             BOOL edited = [self canUseChatSwitchForEdits:YES] && [entry[@"antiEdit"] boolValue];
             NSString *status = deleted && edited ? MxPTxt(@"Удаления и правки", @"Deletions and edits")
                 : deleted ? MxPTxt(@"Удалённые сообщения", @"Deleted messages")
@@ -284,7 +347,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
     self.chatMode = (MxChatProtectionMode)[rule[@"chatMode"] integerValue];
     if (self.editingPeer) {
-        if (self.hasLoadedOnce) {
+        if (self.hasLoadedOnce && [self.tableView numberOfRowsInSection:0] == (mxProtScopeEnabled(self.editingPeer) ? 2 : 3)) {
             [self refreshVisibleRowsInPlace];
         } else {
             self.hasLoadedOnce = YES;
@@ -366,7 +429,8 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (self.editingPeer) {
-        return MxPTxt(@"Если функция выключена для аккаунта или в общих настройках, здесь она недоступна. Правило чата сохраняется.", @"Chat rules are saved even when their features are disabled for the account or globally.");
+        return MxPTxt(@"Правила для этого чата. При отключении защиты старые записи остаются в журнале.",
+                       @"Rules for this chat. Turning protection off keeps existing journal entries.");
     }
     if (section == 0) {
         NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
@@ -393,6 +457,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (self.editingPeer && !mxProtScopeEnabled(self.editingPeer)) return 3;
     if (section == 0) return 2;
     if (section == 1) return 4;
     return 1 + (NSInteger)self.peerEntries.count;
@@ -470,19 +535,25 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.editingPeer) {
+        if (indexPath.row == 2) {
+            MXSettingsRowCell *action = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
+            [action configureIconSymbol:@"shield.fill" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            action.titleLabel.text = self.editingPeer < -1000000000000LL ? MxPTxt(@"Включить каналы", @"Enable channels")
+                : self.editingPeer < 0 ? MxPTxt(@"Включить группы", @"Enable groups") : MxPTxt(@"Включить личные чаты", @"Enable private chats");
+            action.subtitleLabel.text = MxPTxt(@"Общая настройка для всех аккаунтов", @"Global setting for all accounts");
+            action.subtitleLabel.hidden = NO;
+            [action hideAllAccessories];
+            action.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return action;
+        }
         BOOL edit = indexPath.row == 1;
         MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
         [cell configureIconSymbol:(edit ? @"pencil" : @"trash.fill")
                             color:(edit ? UIColor.systemTealColor : UIColor.systemPinkColor)
                              size:26.0 cornerRadius:6.5 symbolSize:14.0];
         cell.titleLabel.text = edit ? MxPTxt(@"История правок", @"Edit history") : MxPTxt(@"Удалённые сообщения", @"Deleted messages");
-        BOOL available = [self canUseChatSwitchForEdits:edit];
-        cell.subtitleLabel.text = available ? nil : MxPTxt(@"Выключено выше · правило сохранено", @"Disabled above · rule saved");
-        cell.subtitleLabel.hidden = available;
         [cell showToggleAccessory];
-        NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
-        cell.toggleSwitch.enabled = available && rule != nil;
-        cell.toggleSwitch.on = available && [rule[edit ? @"antiEdit" : @"antiDelete"] boolValue];
+        [self updateChatCell:cell edit:edit];
         cell.toggleSwitch.accessibilityLabel = cell.titleLabel.text;
         cell.toggleSwitch.accessibilityHint = cell.subtitleLabel.text;
         cell.toggleSwitch.tag = edit;
@@ -542,7 +613,7 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
     NSDictionary *entry = self.peerEntries[indexPath.row - 1];
     NSString *ns = entry[@"ns"];
     NSString *type = [ns isEqualToString:@"user"] ? @"private" : ns;
-    BOOL deleted = [self canUseChatSwitchForEdits:NO] && [entry[@"antiDelete"] boolValue];
+    BOOL deleted = [entry[@"antiDelete"] boolValue] && !mxProtBlockReason(MxProtectionGetAccountRule(self.accountId), [entry[@"peerId"] longLongValue], NO);
     BOOL edited = [self canUseChatSwitchForEdits:YES] && [entry[@"antiEdit"] boolValue];
     NSString *status = deleted && edited ? MxPTxt(@"Удаления и правки", @"Deletions and edits")
         : deleted ? MxPTxt(@"Удалённые сообщения", @"Deleted messages")
@@ -561,13 +632,14 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 - (void)peerSwitchChanged:(UISwitch *)sw {
     BOOL edit = sw.tag == 1;
     NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
-    if (!rule || ![self canUseChatSwitchForEdits:edit]) {
+    if ((self.openedFromChat && self.accountId != [TLParser confirmedActiveAccountId]) ||
+        mxProtBlockReason(MxProtectionGetAccountRule(self.accountId), self.editingPeer, edit)) {
         [self reloadPolicy];
         return;
     }
     MxProtectionSetPeerRule(self.accountId, self.editingPeer,
-        edit ? [rule[@"antiDelete"] boolValue] : sw.isOn,
-        edit ? sw.isOn : [rule[@"antiEdit"] boolValue]);
+        edit ? mxProtChatFlag(rule, self.chatMode, NO) : sw.isOn,
+        edit ? sw.isOn : mxProtChatFlag(rule, self.chatMode, YES));
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -586,7 +658,23 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (self.editingPeer) return;
+    if (self.editingPeer) {
+        if (indexPath.row != 2) return;
+        NSString *title = ((MXSettingsRowCell *)[tableView cellForRowAtIndexPath:indexPath]).titleLabel.text;
+        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:title
+            message:MxPTxt(@"Сохранение удалённых включится для этого типа чатов во всех аккаунтах с учётом их правил.",
+                           @"Deleted messages will be saved for this chat type across accounts according to their rules.")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:MxPTxt(@"Отмена", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:MxPTxt(@"Включить", @"Enable") style:UIAlertActionStyleDefault
+            handler:^(__unused UIAlertAction *action) {
+                if (self.openedFromChat && self.accountId != [TLParser confirmedActiveAccountId]) return;
+                [NSUserDefaults.standardUserDefaults setBool:YES forKey:mxProtScopeKey(self.editingPeer)];
+                [NSNotificationCenter.defaultCenter postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
+            }]];
+        [self presentViewController:confirm animated:YES completion:nil];
+        return;
+    }
     if (indexPath.section == 1) {
         MxProtectionSetAccountChatMode(self.accountId, (MxChatProtectionMode)indexPath.row);
         return;

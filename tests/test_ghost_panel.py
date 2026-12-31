@@ -24,6 +24,9 @@ class GhostPanelTests(unittest.TestCase):
         self.assertIn("case kStoriesReadStories: feature = MxRequestStory", outcome)
         self.assertIn("request.fakeData ? &sBlocked[feature] : &sForwarded[feature]", outcome)
         self.assertIn("mxRecordRequestOutcome(request);", hooks)
+        self.assertIn("!mxReadReceiptExplicitlyAllowed(request)", outcome)
+        self.assertIn("if (expectedBlock) atomic_fetch_add_explicit(&sUnexpected", outcome)
+        self.assertLess(outcome.index("if (request.fakeData) return;"), outcome.index("if (expectedBlock)"))
         media = parser.split("private static func stripTTLMedia(", 1)[1].split("default:", 1)[0]
         for kind in ("photo", "document"):
             branch = media.split(f'diagTTLMedia("{kind}"', 1)[1].split("return .messageMedia", 1)[0]

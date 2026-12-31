@@ -45,8 +45,21 @@ class MenuTests(unittest.TestCase):
         self.assertIn("Open profile", menu)
         self.assertIn("tg://resolve?domain=%@&profile", source)
         self.assertIn("if (profileURL)", menu)
-        self.assertEqual(menu.count("canUseJournalMenuForAccount:account"), 6)
+        self.assertEqual(menu.count("canUseJournalMenuForAccount:account"), 7)
         self.assertIn("UIMenuOptionsDisplayInline", menu)
+
+    def test_deleted_jump_requires_a_live_chat_message(self):
+        hooks = (ui / "UIHooks.xm").read_text(encoding="utf-8")
+        jump = hooks.split("UIView *MxVisibleJournalMessage(", 1)[1].split("void MxHighlightJournalMessage", 1)[0]
+        self.assertIn("account != [TLParser confirmedActiveAccountId]", jump)
+        self.assertIn("isDeleted:@(messageId) peer:@(peer)", jump)
+        self.assertIn("getMessageIdFromNode:node] intValue] == messageId", jump)
+        self.assertIn("getMessagePeerKeyFromNode:node] longLongValue] == peer", jump)
+        self.assertIn("!view.window", jump)
+        self.assertIn("BOOL canOpenPost = !deleted", source)
+        self.assertIn("if (!visible && !canOpenPost) jump.attributes = UIMenuElementAttributesDisabled", source)
+        self.assertIn("MxHighlightJournalMessage(account, peer, messageId, YES)", hooks)
+        self.assertIn("sheet.accountId = [TLParser confirmedActiveAccountId]", hooks)
 
     def test_chat_filter_is_scoped_and_resets_on_account_change(self):
         self.assertIn('[item[@"peer"] longLongValue] != self.journalPeer', source)

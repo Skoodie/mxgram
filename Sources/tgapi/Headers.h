@@ -127,7 +127,9 @@ typedef NS_ENUM(NSUInteger, MxRequestFeature) {
 typedef struct {
   NSUInteger blocked;
   NSUInteger forwarded;
+  NSUInteger unexpected;
 } MxRequestActivity;
+BOOL mxReadReceiptExplicitlyAllowed(MTRequest *request);
 MxRequestActivity mxRequestActivity(MxRequestFeature feature);
 NSUInteger mxBannersShown(void);
 NSDictionary<NSString *, NSNumber *> *mxGhostActionCounts(void);

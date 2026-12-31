@@ -625,6 +625,42 @@ class TLParser: NSObject {
         return mxLoadJSON("msg_snapshots_v2.json", udKey: "", as: [String: String].self, fallback: [:])
     }()
     private static var _msgTextSources = [String: String]()
+    // Only the sender reference is cached. Resolve the name when creating a journal entry.
+    private static var groupAuthors = mxLoadJSON("msg_authors.json", udKey: "", as: [String: NSNumber].self, fallback: [:])
+    private static var groupAuthorsDirty = false
+
+    private static func rememberGroupAuthor(account: Int64, peer: Int64, id: Int32, sender: Int64) {
+        guard account > 0, peer < 0, id != 0, sender > 0 else { return }
+        guard MxProtectionShouldCacheMessage(account, peer) ||
+              (isAntiEditEnabled && MxProtectionShouldProtectEdit(account, peer)) else { return }
+        let key = EditKey(accountId: account, peer: peer, id: id).storageKey
+        deletedQueue.async(flags: .barrier) {
+            guard groupAuthors[key]?.int64Value != sender else { return }
+            groupAuthors[key] = NSNumber(value: sender)
+            if groupAuthors.count > 3000 {
+                for old in groupAuthors.keys.prefix(600) where old != key {
+                    groupAuthors.removeValue(forKey: old)
+                }
+            }
+            groupAuthorsDirty = true
+            scheduleSnapshotPersistLocked()
+        }
+    }
+
+    private static func groupAuthorName(account: Int64, peer: Int64, id: Int32) -> String {
+        guard account > 0, peer < 0, account == confirmedActiveAccountId() else { return "" }
+        let key = EditKey(accountId: account, peer: peer, id: id).storageKey
+        guard let sender = deletedQueue.sync(execute: { groupAuthors[key] }),
+              let info = cachedPeerInfo(forId: sender) else { return "" }
+        let name = (info["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        if let username = info["username"], !username.isEmpty { return "@\(username)" }
+        return ""
+    }
+
+    private static func bannerTitle(_ author: String, _ chat: String) -> String {
+        return author.isEmpty ? chat : "\(author) · \(chat)"
+    }
     private static var _msgTextById: [String: [String: Any]] = {
         return mxLoadJSON("msg_snapshots.json", udKey: kMsgSnapshotsKey, as: [String: [String: Any]].self, fallback: [:])
     }()
@@ -642,6 +678,10 @@ class TLParser: NSObject {
             _snapshotPersistScheduled = false
             mxSaveJSON(_msgTextSnapshots, name: "msg_snapshots_v2.json")
             mxSaveJSON(_msgTextById, name: "msg_snapshots.json")
+            if groupAuthorsDirty {
+                mxSaveJSON(groupAuthors, name: "msg_authors.json")
+                groupAuthorsDirty = false
+            }
         }
     }
 
@@ -722,9 +762,11 @@ class TLParser: NSObject {
                   ($0["id"] as? NSNumber)?.int32Value == key.id && ($0["status"] as? String) == "resolved"
               }), let text = row["text"] as? String, currentAccountId() == owner else { return }
         let info = cachedPeerInfo(forId: NSNumber(value: key.peer))
+        let chat = info?["name"] ?? (isRu ? "Удалённое сообщение" : "Deleted message")
+        let author = row["authorName"] as? String ?? ""
         NotificationCenter.default.post(name: NSNotification.Name("MxShowDeleteBanner"), object: nil,
             userInfo: ["accountId": NSNumber(value: owner), "peer": NSNumber(value: key.peer),
-                       "peerName": info?["name"] ?? (isRu ? "Удалённое сообщение" : "Deleted message"),
+                       "peerName": bannerTitle(author, chat),
                        "text": text, "username": info?["username"] ?? "",
                        "deferred": NSNumber(value: true)])
         mxLog(logDebug, catAntiDelete, "DeferredBannerRequested", reason: "launch_banner")
@@ -844,6 +886,7 @@ class TLParser: NSObject {
         } else {
             textValue = isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)"
         }
+        let author = groupAuthorName(account: ownId, peer: resolvedPeer, id: id)
         let now = deletedAt ?? Date().timeIntervalSince1970
         let entry: [String: Any] = [
             "accountId": ownId,
@@ -851,6 +894,7 @@ class TLParser: NSObject {
             "peer": resolvedPeer,
             "peerType": peerType,
             "peerName": peerName,
+            "authorName": author,
             "username": uname,
             "text": textValue,
             "textSource": textSource,
@@ -948,7 +992,7 @@ class TLParser: NSObject {
             }
         }
         if inserted && deletedAt == nil && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
-            let bName = baseName
+            let bName = bannerTitle(author, baseName)
             let bText = textValue
             let bPeer = resolvedPeer
             let bUser = uname
@@ -1523,6 +1567,12 @@ class TLParser: NSObject {
     @objc static func clearAccountMapping(forUserId userId: Int64) {
         guard userId > 0 else { return }
         MxProtectionRemoveKnownAccountId(userId)
+        deletedQueue.async(flags: .barrier) {
+            let prefix = "\(userId):"
+            groupAuthors = groupAuthors.filter { !$0.key.hasPrefix(prefix) }
+            groupAuthorsDirty = true
+            scheduleSnapshotPersistLocked()
+        }
         accountMapQueue.sync {
             let keys = _accountRecordToUserId.filter { $0.value == userId }.map { $0.key }
             if !keys.isEmpty {
@@ -2486,6 +2536,7 @@ class TLParser: NSObject {
             "peer": peer,
             "peerType": peerType,
             "peerName": peerName,
+            "authorName": groupAuthorName(account: acc, peer: peer, id: id),
             "username": uname,
             "oldText": oldText,
             "newText": newText,
@@ -2590,6 +2641,11 @@ class TLParser: NSObject {
         }
     }
 
+    private static func rememberGroupAuthor(for apiMsg: Api.Message) {
+        guard case let .message(data) = apiMsg, case let .peerUser(user)? = data.fromId else { return }
+        rememberGroupAuthor(account: currentAccountId(), peer: peerKey(data.peerId), id: data.id, sender: user.userId)
+    }
+
     private static func cacheSnapshotIfNeeded(for apiMsg: Api.Message) {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
@@ -2603,6 +2659,7 @@ class TLParser: NSObject {
     }
 
     private static func recordIncomingOriginal(_ apiMsg: Api.Message) {
+        rememberGroupAuthor(for: apiMsg)
         cacheSnapshotIfNeeded(for: apiMsg)
         guard case let .message(data) = apiMsg else { return }
         recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
@@ -2747,6 +2804,10 @@ class TLParser: NSObject {
     }
 
     private static func trackVersions(in msgs: [Api.Message]) {
+        if isAntiEditEnabled || UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
+            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") {
+            msgs.forEach(rememberGroupAuthor)
+        }
         cacheSnapshots(in: msgs)
         guard isAntiEditEnabled else { return }
         msgs.forEach(trackMessageVersions)
@@ -4633,10 +4694,12 @@ class TLParser: NSObject {
         // versions that came before it.
         case let .updateEditMessage(data):
             mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "enabled" : "disabled")
+            if isAntiEditEnabled { rememberGroupAuthor(for: data.message) }
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateEditChannelMessage(data):
             mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "channel_enabled" : "channel_disabled")
+            if isAntiEditEnabled { rememberGroupAuthor(for: data.message) }
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateDeleteMessages(data):
@@ -4945,6 +5008,7 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updateShortChatMessage(data):
+                rememberGroupAuthor(account: currentAccountId(), peer: -data.chatId, id: data.id, sender: data.fromId)
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
                                         peer: -data.chatId)
                 var isDestructing = false

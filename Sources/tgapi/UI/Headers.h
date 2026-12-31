@@ -42,6 +42,8 @@ void MxShowToast(NSString *text);
 // link leaves the fork the tweak is running in. Handing the URL straight to
 // this app's own delegate keeps it here.
 void MxOpenTelegramURL(NSURL *url);
+UIView *MxVisibleJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted);
+void MxHighlightJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted);
 
 #ifdef __cplusplus
 }

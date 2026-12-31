@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "Headers.h"
 #import "MxDesignSystem.h"
+#import "MxMessageProtectionViewController.h"
 #import "../Headers.h"
 #import "../Logger/Logger.h"
 #import "../MxProtectionPolicy.h"
@@ -2532,6 +2533,43 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
 static NSHashTable *activeMessageNodes = nil;
 
+// A journal entry or a deletion marker alone does not prove that the chat still has the message.
+UIView *MxVisibleJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted) {
+    if (account <= 0 || account != [TLParser confirmedActiveAccountId] || !peer || messageId <= 0) return nil;
+    if (deleted && (![TLParser isDeleted:@(messageId) peer:@(peer)] ||
+                    ![TLParser shouldKeepDeletedId:messageId peer:peer])) return nil;
+    NSHashTable *nodes;
+    @synchronized (activeMessageNodes) {
+        nodes = [activeMessageNodes copy];
+    }
+    for (ASDisplayNode *node in nodes) {
+        UIView *view = node.view;
+        if (!view.window || view.hidden || view.window.hidden || !CGRectIntersectsRect(
+                view.window.bounds, [view convertRect:view.bounds toView:view.window])) continue;
+        if ([[TLParser getMessageIdFromNode:node] intValue] == messageId &&
+            [[TLParser getMessagePeerKeyFromNode:node] longLongValue] == peer) return view;
+    }
+    return nil;
+}
+
+void MxHighlightJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted) {
+    UIView *view = MxVisibleJournalMessage(account, peer, messageId, deleted);
+    if (!view) {
+        MxShowToast(MxHookTxt(@"Сообщение не найдено на экране чата", @"Message not visible in chat"));
+        return;
+    }
+    UIView *highlight = [[UIView alloc] initWithFrame:view.bounds];
+    highlight.backgroundColor = [UIColor.systemBlueColor colorWithAlphaComponent:0.22];
+    highlight.userInteractionEnabled = NO;
+    highlight.layer.cornerRadius = 12;
+    [view addSubview:highlight];
+    [UIView animateWithDuration:0.45 delay:0.5 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        highlight.alpha = 0;
+    } completion:^(__unused BOOL finished) {
+        [highlight removeFromSuperview];
+    }];
+}
+
 static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL isSelfDestructMsg) {
     if (isDeletedMsg || isSelfDestructMsg) {
         UIImageView *statusIcon = nil;
@@ -2954,6 +2992,7 @@ static Class mxChatControllerClass(void) {
 // %init below resolves Impl first and keeps the old name as a fallback for any
 // client still shipping it.
 static const NSInteger kMxChatDeletedPillTag = 998811;
+static const NSInteger kMxChatProtectionTag = 998812;
 
 static NSString *mxDeletedSourceLabel(NSString *source) {
     if ([source isEqualToString:@"network"]) return MxHookTxt(@"Сеть", @"Network");
@@ -3037,44 +3076,8 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
 }
 
 - (void)mxShowChatProtectionMenu {
-    int64_t acc = [TLParser confirmedActiveAccountId];
-    if (acc <= 0 || self.peerId == 0) return;
-    UIAlertController *sheet = [UIAlertController
-        alertControllerWithTitle:MxHookTxt(@"Защита сообщений", @"Message Protection")
-                       message:MxHookTxt(@"Настройка для этого чата на текущем аккаунте", @"Settings for this chat on the active account")
-                preferredStyle:UIAlertControllerStyleActionSheet];
-    int64_t pid = self.peerId;
-    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Использовать настройки аккаунта", @"Use account default")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *a) {
-        MxProtectionRemovePeerRule(acc, pid);
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Сохранять удалённые сообщения", @"Save deleted messages")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *a) {
-        NSDictionary *cur = MxProtectionGetPeerRule(acc, pid);
-        BOOL edit = cur ? [cur[@"antiEdit"] boolValue] : NO;
-        MxProtectionSetPeerRule(acc, pid, YES, edit);
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Сохранять историю редактирования", @"Save edit history")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *a) {
-        NSDictionary *cur = MxProtectionGetPeerRule(acc, pid);
-        BOOL del = cur ? [cur[@"antiDelete"] boolValue] : NO;
-        MxProtectionSetPeerRule(acc, pid, del, YES);
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Отключить защиту для этого чата", @"Disable protection for this chat")
-                                              style:UIAlertActionStyleDestructive
-                                            handler:^(__unused UIAlertAction *a) {
-        MxProtectionSetPeerRule(acc, pid, NO, NO);
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:MxHookTxt(@"Отмена", @"Cancel")
-                                              style:UIAlertActionStyleCancel
-                                            handler:nil]];
-    if (sheet.popoverPresentationController) {
-        sheet.popoverPresentationController.barButtonItem = self.navigationItem.leftBarButtonItem;
-    }
-    [self presentViewController:sheet animated:YES completion:nil];
+    if (self.accountId != [TLParser confirmedActiveAccountId]) return;
+    [MxAccountChatProtectionViewController presentForPeer:self.peerId fromController:self];
 }
 
 - (void)mxReloadEntries {
@@ -3127,9 +3130,32 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
         timeStr = [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:ts]];
     }
     cell.textLabel.text = text;
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", timeStr, mxDeletedSourceLabel(src)];
+    NSString *author = [item[@"authorName"] isKindOfClass:NSString.class] ? item[@"authorName"] : nil;
+    NSString *detail = [NSString stringWithFormat:@"%@ · %@", timeStr, mxDeletedSourceLabel(src)];
+    cell.detailTextLabel.text = author.length ? [NSString stringWithFormat:@"%@ · %@", author, detail] : detail;
     cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", text, mxDeletedSourceLabel(src)];
     return cell;
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
+    NSDictionary *entry = self.entries[indexPath.row];
+    int64_t account = self.accountId;
+    int64_t peer = self.peerId;
+    int32_t messageId = [entry[@"id"] intValue];
+    if (!MxVisibleJournalMessage(account, peer, messageId, YES)) return nil;
+    __weak typeof(self) weakSelf = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+        actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
+            UIAction *jump = [UIAction actionWithTitle:MxHookTxt(@"Перейти к сообщению", @"Go to message")
+                image:[UIImage systemImageNamed:@"arrow.up.right.square"] identifier:nil handler:^(__unused UIAction *action) {
+                    if (!MxVisibleJournalMessage(account, peer, messageId, YES)) return;
+                    [weakSelf dismissViewControllerAnimated:YES completion:^{
+                        MxHighlightJournalMessage(account, peer, messageId, YES);
+                    }];
+                }];
+            return [UIMenu menuWithTitle:@"" children:@[jump]];
+        }];
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -3147,15 +3173,19 @@ static NSString *mxDeletedSourceLabel(NSString *source) {
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, assign) int64_t peerId;
 - (void)didTapPill:(id)sender;
+- (void)didTapShield:(id)sender;
 @end
 
 @implementation MxChatDeletedPillHelper
+- (void)didTapShield:(id)sender {
+    [MxAccountChatProtectionViewController presentForPeer:self.peerId fromController:self.hostVC];
+}
 - (void)didTapPill:(id)sender {
     UIViewController *vc = self.hostVC;
     if (!vc || self.peerId == 0) return;
     MxChatDeletedSheetController *sheet = [[MxChatDeletedSheetController alloc] init];
     sheet.peerId = self.peerId;
-    sheet.accountId = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
+    sheet.accountId = [TLParser confirmedActiveAccountId];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sheet];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     mxApplyClientThemeToViewController(nav, vc);
@@ -3211,7 +3241,43 @@ static int64_t mxExtractChatPeerId(UIViewController *vc) {
     return 0;
 }
 
-static void mxUpdateChatDeletedPill(UIViewController *vc) {
+static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t peer, BOOL refresh) {
+    UIButton *shield = (UIButton *)[vc.view viewWithTag:kMxChatProtectionTag];
+    if (account <= 0 || !peer) {
+        [shield removeFromSuperview];
+        return;
+    }
+    MxChatDeletedPillHelper *helper = objc_getAssociatedObject(shield, @selector(didTapShield:));
+    if (!shield) {
+        shield = [UIButton buttonWithType:UIButtonTypeSystem];
+        shield.tag = kMxChatProtectionTag;
+        shield.layer.zPosition = 900;
+        shield.layer.cornerRadius = 16;
+        shield.backgroundColor = UIColor.secondarySystemBackgroundColor;
+        helper = [MxChatDeletedPillHelper new];
+        helper.hostVC = vc;
+        [shield addTarget:helper action:@selector(didTapShield:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(shield, @selector(didTapShield:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [vc.view addSubview:shield];
+    }
+    if (refresh || helper.peerId != peer) {
+        helper.peerId = peer;
+        BOOL active = [MxAccountChatProtectionViewController hasProtectionForAccount:account peer:peer];
+        NSString *symbol = active ? @"shield.fill" : @"shield";
+        if (![shield.accessibilityIdentifier isEqualToString:symbol]) {
+            shield.accessibilityIdentifier = symbol;
+            [shield setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+            shield.tintColor = active ? UIColor.systemBlueColor : UIColor.secondaryLabelColor;
+            shield.accessibilityLabel = MxHookTxt(@"Защита сообщений", @"Message protection");
+            shield.accessibilityValue = active ? MxHookTxt(@"Включена", @"On") : MxHookTxt(@"Выключена", @"Off");
+        }
+    }
+    CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
+    CGRect frame = CGRectMake(vc.view.bounds.size.width - 44.0, safeTop + 56.0, 32.0, 32.0);
+    if (!CGRectEqualToRect(shield.frame, frame)) shield.frame = frame;
+}
+
+static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     if (!vc) {
         mxLogChatUIReasonOnce(nil, "Refresh failed", "controller_nil");
         return;
@@ -3221,26 +3287,27 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
         return;
     }
     if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ mxUpdateChatDeletedPill(vc); });
+        dispatch_async(dispatch_get_main_queue(), ^{ mxUpdateChatDeletedPill(vc, refresh); });
         return;
     }
     MxDebugLogRecordChatUIStat(MxChatUIStatRefreshRequests, 1);
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     BOOL enabled = [d boolForKey:kAntiRevoke] || [d boolForKey:kAntiAutoDelete];
     UIView *existing = [vc.view viewWithTag:kMxChatDeletedPillTag];
+    int64_t activeAcc = [TLParser confirmedActiveAccountId];
+    int64_t peerId = activeAcc > 0 ? mxExtractChatPeerId(vc) : 0;
+    mxUpdateChatShield(vc, activeAcc, peerId, refresh);
     if (!enabled || !mxBoolDefaultTrue(kShowDeletedPill)) {
         [existing removeFromSuperview];
         mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
         return;
     }
-    int64_t activeAcc = [TLParser confirmedActiveAccountId];
     if (activeAcc <= 0) {
         [existing removeFromSuperview];
         MxDebugLogRecordChatUIStat(MxChatUIStatAccountResFailure, 1);
         mxLogChatUIReasonOnce(vc, "Render failed", "account_unresolved");
         return;
     }
-    int64_t peerId = mxExtractChatPeerId(vc);
     if (peerId == 0) {
         [existing removeFromSuperview];
         return;
@@ -3298,7 +3365,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
 
     CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
     CGFloat w = 64.0;
-    pill.frame = CGRectMake(vc.view.bounds.size.width - w - 12.0, safeTop + 56.0, w, 32.0);
+    pill.frame = CGRectMake(vc.view.bounds.size.width - w - 52.0, safeTop + 56.0, w, 32.0);
     [vc.view bringSubviewToFront:pill];
 }
 
@@ -3329,9 +3396,14 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
                         object:nil
                          queue:[NSOperationQueue mainQueue]
                     usingBlock:^(__unused NSNotification *n) {
-                        mxUpdateChatDeletedPill(weakSelf);
+                        mxUpdateChatDeletedPill(weakSelf, YES);
                     }];
         objc_setAssociatedObject(self, "mxDeletedPillObs", tok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        id policyToken = [NSNotificationCenter.defaultCenter addObserverForName:@"MxProtectionPolicyDidChange"
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+                mxUpdateChatDeletedPill(weakSelf, YES);
+            }];
+        objc_setAssociatedObject(self, "mxProtectionObs", policyToken, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         id accTok = [[NSNotificationCenter defaultCenter]
             addObserverForName:@"MxAccountDidChange"
                         object:nil
@@ -3340,8 +3412,10 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
                         UIViewController *s = weakSelf;
                         if (s && s.isViewLoaded) {
                             [[s.view viewWithTag:kMxChatDeletedPillTag] removeFromSuperview];
+                            [[s.view viewWithTag:kMxChatProtectionTag] removeFromSuperview];
+                            objc_setAssociatedObject(s, "mxCachedChatPeerKey", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         }
-                        mxUpdateChatDeletedPill(s);
+                        mxUpdateChatDeletedPill(s, YES);
                         MX_LOG_DEBUG(MxLogCatChatUI, "Account UI refreshed");
                     }];
         objc_setAssociatedObject(self, "mxAccountChangeObs", accTok, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3352,7 +3426,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
     MxDebugLogRecordChatUIStat(MxChatUIStatControllersVisible, 1);
     MX_LOG_DEBUG(MxLogCatChatUI, "Controller appeared");
     @try { [TLParser inspectAndRegisterAccountContext:self]; } @catch (NSException *e) {}
-    mxUpdateChatDeletedPill((UIViewController *)self);
+    mxUpdateChatDeletedPill((UIViewController *)self, YES);
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
@@ -3360,9 +3434,11 @@ static void mxUpdateChatDeletedPill(UIViewController *vc) {
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    mxUpdateChatDeletedPill((UIViewController *)self);
+    mxUpdateChatDeletedPill((UIViewController *)self, NO);
 }
 - (void)dealloc {
+    id policyToken = objc_getAssociatedObject(self, "mxProtectionObs");
+    if (policyToken) [NSNotificationCenter.defaultCenter removeObserver:policyToken];
     id tok = objc_getAssociatedObject(self, "mxDeletedPillObs");
     if (tok) {
         [[NSNotificationCenter defaultCenter] removeObserver:tok];

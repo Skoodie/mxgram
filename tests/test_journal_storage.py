@@ -33,7 +33,17 @@ class JournalStorageTests(unittest.TestCase):
         self.assertIn('return 1 + (NSInteger)self.peerEntries.count;', protection)
         self.assertIn('detail.editingPeer = [entry[@"peerId"] longLongValue]', protection)
         self.assertIn('return mxProtGlobalFlag(edit) && mxProtAccountFlag', protection)
-        self.assertIn('cell.toggleSwitch.on = available &&', protection)
+        self.assertIn('BOOL enabled = !reason && mxProtChatFlag(rule, self.chatMode, edit)', protection)
+        self.assertIn('cell.toggleSwitch.enabled = !reason', protection)
+        self.assertIn('mxProtChatFlag(rule, self.chatMode, NO)', protection)
+        self.assertIn('mxProtChatFlag(rule, self.chatMode, YES)', protection)
+        self.assertIn('!edit && !mxProtScopeEnabled(peer)', protection)
+        self.assertIn('MxChatProtectionModeSelected', protection)
+        hooks = (root / "UI/UIHooks.xm").read_text(encoding="utf-8")
+        chat = hooks.split("static void mxUpdateChatDeletedPill(", 1)[1]
+        self.assertLess(chat.index("mxUpdateChatShield("), chat.index("if (!enabled || !mxBoolDefaultTrue(kShowDeletedPill))"))
+        self.assertIn("presentForPeer:self.peerId fromController:self.hostVC", hooks)
+        self.assertIn('addObserverForName:@"MxProtectionPolicyDidChange"', hooks)
         self.assertIn('stringByReplacingOccurrencesOfString:@"&ndsp;"', protection)
 
     def test_profile_button_presents_details_and_preserves_history(self):

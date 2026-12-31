@@ -81,7 +81,7 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   NSString *symbol = !entry ? @"tray" : tab == 2 ? @"person.fill" : edits ? @"pencil" : @"trash.fill";
   self.icon.image = mxBadgedIconStyled(symbol, accent, 34.0, 9.0, 16.5, YES, self.traitCollection);
   self.icon.backgroundColor = UIColor.clearColor;
-  self.peer.text = entry ? (entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
+  self.peer.text = entry ? (entry[@"displayName"] ?: entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
   NSString *type = entry[@"type"];
   NSMutableArray *info = [NSMutableArray array];
   if (type.length) {

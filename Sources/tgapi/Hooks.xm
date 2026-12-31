@@ -15,11 +15,13 @@ NSUInteger mxForwardAuthorChanges(void) { return atomic_load(&sForwardAuthorChan
 
 static atomic_ulong sBlocked[MxRequestFeatureCount];
 static atomic_ulong sForwarded[MxRequestFeatureCount];
+static atomic_ulong sUnexpected[MxRequestFeatureCount];
 
 MxRequestActivity mxRequestActivity(MxRequestFeature feature) {
   return (MxRequestActivity){
     atomic_load_explicit(&sBlocked[feature], memory_order_relaxed),
-    atomic_load_explicit(&sForwarded[feature], memory_order_relaxed)
+    atomic_load_explicit(&sForwarded[feature], memory_order_relaxed),
+    atomic_load_explicit(&sUnexpected[feature], memory_order_relaxed)
   };
 }
 
@@ -49,6 +51,26 @@ static void mxRecordRequestOutcome(MTRequest *request) {
   }
   atomic_ulong *counter = request.fakeData ? &sBlocked[feature] : &sForwarded[feature];
   atomic_fetch_add_explicit(counter, 1, memory_order_relaxed);
+  if (request.fakeData) return;
+
+  // Check the setting at dispatch, not when the report is opened.
+  NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+  BOOL ghost = [settings boolForKey:kGhostModeEnabled];
+  BOOL expectedBlock = NO;
+  switch (feature) {
+    case MxRequestOnline: expectedBlock = ghost && [settings boolForKey:kDisableOnlineStatus]; break;
+    case MxRequestRead:
+      expectedBlock = ghost && [settings boolForKey:kDisableMessageReadReceipt] && !mxReadReceiptExplicitlyAllowed(request);
+      break;
+    case MxRequestStory: expectedBlock = ghost && [settings boolForKey:kDisableStoriesReadReceipt]; break;
+    case MxRequestAds: expectedBlock = [settings boolForKey:kDisableAllAds]; break;
+    case MxRequestScreenshot: expectedBlock = [settings boolForKey:kDisableScreenshotNotification]; break;
+    case MxRequestContents:
+      expectedBlock = [settings boolForKey:kKeepVoiceUnplayed] || [settings boolForKey:kAntiSelfDestruct];
+      break;
+    case MxRequestFeatureCount: return;
+  }
+  if (expectedBlock) atomic_fetch_add_explicit(&sUnexpected[feature], 1, memory_order_relaxed);
 }
 
 // Fixed-size ring buffer so recording recent function IDs allocates zero objects

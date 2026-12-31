@@ -539,6 +539,10 @@ static const void *kMxReplyWrappedKey = &kMxReplyWrappedKey;
 static const NSInteger kMxReadDecisionAllow = 1;
 static const NSInteger kMxReadDecisionBlock = 2;
 
+BOOL mxReadReceiptExplicitlyAllowed(MTRequest *request) {
+    return [objc_getAssociatedObject(request, kMxReadReceiptDecisionKey) integerValue] == kMxReadDecisionAllow;
+}
+
 void mxAllowReadReceiptRequest(MTRequest *request) {
 	if (!request) return;
 	@synchronized(request) {
