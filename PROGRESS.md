@@ -163,6 +163,15 @@
 - Компиляция: **не выполнена** (`BILLING_NOT_ENABLED`).
 - Откат: `git revert <commit Stage 8>` / `<commit Stage 9>`.
 
+## Финальная проверка и отчёт (выполнено)
+
+- Повторно проверены Stage 1–5c: найдена и исправлена регрессия Stage 4 (ObjectIdentifier reuse) — коммит `62e756d`.
+- Реализованы Stage 6, 7 (7a–7d, без 7e), 8 (8a–8d, 8g), 9 (выборочно безопасные P2).
+- Финальный прогон Python-тестов: `Ran 251 tests in 0.668s — OK (skipped=1)`.
+- Финальная сборка Codemagic: **не выполнена** — `BILLING_NOT_ENABLED` (проверено трижды; сборки не создавались).
+- Создан `FINAL_REPORT.md`; ветка отправлена в `origin/optimization/deepseek`.
+- Stage 10 (P0-5) и Stage 7e (бэкап) не реализованы — требуют согласования.
+
 ## Непроведённые проверки (накопленно)
 
 - Компиляция Swift/ObjC (Theos/Codemagic) — не выполнялась (нет тулчейна на Windows).
