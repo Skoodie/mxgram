@@ -17,7 +17,15 @@
 - [ ] Сборка `Mx.dylib` (Codemagic/Theos) — **недоступна в текущем окружении (Windows, нет Theos/Xcode)**.
 - [ ] Instruments baseline на физическом iPhone — **недоступно в текущем окружении**.
 
-## Stage 1 — P1-2 `applyTTLIndicator` / ложный `modified` (в работе)
+## Stage 1 — P1-2 `applyTTLIndicator` / ложный `modified` (выполнено)
+
+- Изменён `Sources/tgapi/TLParser.swift`:
+  - `applyTTLIndicator`: ранний `guard shouldApply else { return (message, entities) }` (сохраняет `nil`, не читает defaults впустую);
+  - `stripTTLMessage`: сравнение эффективных количеств entities (`?? 0`).
+- Добавлен тест `tests/test_optimization_stage1_ttl_indicator.py` (статический инвариант + логическая модель).
+- Тесты: `Ran 202 tests in 0.788s — OK (skipped=1)`.
+- Компиляция Swift (Theos/Codemagic) и iPhone-проверка — **не выполнялись** (недоступны в окружении).
+- Откат: `git revert <commit Stage 1>`.
 
 ## Stage 2 — P0-4 main-thread `MxMessageEditedRealtime` (ожидает)
 

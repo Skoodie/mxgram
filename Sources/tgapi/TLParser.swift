@@ -4841,6 +4841,12 @@ class TLParser: NSObject {
     }
 
     private static func applyTTLIndicator(message: String, entities: [Api.MessageEntity]?, shouldApply: Bool) -> (String, [Api.MessageEntity]?) {
+        // Nothing to apply: return the original values verbatim, including a nil
+        // entities array. Returning an empty non-nil array here used to make
+        // stripTTLMessage treat every plain message as modified (0 != nil),
+        // forcing a full re-serialization and re-parse for every response.
+        guard shouldApply else { return (message, entities) }
+
         var newMessageText = message
         var newEntities = entities ?? []
 
@@ -4943,7 +4949,9 @@ class TLParser: NSObject {
             richMessage: data.richMessage
         ))
         
-        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntities?.count != data.entities?.count) || (newFlags2 != data.flags2) || shouldClearRestriction
+        let oldEntityCount = data.entities?.count ?? 0
+        let newEntityCount = newEntities?.count ?? 0
+        let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntityCount != oldEntityCount) || (newFlags2 != data.flags2) || shouldClearRestriction
         
         if shouldClearRestriction { recordActivity("restricted") }
         if stripForwards && ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 {
