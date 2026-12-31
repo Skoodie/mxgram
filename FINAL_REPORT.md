@@ -132,7 +132,9 @@
   - Stage 5a: build `6b3662a4ceca346a1b8b115d`, коммит `c6c2ab5` — finished, success, `mxgram_57_artifacts.zip` (1 194 120 B).
   - Stage 5b: build `6b36641638c27cd326481350`, коммит `0c4e8df` — finished, success, `mxgram_58_artifacts.zip` (1 199 351 B).
   - Stage 5c: build `6b3665aeac3255a873435387`, коммит `42d2d5f` — finished, success, `mxgram_59_artifacts.zip` (1 201 816 B).
-  - **Stage 6–9 и финальная сборка не запускались:** Codemagic API возвращает `BILLING_NOT_ENABLED` (проверено трижды, сборки не создавались, минуты не расходовались). **Компиляция изменений Stage 6–9 не подтверждена.**
+  - **Stage 6–9 и финальная сборка (новый аккаунт/приложение Codemagic `6b366db7d34d15045f4e68de`):**
+    - build `6b366dd90270e74c4687d383` (коммит `6ce8f9f`) — **failed** на `Build Mx.dylib` из-за необъявленных селекторов `%new`-методов в `UIHooks.xm`; исправлено коммитом `ba1430a`.
+    - build `6b366f9359f7fdeb3203ebc7` (коммит `ba1430a`) — **finished**, все шаги `success`, артефакт `mxgram_2_artifacts.zip` (1 204 307 B). **Компиляция Stage 6–9 подтверждена.**
 - Успешная компиляция и Python-тесты **не доказывают** работоспособность на физическом iPhone.
 
 ---
@@ -156,7 +158,7 @@
 | `ec6f6b8` | Stage 8 / P1-8, P1-9, P1-16, P1-12, P1-14 |
 | `e01be7d` | Stage 9 (P2) |
 
-Последняя успешная сборка: `6b3665aeac3255a873435387` (Stage 5c). Финальная сборка Stage 6–9 — недоступна из-за `BILLING_NOT_ENABLED`.
+Последняя успешная сборка: `6b366f9359f7fdeb3203ebc7` (коммит `ba1430a`, Stage 6–9), артефакт `mxgram_2_artifacts.zip`. Ранее: `6b3665aeac3255a873435387` (Stage 5c). Компиляция всех этапов Stage 0–9 подтверждена; проверка на физическом iPhone не выполнялась.
 
 ---
 

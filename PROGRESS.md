@@ -171,7 +171,7 @@
 - **Codemagic (новый аккаунт/приложение `6b366db7d34d15045f4e68de`):**
   - build `6b366dd90270e74c4687d383` (коммит `6ce8f9f`) — **failed** на шаге `Build Mx.dylib`: `UIHooks.xm:3565/3570/3581/3592: no known instance method for selector 'mxEnsureChatObservers' / 'mxRemoveChatObservers'` (Logos `%new`-методы не видны компилятору в точках вызова). Остальные файлы (включая `TLParser.swift`, `Hooks.xm`, `MxDownloadBoost.m`, `Mx.m`, `GhostExceptions.m`) скомпилировались.
   - Исправление: объявление `@interface UIViewController (MxChatObserversPrivate)` с селекторами перед `%hook ChatControllerImpl` — коммит `ba1430a`.
-  - Повторная сборка `6b366f9359f7fdeb3203ebc7` (коммит `ba1430a`) — запущена, результат ожидается.
+  - Повторная сборка `6b366f9359f7fdeb3203ebc7` (коммит `ba1430a`) — **finished**, все шаги `success`, артефакт `mxgram_2_artifacts.zip` (1 204 307 B). **Компиляция Stage 6–9 подтверждена.**
 - Создан `FINAL_REPORT.md`; ветка отправлена в `origin/optimization/deepseek`.
 - Stage 10 (P0-5) и Stage 7e (бэкап) не реализованы — требуют согласования.
 
