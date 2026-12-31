@@ -777,12 +777,16 @@ class TLParser: NSObject {
         return ["id": NSNumber(value: photo.id), "dc": NSNumber(value: photo.dcId), "sizes": types]
     }
 
-    private static func isSupportedImageData(_ data: Data) -> Bool {
-        if data.count >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff { return true } // JPEG
-        if data.count >= 8 && data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return true } // PNG
+    private static func supportedImageExtension(_ data: Data) -> String? {
+        if data.count >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff { return "jpg" } // JPEG
+        if data.count >= 8 && data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return "png" } // PNG
         if data.count >= 12 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46 &&
-           data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 { return true } // WEBP
-        return false
+           data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 { return "webp" } // WEBP
+        return nil
+    }
+
+    private static func isSupportedImageData(_ data: Data) -> Bool {
+        return supportedImageExtension(data) != nil
     }
 
     private static func postboxMediaDirs(forAccountId accountId: Int64) -> [URL] {
@@ -844,11 +848,12 @@ class TLParser: NSObject {
                       fsize > 32, fsize <= maxBytes,
                       (attrs[.type] as? FileAttributeType) == .typeRegular,
                       let data = try? Data(contentsOf: candidate, options: .mappedIfSafe),
+                      let ext = supportedImageExtension(data),
                       isSupportedImageData(data) else { continue }
                 if !fm.fileExists(atPath: dir.path) {
                     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
                 }
-                let fileName = "\(accountId)_\(peer)_\(id)_\(photoId).jpg"
+                let fileName = "\(accountId)_\(peer)_\(id)_\(photoId).\(ext)"
                 let dest = dir.appendingPathComponent(fileName)
                 do {
                     try data.write(to: dest, options: .atomic)
@@ -1898,6 +1903,19 @@ class TLParser: NSObject {
         }
         deletedQueue.async(flags: .barrier) {
             let prefix = "\(userId):"
+            _deletedIds = _deletedIds.filter { !$0.key.hasPrefix(prefix) }
+            let udPayload = _deletedIds.mapValues { Array($0) }
+            UserDefaults.standard.set(udPayload, forKey: "MxDeletedMsgIdsByAccount")
+            let prevDeleted = _deletedLogCache.count
+            _deletedLogCache.removeAll { (($0["accountId"] as? NSNumber)?.int64Value ?? 0) == userId }
+            if _deletedLogCache.count != prevDeleted {
+                mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
+            }
+            let prevEdited = _editedLogCache.count
+            _editedLogCache.removeAll { (($0["accountId"] as? NSNumber)?.int64Value ?? 0) == userId }
+            if _editedLogCache.count != prevEdited {
+                mxSaveJSON(_editedLogCache, name: "edited_log.json")
+            }
             groupAuthors = groupAuthors.filter { !$0.key.hasPrefix(prefix) }
             pendingPhotoPreviews = pendingPhotoPreviews.filter { !$0.key.hasPrefix(prefix) }
             let beforeRefs = pendingPhotoRefs.count

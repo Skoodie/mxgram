@@ -3617,7 +3617,11 @@ static uint64_t mxCheckAccountVersion;
                                handler:^(UIAlertAction *action) {
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  mxResetUserSettings(defaults);
+                                 [defaults removeObjectForKey:@"MxAccountProtectionPolicy"];
                                  [MxGhostExceptions resetAll];
+                                 [TLParser clearPhotoPreviews];
+                                 MxProtectionReloadCache();
+                                 mxSyncSettingsToSharedGroup();
                                  [[NSNotificationCenter defaultCenter]
                                      postNotificationName:@"MxLocationChanged"
                                                    object:nil];
@@ -3683,6 +3687,11 @@ static uint64_t mxCheckAccountVersion;
                                  NSUInteger rejected = 0;
                                  BOOL fakeLocBlocked = NO;
                                  NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                 if (![defaults boolForKey:kSavePhotoPreviews]) {
+                                   [TLParser clearPhotoPreviews];
+                                 }
+                                 MxProtectionReloadCache();
+                                 mxSyncSettingsToSharedGroup();
                                  MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Settings imported",
                                         fakeLocBlocked ? "fake_loc_blocked" : NULL,
                                         NULL, -1.0, (int64_t)imported, NULL);

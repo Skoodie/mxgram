@@ -209,6 +209,11 @@ NSArray<NSString *> *mxResettableSettingKeys(void) {
         [arr addObject:kGhostExceptions];
         [arr addObject:@"MxGhostCustomSelection"];
         [arr addObject:kSkipDeletedPeers];
+        [arr addObject:@"MxProfileChangesModeByAccount"];
+        [arr addObject:@"MxProfileChangesSelectedUsersByAccount"];
+        [arr addObject:@"MxMessageJournalRetentionDays"];
+        [arr addObject:@"MxDeleteBannerStyle"];
+        [arr addObject:@"MxDeleteBannerDuration"];
         keys = [arr copy];
     });
     return keys;
