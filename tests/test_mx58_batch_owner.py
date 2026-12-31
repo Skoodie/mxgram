@@ -63,8 +63,8 @@ Test.run()
 
 class OwnerTests(unittest.TestCase):
     def test_batch_wiring(self):
-        self.assertEqual(source.count("stripTTLUpdates(data.updates, users: data.users)"), 2)
-        self.assertEqual(source.count("stripTTLUpdates(data.otherUpdates, users: data.users)"), 3)
+        self.assertEqual(source.count("stripTTLUpdates(data.updates, users: data.users, source: source)"), 2)
+        self.assertEqual(source.count("stripTTLUpdates(data.otherUpdates, users: data.users, source: source)"), 3)
         self.assertIn('accountId: uid, source: "batch_self"', source)
         self.assertIn('reason: "no_self_in_batch"', source)
 

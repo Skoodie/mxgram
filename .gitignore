@@ -46,3 +46,7 @@ regex_test.swift
 mx-admin/
 # Local planning notes / reports
 plans/
+
+# Telegram helper session (contains authorization; never commit)
+*.session
+*.session-journal

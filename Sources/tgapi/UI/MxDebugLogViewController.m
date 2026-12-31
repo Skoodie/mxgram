@@ -547,7 +547,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
         __weak typeof(self) weakSelf = self;
         if (indexPath.row == 0) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxLTxt(@"Сценарий теста", @"Test Scenario") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-            for (NSInteger sc = 0; sc <= 2; sc++) {
+            for (NSInteger sc = 0; sc <= 3; sc++) {
                 [sheet addAction:[UIAlertAction actionWithTitle:MxTestRecorderScenarioName((MxTestScenario)sc)
                                                           style:UIAlertActionStyleDefault
                                                         handler:^(UIAlertAction *a) {

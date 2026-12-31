@@ -332,6 +332,8 @@ static inline BOOL mxNeedsResponsePatching(void) {
           [TLParser handleResponse:uncompressed functionID:functionIDNumber didParse:&didParse];
       atomic_fetch_add(&sMxParsedRespCount, 1);
       NSData *toUse = parsed ?: uncompressed;
+      BOOL rawAttempted = NO;
+      BOOL rawClearedOK = NO;
 
       // Fallback raw-TL anti-revoke only when TLParser could not parse the
       // response at all (unknown/newer layer). Parsed responses already had
@@ -339,9 +341,21 @@ static inline BOOL mxNeedsResponsePatching(void) {
       BOOL antiRev = atomic_load(&sMxAntiRevokeAny);
       BOOL antiSD = atomic_load(&sMxAntiSelfDestruct);
       if (!didParse && !parsed && (antiRev || antiSD)) {
+        rawAttempted = YES;
         NSData *cleared = neutralizePayload(toUse, antiRev, antiSD);
-        if (cleared)
+        if (cleared) {
           toUse = cleared;
+          rawClearedOK = YES;
+        }
+      }
+      if (MxTestRecorderIsActive()) {
+        const char *path = didParse ? "parsed" : (rawAttempted ? (rawClearedOK ? "raw_modified" : "raw_noop") : "none");
+        MxTestRecorderTraceHook("hook_response", "mtrequest", path, "unknown",
+                                didParse ? 1 : 0, (parsed != nil || rawClearedOK) ? 1 : 0);
+        if (rawAttempted) {
+          MxTestRecorderTraceHook("raw_fallback", "mtrequest", "raw", "unknown",
+                                  didParse ? 1 : 0, rawClearedOK ? 1 : 0);
+        }
       }
 
       return responseParser(toUse);
@@ -756,18 +770,22 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     BOOL antiRevoke = atomic_load(&sMxAntiRevokeAny);
     BOOL antiSelfDestruct = atomic_load(&sMxAntiSelfDestruct);
     BOOL modified = NO;
+    BOOL parsed = NO;
+    BOOL rawAttempted = NO;
+    BOOL parsedStripped = NO;
+    BOOL rawModified = NO;
 
     // Decompress once; the parsed path handles deletions, TTL and edits.
     // The raw byte scan is only a fallback for payloads TLParser cannot parse.
     if (antiRevoke || antiSelfDestruct || mxNeedsResponsePatching()) {
       NSData *uncompressed = mxDecompressIfGzip(data) ?: data;
-      BOOL parsed = NO;
       if (mxNeedsResponsePatching()) {
         BOOL didParse = NO;
         NSData *strippedData =
             [TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse];
         parsed = didParse;
         if (strippedData) {
+          parsedStripped = YES;
           MX_LOG(MxLogLevelDebug, MxLogCatAntiDelete, "parseMessage stripped payload", NULL, NULL, -1.0, (int64_t)strippedData.length, NULL);
           MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage TTL stripped");
           data = strippedData;
@@ -775,13 +793,25 @@ static NSData *mxDecompressIfGzip(NSData *data) {
         }
       }
       if (!parsed && (antiRevoke || antiSelfDestruct)) {
+        rawAttempted = YES;
         NSData *modifiedData = neutralizePayload(
             uncompressed, antiRevoke, antiSelfDestruct);
         if (modifiedData) {
+          rawModified = YES;
           MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage neutralized");
           data = modifiedData;
           modified = YES;
         }
+      }
+    }
+
+    if (MxTestRecorderIsActive()) {
+      const char *path = parsedStripped ? "parsed" : (rawAttempted ? (rawModified ? "raw_modified" : "raw_noop") : "none");
+      MxTestRecorderTraceHook("hook_parse", "parseMessage", path, "unknown",
+                              parsed ? 1 : 0, (parsedStripped || rawModified) ? 1 : 0);
+      if (rawAttempted) {
+        MxTestRecorderTraceHook("raw_fallback", "parseMessage", "raw", "unknown",
+                                parsed ? 1 : 0, rawModified ? 1 : 0);
       }
     }
 

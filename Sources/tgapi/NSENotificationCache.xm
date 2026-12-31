@@ -324,6 +324,152 @@ static BOOL mxNSEDiagAllowed(void) {
     return (mask & MxLogCatNSE) != 0;
 }
 
+// Structured, content-free probe for the cold-delete test. It records ONLY
+// field presence/type/location and mapping/policy decisions; never values,
+// message text, push bytes, account ids, peer ids or message ids.
+static NSString *mxNSEProbeValueType(id value) {
+    if (!value) return @"absent";
+    if ([value isKindOfClass:[NSString class]]) return @"string";
+    if ([value isKindOfClass:[NSNumber class]]) {
+        if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return @"bool";
+        return @"number";
+    }
+    if ([value isKindOfClass:[NSArray class]]) return @"array";
+    if ([value isKindOfClass:[NSDictionary class]]) return @"dict";
+    return @"other";
+}
+
+static NSString *mxNSEProbeFieldToken(NSDictionary *top, NSArray<NSString *> *keys, BOOL isLocKey) {
+    if (![top isKindOfClass:[NSDictionary class]]) return @"absent";
+    NSDictionary *custom = [top[@"custom"] isKindOfClass:[NSDictionary class]] ? top[@"custom"] : nil;
+    NSDictionary *aps = [top[@"aps"] isKindOfClass:[NSDictionary class]] ? top[@"aps"] : nil;
+    NSDictionary *alert = (aps && [aps[@"alert"] isKindOfClass:[NSDictionary class]]) ? aps[@"alert"] : nil;
+    NSArray<NSDictionary *> *containers = @[top, custom ?: @{}, aps ?: @{}, alert ?: @{}];
+    NSArray<NSString *> *locations = @[@"top", @"custom", @"aps", @"alert"];
+    for (NSUInteger i = 0; i < containers.count; i++) {
+        NSDictionary *c = containers[i];
+        for (NSString *k in keys) {
+            id v = c[k];
+            if (!v) continue;
+            NSString *type = mxNSEProbeValueType(v);
+            NSString *loc = locations[i];
+            if (isLocKey && [v isKindOfClass:[NSString class]]) {
+                NSString *low = [(NSString *)v lowercaseString];
+                NSString *kind = [low isEqualToString:@"message_deleted"] ? @"message_deleted" : @"other";
+                return [NSString stringWithFormat:@"%@/%@/%@", type, loc, kind];
+            }
+            return [NSString stringWithFormat:@"%@/%@", type, loc];
+        }
+    }
+    return @"absent";
+}
+
+static NSString *mxNSEProbePayloadToken(NSDictionary *top) {
+    if (![top isKindOfClass:[NSDictionary class]]) return @"none";
+    if (top[@"p"] != nil) return @"opaque/top";
+    NSDictionary *custom = [top[@"custom"] isKindOfClass:[NSDictionary class]] ? top[@"custom"] : nil;
+    if (custom && custom[@"p"] != nil) return @"opaque/custom";
+    return @"none";
+}
+
+static NSDictionary *mxNSEProbeFields(NSDictionary *primaryInfo,
+                                      NSDictionary *fallbackInfo,
+                                      NSString *threadId,
+                                      NSString *body) {
+    NSDictionary *primary = [primaryInfo isKindOfClass:[NSDictionary class]] ? primaryInfo : @{};
+    NSDictionary *fallback = [fallbackInfo isKindOfClass:[NSDictionary class]] ? fallbackInfo : @{};
+    NSString *locKey = mxNSEProbeFieldToken(primary, @[@"loc-key", @"loc_key"], YES);
+    NSString *msgId = mxNSEProbeFieldToken(primary, @[@"msg_id", @"message_id", @"mid", @"messageId"], NO);
+    NSString *accountId = mxNSEProbeFieldToken(primary, @[@"accountId", @"account_id", @"to_user_id", @"uid", @"account"], NO);
+    NSString *peerId = mxNSEProbeFieldToken(primary, @[@"peerId", @"peer_id", @"from_id", @"chat_id", @"channel_id"], NO);
+    NSString *messagesField = mxNSEProbeFieldToken(primary, @[@"messages"], NO);
+    NSString *payload = mxNSEProbePayloadToken(primary);
+
+    NSString *deleteType = @"none";
+    if ([locKey hasSuffix:@"/message_deleted"]) deleteType = @"message_deleted";
+    else if (![locKey isEqualToString:@"absent"]) deleteType = @"other";
+
+    int64_t account = 0, peer = 0;
+    int32_t ignoredMsgId = 0;
+    NSString *accountKey = nil, *accountNs = nil;
+    mxNSEExtractIds(primary, fallback, threadId, &account, &accountKey, &accountNs, &peer, &ignoredMsgId);
+    NSUserDefaults *shared = mxSharedAppGroupDefaults();
+    int64_t uid = (account != 0 && shared) ? MxProtectionResolveMappedUserId(shared, account, accountNs) : 0;
+
+    NSString *accountMap = @"missing";
+    if (account != 0) accountMap = (uid > 0) ? @"resolved" : @"unresolved";
+    NSString *policy = @"unknown";
+    if (uid > 0 && peer != 0 && shared) {
+        BOOL ok = [deleteType isEqualToString:@"message_deleted"]
+            ? MxProtectionShouldProtectDeleteForDefaults(shared, uid, peer)
+            : MxProtectionShouldCacheMessageForDefaults(shared, uid, peer);
+        policy = ok ? @"allowed" : @"denied";
+    }
+    NSString *ids = @"absent";
+    if (![msgId isEqualToString:@"absent"] || ![messagesField isEqualToString:@"absent"] || ignoredMsgId > 0) {
+        ids = @"present";
+    }
+    NSString *bodyState = @"empty";
+    if (body.length > 0) bodyState = mxNSEIsPrivacyPlaceholder(body) ? @"placeholder" : @"visible";
+
+    return @{
+        @"loc_key": locKey,
+        @"msg_id": msgId,
+        @"account_id": accountId,
+        @"peer_id": peerId,
+        @"messages": messagesField,
+        @"payload": payload,
+        @"body": bodyState,
+        @"account_map": accountMap,
+        @"account_ns": accountNs.length ? accountNs : @"unknown",
+        @"policy": policy,
+        @"delete_type": deleteType,
+        @"ids": ids,
+    };
+}
+
+static void mxNSEProbeWrite(NSString *phase, NSDictionary *fields, const char *corrId) {
+    if (!mxNSEDiagAllowed()) return;
+    NSURL *dir = mxNSECacheDirectory();
+    if (!dir) return;
+    NSURL *fileURL = [dir URLByAppendingPathComponent:@"nse_probe.json"];
+    int64_t tsMs = mxNSENowMs();
+    NSString *op = (corrId && corrId[0]) ? [NSString stringWithUTF8String:corrId] : @"";
+    NSFileCoordinator *coord = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSError *coordErr = nil;
+    [coord coordinateWritingItemAtURL:fileURL
+                              options:NSFileCoordinatorWritingForReplacing
+                                error:&coordErr
+                           byAccessor:^(NSURL *newURL) {
+        NSMutableArray *entries = [NSMutableArray array];
+        NSData *existingData = [NSData dataWithContentsOfURL:newURL];
+        if (existingData.length > 0 && existingData.length <= kMxNSEMaxDiagBytes * 2) {
+            id obj = [NSJSONSerialization JSONObjectWithData:existingData options:0 error:nil];
+            if ([obj isKindOfClass:[NSArray class]]) [entries addObjectsFromArray:obj];
+        }
+        NSMutableDictionary *rec = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"ts": @(tsMs),
+            @"phase": phase.length ? phase : @"unknown",
+            @"fields": fields ?: @{},
+        }];
+        if (op.length == 8) rec[@"op"] = op;
+        [entries addObject:rec];
+        while (entries.count > kMxNSEMaxDiagEntries) [entries removeObjectAtIndex:0];
+        NSData *out = [NSJSONSerialization dataWithJSONObject:entries options:0 error:nil];
+        if (!out) return;
+        while (out.length > kMxNSEMaxDiagBytes && entries.count > 1) {
+            [entries removeObjectAtIndex:0];
+            out = [NSJSONSerialization dataWithJSONObject:entries options:0 error:nil];
+        }
+        if (out) {
+            [out writeToURL:newURL
+                    options:(NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication)
+                      error:nil];
+            [newURL setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        }
+    }];
+}
+
 static void mxNSENewCorrId(char outBuf[9]) {
     static const char hex[] = "0123456789abcdef";
     uint32_t r = arc4random();
@@ -675,6 +821,11 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
     }
     int64_t startMs = mxNSENowMs();
     UNNotificationContent *origContent = request.content;
+    char corrBuf[9];
+    mxNSENewCorrId(corrBuf);
+    NSString *corrObj = [NSString stringWithUTF8String:corrBuf];
+    NSDictionary *rawInfo = [origContent.userInfo isKindOfClass:[NSDictionary class]] ? origContent.userInfo : @{};
+    mxNSEProbeWrite(@"request", mxNSEProbeFields(rawInfo, rawInfo, origContent.threadIdentifier, nil), corrBuf);
     MxNSECallState *call = [[MxNSECallState alloc] initWithHandler:contentHandler
                                                     initialContent:origContent];
     mxNSERegisterCall(call);
@@ -682,6 +833,12 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
     void (^wrappedHandler)(UNNotificationContent *) = ^(UNNotificationContent *contentToDeliver) {
         UNNotificationContent *finalContent = contentToDeliver ?: call.bestContent;
         call.bestContent = finalContent;
+
+        // Probe the content Swiftgram actually generated (after upstream handling)
+        // before any Mx fast-path return. Fields only; no push text or raw values.
+        NSDictionary *deliveredInfo = [finalContent.userInfo isKindOfClass:[NSDictionary class]] ? finalContent.userInfo : @{};
+        NSString *threadId = finalContent.threadIdentifier.length ? finalContent.threadIdentifier : origContent.threadIdentifier;
+        mxNSEProbeWrite(@"delivered", mxNSEProbeFields(deliveredInfo, rawInfo, threadId, finalContent.body), corrObj.UTF8String);
 
         // Fast path: if feature is disabled or App Group is absent, deliver immediately.
         NSUserDefaults *shared = mxSharedAppGroupDefaults();
@@ -705,9 +862,6 @@ static void mxNSEProcessDeliveredContent(UNNotificationContent *delivered,
 
         UNNotificationContent *capturedDelivered = [finalContent copy];
         UNNotificationContent *capturedReq = [origContent copy];
-        char corrBuf[9];
-        mxNSENewCorrId(corrBuf);
-        NSString *corrObj = [NSString stringWithUTF8String:corrBuf];
 
         // Bounded deadline guarantees delivery even if disk I/O or file coordination stalls.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kMxNSEWriteTimeoutMs * NSEC_PER_MSEC),

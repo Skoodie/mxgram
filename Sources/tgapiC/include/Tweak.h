@@ -93,6 +93,59 @@ NSURL *mxSharedAppGroupContainerURL(void);
 NSUserDefaults *mxSharedAppGroupDefaults(void);
 void mxSyncSettingsToSharedGroup(void);
 
+// Test Recorder bridge for Swift cold-delete diagnostics.
+BOOL MxTestRecorderIsActive(void);
+NSString *MxTestRecorderRegisterMessage(int64_t accountId, int64_t peerId, int32_t msgId, const char *roleHint);
+void MxTestRecorderNoteIncomingMessage(int64_t accountId, int64_t peerId, int32_t msgId);
+void MxTestRecorderTraceDelete(const char *opId,
+                               const char *source,
+                               const char *container,
+                               const char *owner,
+                               const char *policy,
+                               const char *hookOut,
+                               int32_t modified,
+                               int32_t didParse);
+void MxTestRecorderTraceJournal(const char *opId,
+                                const char *outcome,
+                                const char *textSource,
+                                const char *status,
+                                int32_t hasText,
+                                int32_t deferred);
+void MxTestRecorderTracePreview(const char *opId,
+                                const char *source,
+                                const char *state,
+                                int32_t reconciled);
+void MxTestRecorderTraceChat(const char *opId,
+                             const char *stage,
+                             const char *nodeState,
+                             const char *markerState,
+                             int32_t journalPresent);
+void MxTestRecorderTraceHook(const char *stage,
+                             const char *source,
+                             const char *path,
+                             const char *container,
+                             int32_t didParse,
+                             int32_t modified);
+void MxTestRecorderTraceNSEEvent(const char *opId,
+                                 const char *eventName,
+                                 const char *reason,
+                                 int64_t count);
+void MxTestRecorderTraceNSEProbe(const char *opId,
+                                 const char *phase,
+                                 const char *locKey,
+                                 const char *msgId,
+                                 const char *accountId,
+                                 const char *peerId,
+                                 const char *messagesField,
+                                 const char *payload,
+                                 const char *body,
+                                 const char *accountMap,
+                                 const char *accountNs,
+                                 const char *policy,
+                                 const char *deleteType,
+                                 const char *ids,
+                                 const char *extraOp);
+
 #ifdef __cplusplus
 }
 #endif

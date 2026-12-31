@@ -2585,6 +2585,72 @@ void MxHighlightJournalMessage(int64_t account, int64_t peer, int32_t messageId,
     }];
 }
 
+// Diagnostic-only cold-delete chat state probe. Records whether a journal
+// entry still has a node in the active list, whether that node is visible,
+// and whether the trash marker (tag 8898) is attached. Never records text.
+static NSMutableDictionary<NSString *, NSString *> *sMxTraceChatLast = nil;
+
+static void mxTraceChatRecord(int64_t account, int64_t peer, int32_t msgId,
+                              NSString *stage, NSString *nodeState, NSString *markerState) {
+    if (!MxTestRecorderIsActive() || account <= 0 || peer == 0 || msgId <= 0) return;
+    NSString *op = MxTestRecorderRegisterMessage(account, peer, msgId, NULL);
+    if (!op.length) return;
+    NSString *state = [NSString stringWithFormat:@"%@|%@", nodeState, markerState];
+    static NSObject *traceLock = nil;
+    static dispatch_once_t traceOnce;
+    dispatch_once(&traceOnce, ^{ traceLock = [NSObject new]; });
+    @synchronized(traceLock) {
+        if (!sMxTraceChatLast) sMxTraceChatLast = [NSMutableDictionary dictionary];
+        NSString *key = [NSString stringWithFormat:@"%@|%@", op, stage ?: @"chat_state"];
+        NSString *prev = sMxTraceChatLast[key];
+        if ([prev isEqualToString:state]) return;
+        sMxTraceChatLast[key] = state;
+    }
+    MxTestRecorderTraceChat(op.UTF8String, stage.UTF8String, nodeState.UTF8String, markerState.UTF8String, 1);
+}
+
+static void mxTraceChatStateForChat(int64_t account, int64_t peer, NSArray *items) {
+    if (!MxTestRecorderIsActive() || account <= 0 || peer == 0 || !items.count || !activeMessageNodes) return;
+    for (NSDictionary *item in items) {
+        int32_t msgId = [item[@"id"] intValue];
+        if (msgId <= 0) continue;
+        BOOL found = NO, visible = NO, marker = NO;
+        @synchronized(activeMessageNodes) {
+            for (ASDisplayNode *node in activeMessageNodes) {
+                NSNumber *mid = [TLParser getMessageIdFromNode:node];
+                NSNumber *mp = [TLParser getMessagePeerKeyFromNode:node];
+                if (mid.intValue != msgId || mp.longLongValue != peer) continue;
+                found = YES;
+                UIView *v = node.view;
+                if (v && v.window && !v.hidden && !v.window.hidden) visible = YES;
+                for (UIView *sub in v.subviews) {
+                    if (sub.tag == 8898 && !sub.hidden) { marker = YES; break; }
+                }
+                if (visible && marker) break;
+            }
+        }
+        NSString *nodeState = !found ? @"absent" : (visible ? @"visible" : @"offscreen");
+        NSString *markerState = !found ? @"absent" : (marker ? @"shown" : @"absent");
+        mxTraceChatRecord(account, peer, msgId, @"chat_state", nodeState, markerState);
+    }
+}
+
+static void mxTraceMarkerForNode(ASDisplayNode *node, BOOL isDeletedMsg) {
+    if (!isDeletedMsg || !MxTestRecorderIsActive() || !node) return;
+    int64_t account = [TLParser confirmedActiveAccountId];
+    NSNumber *msgId = [TLParser getMessageIdFromNode:node];
+    NSNumber *peer = [TLParser getMessagePeerKeyFromNode:node];
+    if (account <= 0 || !msgId || !peer) return;
+    BOOL visible = NO, marker = NO;
+    UIView *v = node.view;
+    if (v && v.window && !v.hidden && !v.window.hidden) visible = YES;
+    for (UIView *sub in v.subviews) {
+        if (sub.tag == 8898 && !sub.hidden) { marker = YES; break; }
+    }
+    mxTraceChatRecord(account, peer.longLongValue, msgId.intValue, @"chat_marker",
+                      visible ? @"visible" : @"offscreen", marker ? @"shown" : @"absent");
+}
+
 static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL isSelfDestructMsg) {
     if (isDeletedMsg || isSelfDestructMsg) {
         UIImageView *statusIcon = nil;
@@ -2640,6 +2706,7 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
             }
         }
     }
+    mxTraceMarkerForNode(node, isDeletedMsg);
 }
 
 @interface MxAntiRevokeUpdater : NSObject
@@ -3411,6 +3478,9 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
             [cached[0] longLongValue] == activeAcc &&
             [cached[1] longLongValue] == peerId &&
             [cached[2] boolValue] == enabled) {
+            if (MxTestRecorderIsActive() && activeAcc > 0 && peerId != 0) {
+                mxTraceChatStateForChat(activeAcc, peerId, [TLParser deletedMessagesLogForPeer:peerId]);
+            }
             mxLayoutChatControls(vc.view);
             return;
         }
@@ -3443,6 +3513,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     MxDebugLogRecordChatUIStat(MxChatUIStatDeletedEntriesFound, (int64_t)items.count);
     MX_LOG_DEBUG(MxLogCatChatUI, "Deleted entries found");
     mxLogChatUIReasonOnce(vc, "Chat history available via pill", "scoped_log");
+    mxTraceChatStateForChat(activeAcc, peerId, items);
 
     UIVisualEffectView *pill = [existing isKindOfClass:[UIVisualEffectView class]]
         ? (UIVisualEffectView *)existing

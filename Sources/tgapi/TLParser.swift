@@ -590,6 +590,197 @@ class TLParser: NSObject {
         }
     }
 
+    // MARK: - Cold-delete trace bridge (Test Recorder scenario 3)
+
+    private static func mxTraceOp(accountId: Int64, peer: Int64, id: Int32, role: String? = nil) -> String? {
+        guard MxTestRecorderIsActive() else { return nil }
+        if let role = role {
+            var op: String?
+            role.withCString { rC in
+                op = MxTestRecorderRegisterMessage(accountId, peer, id, rC)
+            }
+            if let op = op, !op.isEmpty { return op }
+        }
+        return MxTestRecorderRegisterMessage(accountId, peer, id, nil)
+    }
+
+    private static func mxTraceDelete(accountId: Int64,
+                                      peer: Int64,
+                                      id: Int32,
+                                      source: String,
+                                      container: String,
+                                      owner: String,
+                                      policy: String,
+                                      hookOut: String,
+                                      modified: Bool,
+                                      didParse: Bool) {
+        guard let op = mxTraceOp(accountId: accountId, peer: peer, id: id) else { return }
+        op.withCString { opC in
+            source.withCString { sC in
+                container.withCString { cC in
+                    owner.withCString { oC in
+                        policy.withCString { pC in
+                            hookOut.withCString { hC in
+                                MxTestRecorderTraceDelete(opC, sC, cC, oC, pC, hC, modified ? 1 : 0, didParse ? 1 : 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func mxTraceJournal(accountId: Int64,
+                                       peer: Int64,
+                                       id: Int32,
+                                       outcome: String,
+                                       textSource: String,
+                                       status: String,
+                                       hasText: Bool,
+                                       deferred: Bool) {
+        guard let op = mxTraceOp(accountId: accountId, peer: peer, id: id) else { return }
+        op.withCString { opC in
+            outcome.withCString { oC in
+                textSource.withCString { tC in
+                    status.withCString { sC in
+                        MxTestRecorderTraceJournal(opC, oC, tC, sC, hasText ? 1 : 0, deferred ? 1 : 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func mxTracePreview(accountId: Int64,
+                                       peer: Int64,
+                                       id: Int32,
+                                       source: String,
+                                       state: String,
+                                       reconciled: Bool) {
+        guard let op = mxTraceOp(accountId: accountId, peer: peer, id: id) else { return }
+        op.withCString { opC in
+            source.withCString { sC in
+                state.withCString { stC in
+                    MxTestRecorderTracePreview(opC, sC, stC, reconciled ? 1 : 0)
+                }
+            }
+        }
+    }
+
+    private static func mxTraceHook(stage: String,
+                                    source: String,
+                                    path: String,
+                                    container: String,
+                                    didParse: Bool,
+                                    modified: Bool) {
+        guard MxTestRecorderIsActive() else { return }
+        stage.withCString { stC in
+            source.withCString { sC in
+                path.withCString { pC in
+                    container.withCString { cC in
+                        MxTestRecorderTraceHook(stC, sC, pC, cC, didParse ? 1 : 0, modified ? 1 : 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func mxTraceNSEProbe(op: String,
+                                        phase: String,
+                                        locKey: String,
+                                        msgId: String,
+                                        accountId: String,
+                                        peerId: String,
+                                        messagesField: String,
+                                        payload: String,
+                                        body: String,
+                                        accountMap: String,
+                                        accountNs: String,
+                                        policy: String,
+                                        deleteType: String,
+                                        ids: String,
+                                        extraOp: String) {
+        guard MxTestRecorderIsActive() else { return }
+        op.withCString { oC in
+            phase.withCString { phC in
+                locKey.withCString { lC in
+                    msgId.withCString { mC in
+                        accountId.withCString { aC in
+                            peerId.withCString { pC in
+                                messagesField.withCString { msC in
+                                    payload.withCString { plC in
+                                        body.withCString { bC in
+                                            accountMap.withCString { amC in
+                                                accountNs.withCString { anC in
+                                                    policy.withCString { poC in
+                                                        deleteType.withCString { dtC in
+                                                            ids.withCString { iC in
+                                                                extraOp.withCString { eC in
+                                                                    MxTestRecorderTraceNSEProbe(oC, phC, lC, mC, aC, pC, msC, plC, bC, amC, anC, poC, dtC, iC, eC)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func mxTraceNSEEvent(op: String, event: String, reason: String, count: Int64) {
+        guard MxTestRecorderIsActive() else { return }
+        op.withCString { oC in
+            event.withCString { eC in
+                reason.withCString { rC in
+                    MxTestRecorderTraceNSEEvent(oC, eC, rC, count)
+                }
+            }
+        }
+    }
+
+    private static func mxTLContainerToken(_ result: Any) -> String {
+        if let updates = result as? Api.Updates {
+            switch updates {
+            case .updates: return "Updates.updates"
+            case .updateShort: return "Updates.updateShort"
+            case .updateShortMessage: return "Updates.updateShortMessage"
+            case .updateShortChatMessage: return "Updates.updateShortChatMessage"
+            case .updateShortSentMessage: return "Updates.updateShortSentMessage"
+            case .updatesCombined: return "Updates.updatesCombined"
+            default: return "Updates.other"
+            }
+        }
+        if let difference = result as? Api.updates.Difference {
+            switch difference {
+            case .difference: return "updates.Difference.difference"
+            case .differenceSlice: return "updates.Difference.slice"
+            case .differenceEmpty: return "updates.Difference.empty"
+            default: return "updates.Difference.other"
+            }
+        }
+        if let channelDifference = result as? Api.updates.ChannelDifference {
+            switch channelDifference {
+            case .channelDifference: return "updates.ChannelDifference.channelDifference"
+            case .channelDifferenceEmpty: return "updates.ChannelDifference.empty"
+            case .channelDifferenceTooLong: return "updates.ChannelDifference.tooLong"
+            default: return "updates.ChannelDifference.other"
+            }
+        }
+        if result is Api.Update { return "Update" }
+        if result is Api.Message { return "Message" }
+        return "other"
+    }
+
+    private static func mxTraceRelevantContainer(_ token: String) -> Bool {
+        return token.hasPrefix("Updates") || token.hasPrefix("updates") || token == "Update"
+    }
+
     private static func mxLoadJSON<T>(_ name: String, udKey: String, as type: T.Type, fallback: T) -> T {
         let start = CFAbsoluteTimeGetCurrent()
         if let url = mxDataDir?.appendingPathComponent(name) {
@@ -1132,8 +1323,16 @@ class TLParser: NSObject {
     @discardableResult
     private static func recordDeletedLogEntry(id: Int32, peer: Int64, owner ownId: Int64, deletedAt: TimeInterval? = nil, isDeferred: Bool = false) -> DeleteRecordResult {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return .rejectedPolicy }
-        guard ownId > 0 else { return .rejectedAccount }
+              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else {
+            mxTraceJournal(accountId: ownId, peer: peer, id: id, outcome: "rejected_policy",
+                           textSource: "none", status: "none", hasText: false, deferred: isDeferred)
+            return .rejectedPolicy
+        }
+        guard ownId > 0 else {
+            mxTraceJournal(accountId: 0, peer: peer, id: id, outcome: "rejected_account",
+                           textSource: "none", status: "none", hasText: false, deferred: isDeferred)
+            return .rejectedAccount
+        }
         var resolvedPeer = peer
         var textSource = "network"
         var cachedText: String? = deletedQueue.sync {
@@ -1168,15 +1367,21 @@ class TLParser: NSObject {
         let info = ownId == currentAccountId() ? cachedPeerInfo(forId: NSNumber(value: resolvedPeer)) : nil
         if !isDeletedScopeAllowed(peer: resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "scope_disabled")
+            mxTraceJournal(accountId: ownId, peer: resolvedPeer, id: id, outcome: "rejected_scope",
+                           textSource: "none", status: "none", hasText: false, deferred: isDeferred)
             return .rejectedPolicy
         }
         if resolvedPeer != 0 && isPeerSkippedForDeleted(resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "peer_excluded")
+            mxTraceJournal(accountId: ownId, peer: resolvedPeer, id: id, outcome: "rejected_peer",
+                           textSource: "none", status: "none", hasText: false, deferred: isDeferred)
             return .rejectedPolicy
         }
         if !MxProtectionShouldProtectDelete(ownId, resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "protection_disabled")
             mxLog(logDebug, catUI, "Banner suppressed by chat policy")
+            mxTraceJournal(accountId: ownId, peer: resolvedPeer, id: id, outcome: "rejected_protection",
+                           textSource: "none", status: "none", hasText: false, deferred: isDeferred)
             return .rejectedPolicy
         }
         // Track whether this deleted message previously had edit history (Bug #4 telemetry).
@@ -1420,11 +1625,19 @@ class TLParser: NSObject {
             }
         }
         if inserted {
+            let traceOutcome = isPending ? "pending" : "inserted"
+            mxTraceJournal(accountId: ownId, peer: resolvedPeer, id: id, outcome: traceOutcome,
+                           textSource: textSource, status: entryStatus, hasText: !isPending, deferred: isDeferred)
             return isPending ? .pendingText : .inserted
         }
         if dupReason == "upgraded_pending" {
+            mxTraceJournal(accountId: ownId, peer: resolvedPeer, id: id, outcome: "upgraded",
+                           textSource: textSource, status: entryStatus, hasText: !isPending, deferred: isDeferred)
             return .upgradedPending
         }
+        mxTraceJournal(accountId: ownId, peer: resolvedPeer, id: id,
+                       outcome: dupReason == "pending_over_resolved" ? "duplicate_pending_over_resolved" : "duplicate",
+                       textSource: textSource, status: entryStatus, hasText: !isPending, deferred: isDeferred)
         return .duplicate
     }
 
@@ -1480,6 +1693,8 @@ class TLParser: NSObject {
             }
         }
         if reconciled {
+            mxTracePreview(accountId: accountId, peer: peer, id: id,
+                           source: source, state: "reconciled", reconciled: true)
             if let ts = markerTime { enqueueLaunchBanner(owner: accountId, peer: peer, id: id, ts: ts) }
             MxDebugLogRecordNSEStat(nseStatLateReconciliations, 1)
             mxLog(logInfo, catAntiDelete, "Local history entry restored", reason: source)
@@ -2106,6 +2321,11 @@ class TLParser: NSObject {
                 MxDebugLogRecordNSEStat(nseStatRejectedEntries, 1)
             }
 
+            if MxTestRecorderIsActive() {
+                let traceOp = (op?.count == 8) ? "nse_\(op!)" : ""
+                mxTraceNSEEvent(op: traceOp, event: evt, reason: rsn ?? "none", count: cnt)
+            }
+
             guard MxDebugLogShouldLog(lvl, catNSE) else { continue }
             evt.withCString { eC in
                 let callEvent: (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Void = { rC, oC in
@@ -2121,6 +2341,84 @@ class TLParser: NSObject {
                     callEvent(nil, nil)
                 }
             }
+        }
+    }
+
+    private static func importNSEProbeEntries(from dir: URL) {
+        let probeURL = dir.appendingPathComponent("nse_probe.json")
+        guard FileManager.default.fileExists(atPath: probeURL.path) else { return }
+        var records: [[String: Any]] = []
+        let coord = NSFileCoordinator(filePresenter: nil)
+        var coordErr: NSError?
+        coord.coordinate(writingItemAt: probeURL, options: .forDeleting, error: &coordErr) { url in
+            if let data = try? Data(contentsOf: url),
+               let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                records = arr
+            }
+            try? FileManager.default.removeItem(at: url)
+        }
+        guard !records.isEmpty else { return }
+
+        // Map NSE corrId -> message only when the preview cache entry has a
+        // confirmed account mapping; otherwise leave the probe under nse_<corr>.
+        var corrMap: [String: (uid: Int64, peer: Int64, msgId: Int32)] = [:]
+        let cacheURL = dir.appendingPathComponent("pending_cache.json")
+        if let data = try? Data(contentsOf: cacheURL),
+           let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+            for el in arr {
+                guard let corr = el["corrId"] as? String, corr.count == 8,
+                      let accId = (el["accountId"] as? NSNumber)?.int64Value, accId != 0,
+                      let peer = (el["peer"] as? NSNumber)?.int64Value, peer != 0,
+                      let msgId = (el["msgId"] as? NSNumber)?.int32Value, msgId > 0 else { continue }
+                let ns = (el["accountNamespace"] as? String) ?? "unknown"
+                let uid: Int64
+                if ns == "tg_user_id" && accId > 0 {
+                    uid = accId
+                } else if let mapped = mappedUserId(forAccountRecordId: accId) {
+                    uid = mapped
+                } else {
+                    continue
+                }
+                corrMap[corr] = (uid, peer, msgId)
+            }
+        }
+
+        for rec in records {
+            let phase = (rec["phase"] as? String) ?? "unknown"
+            let fields = (rec["fields"] as? [String: Any]) ?? [:]
+            let corr = (rec["op"] as? String) ?? ""
+            let op: String
+            let extraOp: String
+            if corr.count == 8, let target = corrMap[corr],
+               let mappedOp = mxTraceOp(accountId: target.uid, peer: target.peer, id: target.msgId) {
+                op = mappedOp
+                extraOp = "nse_\(corr)"
+            } else if corr.count == 8 {
+                op = "nse_\(corr)"
+                extraOp = ""
+            } else {
+                op = "nse_unknown"
+                extraOp = ""
+            }
+            func token(_ key: String, _ fallback: String) -> String {
+                if let s = fields[key] as? String, !s.isEmpty, s.count <= 48 { return s }
+                return fallback
+            }
+            mxTraceNSEProbe(op: op,
+                            phase: phase,
+                            locKey: token("loc_key", "absent"),
+                            msgId: token("msg_id", "absent"),
+                            accountId: token("account_id", "absent"),
+                            peerId: token("peer_id", "absent"),
+                            messagesField: token("messages", "absent"),
+                            payload: token("payload", "none"),
+                            body: token("body", "empty"),
+                            accountMap: token("account_map", "unknown"),
+                            accountNs: token("account_ns", "unknown"),
+                            policy: token("policy", "unknown"),
+                            deleteType: token("delete_type", "none"),
+                            ids: token("ids", "absent"),
+                            extraOp: extraOp)
         }
     }
 
@@ -2154,6 +2452,10 @@ class TLParser: NSObject {
                 scheduleSnapshotPersistLocked()
             }
         }
+        if stored && resolvedAcc > 0 && peer != 0 {
+            mxTracePreview(accountId: resolvedAcc, peer: peer, id: id,
+                           source: source, state: "cached", reconciled: false)
+        }
         return stored
     }
 
@@ -2165,6 +2467,7 @@ class TLParser: NSObject {
             }
             let dir = groupURL.appendingPathComponent("mx_nse_cache", isDirectory: true)
             importNSEDiagEntries(from: dir)
+            importNSEProbeEntries(from: dir)
 
             let cacheURL = dir.appendingPathComponent("pending_cache.json")
             guard FileManager.default.fileExists(atPath: cacheURL.path) else { return }
@@ -2272,6 +2575,8 @@ class TLParser: NSObject {
                 }
                 if ownId == 0 && accNamespace != "tg_user_id" && mappedUserId(forAccountRecordId: accId) == nil {
                     deferredOwnUnknown += 1
+                    mxTracePreview(accountId: 0, peer: peer, id: msgId,
+                                   source: "notification", state: "deferred_owner", reconciled: false)
                     if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
                     continue
                 }
@@ -2285,6 +2590,8 @@ class TLParser: NSObject {
                         MxDebugLogRecordNSEStat(nseStatMappingLookupFailure, 1)
                         mxLog(logDebug, catNSE, "Mapping lookup failed", reason: accNamespace)
                         deferredNamespaceMismatch += 1
+                        mxTracePreview(accountId: 0, peer: peer, id: msgId,
+                                       source: "notification", state: "deferred_mapping", reconciled: false)
                         if !entryKey.isEmpty { remainingKeys.insert(entryKey) }
                         continue
                     }
@@ -2332,6 +2639,10 @@ class TLParser: NSObject {
                         }
                         if stored || reconciled {
                             used = true
+                        }
+                        if used {
+                            mxTracePreview(accountId: targetAcc, peer: entry.peer, id: entry.msgId,
+                                           source: "notification", state: "imported", reconciled: reconciled)
                         }
                     } else {
                         skippedScopeCount += 1
@@ -3217,6 +3528,10 @@ class TLParser: NSObject {
         } else if let label = mediaLabel(for: data.media) {
             cacheMessageSnapshot(id: data.id, peer: peer, text: label, accountId: account)
         }
+        if account > 0, peer != 0 {
+            mxTracePreview(accountId: account, peer: peer, id: data.id,
+                           source: "network", state: "cached", reconciled: false)
+        }
         guard account > 0, peer != 0, UserDefaults.standard.bool(forKey: photoPreviewsKey),
               case .messageMediaPhoto(_)? = data.media, isDeletedScopeAllowed(peer: peer),
               !isPeerSkippedForDeleted(peer), MxProtectionShouldProtectDelete(account, peer) else { return }
@@ -3262,6 +3577,9 @@ class TLParser: NSObject {
     /// exists for. `out` sits at flags bit 1 in every one of these forms.
     private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64) {
         let acc = currentAccountId()
+        if acc > 0 && peer != 0 && id > 0 && (Int(flags) & Int(1 << 1)) == 0 {
+            MxTestRecorderNoteIncomingMessage(acc, peer, id)
+        }
         let allowCache = MxProtectionShouldCacheMessage(acc, peer)
         if allowCache && isAntiRevokeOrAutoDeleteEnabled {
             cacheMessageSnapshot(id: id, peer: peer, text: text, source: "network", accountId: acc)
@@ -5367,11 +5685,11 @@ class TLParser: NSObject {
         return result
     }
 
-    private static func stripTTLUpdates(_ updates: [Api.Update], users: [Api.User]) -> ([Api.Update], Bool) {
+    private static func stripTTLUpdates(_ updates: [Api.Update], users: [Api.User], source: String = "unknown") -> ([Api.Update], Bool) {
         let owner = deletionOwner(in: users)
         var modified = false
         let result = updates.map { update -> Api.Update in
-            let (stripped, changed) = stripTTLUpdate(update, owner: owner)
+            let (stripped, changed) = stripTTLUpdate(update, owner: owner, source: source)
             if changed {
                 modified = true
             }
@@ -5380,7 +5698,7 @@ class TLParser: NSObject {
         return (result, modified)
     }
 
-    private static func stripTTLUpdate(_ update: Api.Update, owner: BatchOwner = .missing) -> (Api.Update, Bool) {
+    private static func stripTTLUpdate(_ update: Api.Update, owner: BatchOwner = .missing, source: String = "unknown") -> (Api.Update, Bool) {
         switch update {
         case let .updateNewMessage(data):
             recordIncomingOriginal(data.message)
@@ -5410,13 +5728,19 @@ class TLParser: NSObject {
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateDeleteMessages(data):
-            guard let kept = neutralizeDeletions(data.messages, peer: cloudScope, owner: owner) else { return (update, false) }
+            let keptOpt = neutralizeDeletions(data.messages, peer: cloudScope, owner: owner, source: source)
+            mxTraceHook(stage: "tl_update", source: source, path: "parsed", container: "updateDeleteMessages",
+                        didParse: true, modified: keptOpt != nil)
+            guard let kept = keptOpt else { return (update, false) }
             mxLog(logDebug, catAntiDelete, "Deletion update rewritten", reason: "cloud", count: Int64(kept.count))
             return (.updateDeleteMessages(Api.Update.Cons_updateDeleteMessages(
                 messages: kept, pts: data.pts, ptsCount: data.ptsCount)), true)
         case let .updateDeleteChannelMessages(data):
             let channelPeer = -(1_000_000_000_000 + data.channelId)
-            guard let kept = neutralizeDeletions(data.messages, peer: channelPeer, owner: owner) else { return (update, false) }
+            let keptOpt = neutralizeDeletions(data.messages, peer: channelPeer, owner: owner, source: source)
+            mxTraceHook(stage: "tl_update", source: source, path: "parsed", container: "updateDeleteChannelMessages",
+                        didParse: true, modified: keptOpt != nil)
+            guard let kept = keptOpt else { return (update, false) }
             mxLog(logDebug, catAntiDelete, "Deletion update rewritten", reason: "channel", count: Int64(kept.count))
             return (.updateDeleteChannelMessages(Api.Update.Cons_updateDeleteChannelMessages(
                 channelId: data.channelId, messages: kept,
@@ -5439,7 +5763,7 @@ class TLParser: NSObject {
     /// Returns the replacement id list, or nil when nothing needs changing.
     /// Protected ids are removed from the vector (an empty vector is a no-op
     /// for Telegram) while pts/pts_count stay as the server sent them.
-    private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner) -> [Int32]? {
+    private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner, source: String = "unknown") -> [Int32]? {
         let flags = featureFlags()
         let antiRevoke = flags.antiRevoke || flags.antiAutoDelete
         let antiSelfDestruct = flags.antiSelfDestruct
@@ -5447,15 +5771,40 @@ class TLParser: NSObject {
 
         let live = ids.filter { $0 != 0 }
         guard !live.isEmpty else { return nil }
+        let container = (peer < -1_000_000_000_000) ? "channel" : "cloud"
+        let activeAcc = confirmedActiveAccountId()
+        let ownerDecision: String
+        let ownerAccount: Int64
+        switch owner {
+        case .conflicting:
+            ownerDecision = "conflicting"
+            ownerAccount = activeAcc
+        case .missing:
+            ownerDecision = "no_self"
+            ownerAccount = activeAcc
+        case let .identified(uid):
+            ownerAccount = uid
+            ownerDecision = (uid == activeAcc) ? "explicit_self" : "other_account"
+        }
         switch owner {
         case .conflicting:
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "conflicting_self")
+            for id in live {
+                mxTraceDelete(accountId: ownerAccount, peer: peer, id: id, source: source,
+                              container: container, owner: ownerDecision, policy: "not_evaluated",
+                              hookOut: "kept", modified: false, didParse: true)
+            }
             return nil
         case .missing:
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "no_self_in_batch")
         case let .identified(uid):
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "explicit_self")
-            if uid != confirmedActiveAccountId() {
+            if uid != activeAcc {
+                for id in live {
+                    mxTraceDelete(accountId: uid, peer: peer, id: id, source: source,
+                                  container: container, owner: ownerDecision, policy: "not_evaluated",
+                                  hookOut: "kept", modified: false, didParse: true)
+                }
                 guard antiRevoke else { return nil }
                 for id in live {
                     enqueuePendingDeletion(id: id, peer: peer, accountId: uid, source: "batch_self")
@@ -5469,20 +5818,31 @@ class TLParser: NSObject {
         var keptIds = [Int32]()
         var kept = [Int32]()
         kept.reserveCapacity(ids.count)
+        var decisions: [(id: Int32, policy: String, hookOut: String)] = []
         for id in ids {
             if id == 0 { continue }
             let allow = shouldKeepDeletedId(id, peer: peer)
             if allow {
                 addDeletedId(id, peer: peer)
             }
+            let policy = allow ? "allow" : "deny"
             if antiRevoke && allow {
                 keptIds.append(id)
+                decisions.append((id, policy, "removed"))
                 continue
             }
             if antiSelfDestruct && isSelfDestructingMessageId(id) && allow {
+                decisions.append((id, policy, "removed_ttl"))
                 continue
             }
             kept.append(id)
+            decisions.append((id, policy, "kept"))
+        }
+        let changed = (kept != ids)
+        for decision in decisions {
+            mxTraceDelete(accountId: ownerAccount, peer: peer, id: decision.id, source: source,
+                          container: container, owner: ownerDecision, policy: decision.policy,
+                          hookOut: decision.hookOut, modified: changed, didParse: true)
         }
         guard kept != ids else { return nil }
 
@@ -5677,14 +6037,14 @@ class TLParser: NSObject {
         if let updates = result as? Api.Updates {
             switch updates {
             case let .updates(data):
-                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users)
+                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users, source: source)
                 let (newChats, anyChatsChanged) = stripNoForwardsFromChats(data.chats)
                 if anyStripped || anyChatsChanged {
                     newResult = Api.Updates.updates(Api.Updates.Cons_updates(updates: stripped, users: data.users, chats: newChats, date: data.date, seq: data.seq))
                     modified = true
                 }
             case let .updateShort(data):
-                let (stripped, changed) = stripTTLUpdate(data.update)
+                let (stripped, changed) = stripTTLUpdate(data.update, source: source)
                 if changed {
                     mxLog(logDebug, catAntiDelete, "Stripped wrapper", reason: "updateShort")
                     newResult = Api.Updates.updateShort(Api.Updates.Cons_updateShort(update: stripped, date: data.date))
@@ -5769,7 +6129,7 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updatesCombined(data):
-                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users)
+                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users, source: source)
                 let (newChats, anyChatsChanged) = stripNoForwardsFromChats(data.chats)
                 if anyStripped || anyChatsChanged {
                     newResult = Api.Updates.updatesCombined(Api.Updates.Cons_updatesCombined(updates: stripped, users: data.users, chats: newChats, date: data.date, seqStart: data.seqStart, seq: data.seq))
@@ -5811,14 +6171,14 @@ class TLParser: NSObject {
             switch difference {
             case let .difference(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users, source: source)
                 if p.changed || changedUpdates {
                     newResult = Api.updates.Difference.difference(Api.updates.Difference.Cons_difference(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, state: data.state))
                     modified = true
                 }
             case let .differenceSlice(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users, source: source)
                 if p.changed || changedUpdates {
                     newResult = Api.updates.Difference.differenceSlice(Api.updates.Difference.Cons_differenceSlice(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, intermediateState: data.intermediateState))
                     modified = true
@@ -5837,7 +6197,7 @@ class TLParser: NSObject {
             switch difference {
             case let .channelDifference(data):
                 let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users, source: source)
                 if p.changed || changedUpdates {
                     mxLog(logDebug, catAntiDelete, "Channel difference patched", count: Int64(p.messages.count))
                     newResult = Api.updates.ChannelDifference.channelDifference(Api.updates.ChannelDifference.Cons_channelDifference(flags: data.flags, pts: data.pts, timeout: data.timeout, topics: data.topics, newMessages: p.messages, otherUpdates: otherUpdates, chats: p.chats, users: data.users))
@@ -5881,7 +6241,7 @@ class TLParser: NSObject {
                 }
             }
         } else if let update = result as? Api.Update {
-            let (stripped, changed) = stripTTLUpdate(update)
+            let (stripped, changed) = stripTTLUpdate(update, source: source)
             if changed {
                 newResult = stripped
                 modified = true
@@ -5993,7 +6353,18 @@ class TLParser: NSObject {
         if modified {
             let outBuf = Buffer()
             Api.serializeObject(newResult, buffer: outBuf, boxed: true)
-            return outBuf.makeData() as NSData
+            let outData = outBuf.makeData() as NSData
+            let containerToken = mxTLContainerToken(newResult)
+            if mxTraceRelevantContainer(containerToken) {
+                mxTraceHook(stage: "tl_output", source: source, path: "parsed", container: containerToken,
+                            didParse: true, modified: true)
+            }
+            return outData
+        }
+        let containerToken = mxTLContainerToken(newResult)
+        if mxTraceRelevantContainer(containerToken) {
+            mxTraceHook(stage: "tl_parse", source: source, path: "parsed", container: containerToken,
+                        didParse: true, modified: false)
         }
         return nil
     }

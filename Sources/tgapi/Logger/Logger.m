@@ -1,6 +1,7 @@
 #import "Logger.h"
 #import "../Constants.h"
 #import <UIKit/UIKit.h>
+#import <CommonCrypto/CommonDigest.h>
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
@@ -2286,6 +2287,9 @@ static NSString *const kMxTestRecPrevLevelKey    = @"MxTestRecPrevLevel";
 static NSString *const kMxTestRecPrevMaskKey     = @"MxTestRecPrevMask";
 static NSString *const kMxTestRecPrevDurationKey = @"MxTestRecPrevDuration";
 static NSString *const kMxTestRecPrevHasKey      = @"MxTestRecPrevHas";
+static NSString *const kMxTestRecSaltKey         = @"MxTestRecSalt";
+static NSString *const kMxTestRecRolesKey        = @"MxTestRecRoles";
+static NSString *const kMxTestRecAliasKey        = @"MxTestRecAlias";
 
 static const NSUInteger kMxTestRecMaxEvents = 256;
 static atomic_bool sMxTestRecActive = false;
@@ -2294,11 +2298,20 @@ static NSMutableArray<NSDictionary<NSString *, id> *> *sMxTestRecEvents = nil;
 static NSString *sMxTestRecLoadedSessionId = nil;
 static atomic_int_fast64_t sMxTestRecEventCount = 0;
 
+// Last incoming message metadata is kept in memory only (never persisted or logged)
+// so Start can bind message A when the scenario starts while A is still on screen.
+static NSObject *sMxTestRecRolesLock = nil;
+static int64_t sMxTestRecLastIncomingAccount = 0;
+static int64_t sMxTestRecLastIncomingPeer = 0;
+static int32_t sMxTestRecLastIncomingMsgId = 0;
+static NSTimeInterval sMxTestRecLastIncomingAt = 0;
+
 static void mxTestRecEnsureQueue(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         sMxTestRecQueue = dispatch_queue_create("com.mx.testrecorder", DISPATCH_QUEUE_SERIAL);
         sMxTestRecEvents = [NSMutableArray array];
+        sMxTestRecRolesLock = [NSObject new];
     });
 }
 
@@ -2326,6 +2339,14 @@ static NSSet<NSString *> *mxTestRecAllowedFieldKeys(void) {
             @"applied", @"estimated", @"expected", @"actual",
             @"reason", @"owner", @"journal", @"requested", @"attached",
             @"windowVisible", @"stageDetail", @"available",
+            @"role", @"phase", @"container", @"didParse", @"modified",
+            @"path", @"hook", @"tl", @"policy", @"hookOut", @"packet",
+            @"delivery", @"hasText", @"status", @"deferred",
+            @"reconciled", @"preview", @"cached", @"node", @"marker",
+            @"present", @"loc_key", @"msg_id", @"account_id", @"peer_id",
+            @"messages", @"payload", @"body", @"account_map", @"account_ns",
+            @"delete_type", @"ids", @"nse_op", @"postbox", @"count",
+            @"decision", @"repeat", @"state", @"chat",
         ]];
     });
     return allowed;
@@ -2427,18 +2448,19 @@ NSString *MxTestRecorderScenarioName(MxTestScenario scenario) {
     switch (scenario) {
     case MxTestScenarioTheme:  return isRu ? @"Тема" : @"Theme";
     case MxTestScenarioBanner: return isRu ? @"Баннер" : @"Banner";
+    case MxTestScenarioColdDelete: return isRu ? @"Закрытое приложение A/B" : @"Closed app A/B";
     default:                   return isRu ? @"Переключатели" : @"Switches";
     }
 }
 
 MxTestScenario MxTestRecorderGetScenario(void) {
     NSInteger v = [[NSUserDefaults standardUserDefaults] integerForKey:kMxTestRecScenarioKey];
-    if (v < 0 || v > 2) return MxTestScenarioSwitches;
+    if (v < 0 || v > 3) return MxTestScenarioSwitches;
     return (MxTestScenario)v;
 }
 
 void MxTestRecorderSetScenario(MxTestScenario scenario) {
-    if (scenario < 0 || scenario > 2) scenario = MxTestScenarioSwitches;
+    if (scenario < 0 || scenario > 3) scenario = MxTestScenarioSwitches;
     [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)scenario forKey:kMxTestRecScenarioKey];
 }
 
@@ -2475,6 +2497,86 @@ NSString *MxTestRecorderNewOpId(void) {
     return [NSString stringWithFormat:@"op_%04x", (unsigned int)(rnd & 0xFFFF)];
 }
 
+static NSString *mxTestRecOpaqueHash(NSString *material) {
+    NSData *data = [material dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    return [NSString stringWithFormat:@"%02x%02x%02x%02x", digest[0], digest[1], digest[2], digest[3]];
+}
+
+static NSString *mxTestRecOpaqueOpLocked(NSUserDefaults *d, int64_t accountId, int64_t peerId, int32_t msgId) {
+    NSString *salt = [d stringForKey:kMxTestRecSaltKey];
+    if (salt.length != 8) {
+        uint32_t r = arc4random();
+        salt = [NSString stringWithFormat:@"%08x", (unsigned int)r];
+        [d setObject:salt forKey:kMxTestRecSaltKey];
+    }
+    NSString *material = [NSString stringWithFormat:@"%@|%lld|%lld|%d", salt, (long long)accountId, (long long)peerId, (int)msgId];
+    return [@"op_" stringByAppendingString:mxTestRecOpaqueHash(material)];
+}
+
+NSString *MxTestRecorderRegisterMessage(int64_t accountId, int64_t peerId, int32_t msgId, const char *roleHint) {
+    if (accountId < 0 || peerId == 0 || msgId <= 0) return nil;
+    if (!MxTestRecorderIsActive()) return nil;
+    mxTestRecEnsureQueue();
+    @synchronized(sMxTestRecRolesLock) {
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        NSString *salt = [d stringForKey:kMxTestRecSaltKey];
+        if (salt.length != 8) {
+            uint32_t r = arc4random();
+            salt = [NSString stringWithFormat:@"%08x", (unsigned int)r];
+            [d setObject:salt forKey:kMxTestRecSaltKey];
+        }
+        // Accountless alias lets cold-launch events before account confirmation
+        // resolve to the same opaque op as events after confirmation.
+        NSString *aliasKey = mxTestRecOpaqueHash([NSString stringWithFormat:@"%@|alias|%lld|%d", salt, (long long)peerId, (int)msgId]);
+        NSMutableDictionary<NSString *, NSString *> *aliases = [[d dictionaryForKey:kMxTestRecAliasKey] mutableCopy];
+        if (!aliases) aliases = [NSMutableDictionary dictionary];
+        NSString *op = aliases[aliasKey];
+        if (!op.length) {
+            op = mxTestRecOpaqueOpLocked(d, accountId, peerId, msgId);
+            aliases[aliasKey] = op;
+            [d setObject:aliases forKey:kMxTestRecAliasKey];
+        }
+        NSMutableDictionary<NSString *, NSString *> *roles = [[d dictionaryForKey:kMxTestRecRolesKey] mutableCopy];
+        if (!roles) roles = [NSMutableDictionary dictionary];
+        if (roles[op].length) return op;
+
+        NSArray<NSString *> *validRoles = @[@"A", @"B", @"C", @"D"];
+        NSString *chosen = nil;
+        if (roleHint && roleHint[0]) {
+            NSString *hint = [NSString stringWithUTF8String:roleHint];
+            if ([validRoles containsObject:hint] && ![roles.allValues containsObject:hint]) chosen = hint;
+        }
+        if (!chosen) {
+            for (NSString *candidate in validRoles) {
+                if (![roles.allValues containsObject:candidate]) { chosen = candidate; break; }
+            }
+        }
+        if (!chosen) chosen = @"X";
+        roles[op] = chosen;
+        [d setObject:roles forKey:kMxTestRecRolesKey];
+        return op;
+    }
+}
+
+void MxTestRecorderNoteIncomingMessage(int64_t accountId, int64_t peerId, int32_t msgId) {
+    if (accountId <= 0 || peerId == 0 || msgId <= 0) return;
+    mxTestRecEnsureQueue();
+    @synchronized(sMxTestRecRolesLock) {
+        sMxTestRecLastIncomingAccount = accountId;
+        sMxTestRecLastIncomingPeer = peerId;
+        sMxTestRecLastIncomingMsgId = msgId;
+        sMxTestRecLastIncomingAt = [[NSDate date] timeIntervalSince1970];
+    }
+    if (MxTestRecorderIsActive() && MxTestRecorderGetScenario() == MxTestScenarioColdDelete) {
+        NSString *op = MxTestRecorderRegisterMessage(accountId, peerId, msgId, NULL);
+        if (op.length) {
+            MxTestRecorderRecordEvent("incoming", "observed", op.UTF8String, @{@"source": @"network"});
+        }
+    }
+}
+
 BOOL MxTestRecorderStart(MxTestScenario scenario, NSInteger durationMinutes) {
     mxTestRecEnsureQueue();
     if (durationMinutes <= 0) durationMinutes = 15;
@@ -2502,6 +2604,10 @@ BOOL MxTestRecorderStart(MxTestScenario scenario, NSInteger durationMinutes) {
     [d setInteger:0 forKey:kMxTestRecRestartsKey];
     [d setBool:NO forKey:kMxTestRecCompletedKey];
     [d setBool:YES forKey:kMxTestRecActiveKey];
+    uint32_t saltRnd = arc4random();
+    [d setObject:[NSString stringWithFormat:@"%08x", (unsigned int)saltRnd] forKey:kMxTestRecSaltKey];
+    [d removeObjectForKey:kMxTestRecRolesKey];
+    [d removeObjectForKey:kMxTestRecAliasKey];
 
     atomic_store(&sMxTestRecEventCount, 0);
     atomic_store(&sMxTestRecActive, true);
@@ -2509,12 +2615,38 @@ BOOL MxTestRecorderStart(MxTestScenario scenario, NSInteger durationMinutes) {
     MxDebugLogSetLevel(MxLogLevelDebug);
     MxDebugLogSetCategoryMask(MxLogCatAll);
     MxDebugLogSetEnabled(YES, durationMinutes);
+    mxSyncSettingsToSharedGroup();
 
     dispatch_async(sMxTestRecQueue, ^{
         [sMxTestRecEvents removeAllObjects];
         sMxTestRecLoadedSessionId = [sid copy];
         mxTestRecPersistLocked(sid);
     });
+
+    if (scenario == MxTestScenarioColdDelete) {
+        int64_t acc = 0, peer = 0;
+        int32_t msgId = 0;
+        NSTimeInterval seenAt = 0;
+        @synchronized(sMxTestRecRolesLock) {
+            acc = sMxTestRecLastIncomingAccount;
+            peer = sMxTestRecLastIncomingPeer;
+            msgId = sMxTestRecLastIncomingMsgId;
+            seenAt = sMxTestRecLastIncomingAt;
+        }
+        if (acc > 0 && peer != 0 && msgId > 0 && seenAt > 0 && (now - seenAt) <= 600.0) {
+            NSString *opA = MxTestRecorderRegisterMessage(acc, peer, msgId, "A");
+            if (opA.length) {
+                MxTestRecorderRecordEvent("trace_armed", "confirmed", opA.UTF8String,
+                                          @{@"role": @"A", @"source": @"last_incoming"});
+            } else {
+                MxTestRecorderRecordEvent("trace_armed", "skipped", NULL,
+                                          @{@"role": @"none", @"source": @"last_incoming"});
+            }
+        } else {
+            MxTestRecorderRecordEvent("trace_armed", "skipped", NULL,
+                                      @{@"role": @"none", @"source": @"no_last_incoming"});
+        }
+    }
     return YES;
 }
 
@@ -2529,6 +2661,7 @@ void MxTestRecorderFinish(void) {
         [d setDouble:[[NSDate date] timeIntervalSince1970] forKey:kMxTestRecFinishedAtKey];
     }
     mxTestRecRestorePreviousLoggerSettings(d);
+    mxSyncSettingsToSharedGroup();
     NSString *sid = [d stringForKey:kMxTestRecSessionIdKey];
     if (sid.length) {
         dispatch_async(sMxTestRecQueue, ^{
@@ -2609,6 +2742,146 @@ void MxTestRecorderRecordEvent(const char *stage,
     });
 }
 
+static NSString *mxTestRecToken(const char *value, NSString *fallback) {
+    if (!value || !value[0]) return fallback;
+    NSString *s = [NSString stringWithUTF8String:value];
+    return s.length ? s : fallback;
+}
+
+void MxTestRecorderTraceDelete(const char *opId,
+                               const char *source,
+                               const char *container,
+                               const char *owner,
+                               const char *policy,
+                               const char *hookOut,
+                               int32_t modified,
+                               int32_t didParse) {
+    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    NSDictionary *fields = @{
+        @"source": mxTestRecToken(source, @"unknown"),
+        @"container": mxTestRecToken(container, @"unknown"),
+        @"owner": mxTestRecToken(owner, @"unknown"),
+        @"policy": mxTestRecToken(policy, @"unknown"),
+        @"hookOut": mxTestRecToken(hookOut, @"unknown"),
+        @"modified": @(modified ? 1 : 0),
+        @"didParse": @(didParse ? 1 : 0),
+        @"packet": modified ? @"rewritten" : @"unchanged",
+    };
+    MxTestRecorderRecordEvent("delete_decision", "observed", opId, fields);
+}
+
+void MxTestRecorderTraceJournal(const char *opId,
+                                const char *outcome,
+                                const char *textSource,
+                                const char *status,
+                                int32_t hasText,
+                                int32_t deferred) {
+    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    NSDictionary *fields = @{
+        @"journal": mxTestRecToken(outcome, @"unknown"),
+        @"source": mxTestRecToken(textSource, @"unknown"),
+        @"status": mxTestRecToken(status, @"unknown"),
+        @"hasText": @(hasText ? 1 : 0),
+        @"deferred": @(deferred ? 1 : 0),
+    };
+    MxTestRecorderRecordEvent("journal", "observed", opId, fields);
+}
+
+void MxTestRecorderTracePreview(const char *opId,
+                                const char *source,
+                                const char *state,
+                                int32_t reconciled) {
+    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    NSDictionary *fields = @{
+        @"source": mxTestRecToken(source, @"unknown"),
+        @"preview": mxTestRecToken(state, @"unknown"),
+        @"reconciled": @(reconciled ? 1 : 0),
+    };
+    MxTestRecorderRecordEvent("preview", "observed", opId, fields);
+}
+
+void MxTestRecorderTraceChat(const char *opId,
+                             const char *stage,
+                             const char *nodeState,
+                             const char *markerState,
+                             int32_t journalPresent) {
+    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    NSDictionary *fields = @{
+        @"node": mxTestRecToken(nodeState, @"unknown"),
+        @"marker": mxTestRecToken(markerState, @"unknown"),
+        @"journal": journalPresent ? @"present" : @"absent",
+    };
+    MxTestRecorderRecordEvent(stage && stage[0] ? stage : "chat_state", "observed", opId, fields);
+}
+
+void MxTestRecorderTraceHook(const char *stage,
+                             const char *source,
+                             const char *path,
+                             const char *container,
+                             int32_t didParse,
+                             int32_t modified) {
+    if (!MxTestRecorderIsActive()) return;
+    NSDictionary *fields = @{
+        @"source": mxTestRecToken(source, @"unknown"),
+        @"path": mxTestRecToken(path, @"unknown"),
+        @"container": mxTestRecToken(container, @"unknown"),
+        @"didParse": @(didParse ? 1 : 0),
+        @"modified": @(modified ? 1 : 0),
+    };
+    MxTestRecorderRecordEvent(stage && stage[0] ? stage : "hook", "observed", NULL, fields);
+}
+
+void MxTestRecorderTraceNSEEvent(const char *opId,
+                                 const char *eventName,
+                                 const char *reason,
+                                 int64_t count) {
+    if (!MxTestRecorderIsActive()) return;
+    NSDictionary *fields = @{
+        @"source": @"nse_diag",
+        @"decision": mxTestRecToken(eventName, @"event"),
+        @"reason": mxTestRecToken(reason, @"none"),
+        @"count": @(count == INT64_MIN ? 0 : count),
+    };
+    MxTestRecorderRecordEvent("nse_event", "observed", opId, fields);
+}
+
+void MxTestRecorderTraceNSEProbe(const char *opId,
+                                 const char *phase,
+                                 const char *locKey,
+                                 const char *msgId,
+                                 const char *accountId,
+                                 const char *peerId,
+                                 const char *messagesField,
+                                 const char *payload,
+                                 const char *body,
+                                 const char *accountMap,
+                                 const char *accountNs,
+                                 const char *policy,
+                                 const char *deleteType,
+                                 const char *ids,
+                                 const char *extraOp) {
+    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    NSMutableDictionary *fields = [NSMutableDictionary dictionaryWithDictionary:@{
+        @"phase": mxTestRecToken(phase, @"unknown"),
+        @"loc_key": mxTestRecToken(locKey, @"absent"),
+        @"msg_id": mxTestRecToken(msgId, @"absent"),
+        @"account_id": mxTestRecToken(accountId, @"absent"),
+        @"peer_id": mxTestRecToken(peerId, @"absent"),
+        @"messages": mxTestRecToken(messagesField, @"absent"),
+        @"payload": mxTestRecToken(payload, @"none"),
+        @"body": mxTestRecToken(body, @"empty"),
+        @"account_map": mxTestRecToken(accountMap, @"unknown"),
+        @"account_ns": mxTestRecToken(accountNs, @"unknown"),
+        @"policy": mxTestRecToken(policy, @"unknown"),
+        @"delete_type": mxTestRecToken(deleteType, @"none"),
+        @"ids": mxTestRecToken(ids, @"absent"),
+    }];
+    if (extraOp && extraOp[0]) {
+        fields[@"nse_op"] = [NSString stringWithUTF8String:extraOp] ?: @"";
+    }
+    MxTestRecorderRecordEvent("nse_probe", "observed", opId, fields);
+}
+
 NSString *MxTestRecorderBuildReport(void) {
     mxTestRecEnsureQueue();
     mxTestRecCheckExpiry();
@@ -2669,11 +2942,120 @@ NSString *MxTestRecorderBuildReport(void) {
         [r appendFormat:@"Finished: %@\n", [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:finished]]];
     }
     [r appendFormat:@"Restarts: %ld\n", (long)restarts];
+    [r appendFormat:@"Config: AntiRevoke=%d AntiAutoDelete=%d BackgroundCache=%d\n",
+     [d boolForKey:@"MxAntiRevoke"] ? 1 : 0,
+     [d boolForKey:@"MxAntiAutoDelete"] ? 1 : 0,
+     [d boolForKey:@"MxBackgroundNotificationCache"] ? 1 : 0];
 
     [r appendString:@"\n--- Summary ---\n"];
     [r appendFormat:@"Events: %lu | подтверждено событием: %lu | пропущено: %lu | ошибка: %lu\n",
      (unsigned long)snapshot.count, (unsigned long)okCount, (unsigned long)skipCount, (unsigned long)errCount];
     [r appendString:@"VisualCheckRequired: белые фрагменты свитчей, фактический контраст темы и видимость баннера требуют проверки глазами на iPhone.\n"];
+
+    NSDictionary<NSString *, NSString *> *roles = [d dictionaryForKey:kMxTestRecRolesKey];
+    NSMutableDictionary<NSString *, NSString *> *roleToOp = [NSMutableDictionary dictionary];
+    for (NSString *opKey in roles) {
+        NSString *roleVal = roles[opKey];
+        if ([roleVal isKindOfClass:[NSString class]] && ![roleToOp objectForKey:roleVal]) {
+            roleToOp[roleVal] = opKey;
+        }
+    }
+    if (scenario == MxTestScenarioColdDelete || roleToOp.count > 0) {
+        [r appendString:@"\n--- A/B Summary ---\n"];
+        [r appendString:@"Postbox=unchecked: текущий .dylib не читает Postbox; минимальная точка — Swiftgram Postbox.deleteMessagesWithGlobalIds и UpdateInterpreter.applyDeleteMessages.\n"];
+        NSArray<NSString *> *roleOrder = @[@"A", @"B", @"C", @"D", @"X"];
+        NSUInteger mappedOps = 0;
+        for (NSString *role in roleOrder) {
+            NSString *op = roleToOp[role];
+            if (!op.length) continue;
+            mappedOps++;
+            NSUInteger evTotal = 0, incoming = 0, nseCount = 0, previewCount = 0;
+            NSUInteger deleteCount = 0, journalCount = 0, chatCount = 0;
+            NSMutableArray<NSString *> *deletePaths = [NSMutableArray array];
+            NSDictionary *lastIncoming = nil, *lastNSE = nil, *lastPreview = nil;
+            NSDictionary *lastJournal = nil, *lastChat = nil, *lastMarker = nil, *lastDelete = nil;
+            for (NSDictionary *e in snapshot) {
+                if (![e[@"op"] isEqualToString:op]) continue;
+                evTotal++;
+                NSString *stage = e[@"stage"] ?: @"";
+                NSDictionary *f = e[@"fields"] ?: @{};
+                if ([stage isEqualToString:@"incoming"]) { incoming++; lastIncoming = f; }
+                else if ([stage isEqualToString:@"nse_probe"]) { nseCount++; lastNSE = f; }
+                else if ([stage isEqualToString:@"preview"]) { previewCount++; lastPreview = f; }
+                else if ([stage isEqualToString:@"delete_decision"]) {
+                    deleteCount++; lastDelete = f;
+                    NSString *src = f[@"source"];
+                    if ([src isKindOfClass:[NSString class]] && src.length && ![deletePaths containsObject:src]) {
+                        [deletePaths addObject:src];
+                    }
+                } else if ([stage isEqualToString:@"journal"]) { journalCount++; lastJournal = f; }
+                else if ([stage isEqualToString:@"chat_state"]) { chatCount++; lastChat = f; }
+                else if ([stage isEqualToString:@"chat_marker"]) { chatCount++; lastMarker = f; }
+            }
+            BOOL repeatDelete = (deleteCount > 1) || (deletePaths.count > 1);
+            [r appendFormat:@"Role %@: %@\n", role, op];
+            [r appendFormat:@"  events=%lu incoming=%lu nse_probe=%lu preview=%lu delete_decisions=%lu journal=%lu chat=%lu\n",
+             (unsigned long)evTotal, (unsigned long)incoming, (unsigned long)nseCount,
+             (unsigned long)previewCount, (unsigned long)deleteCount,
+             (unsigned long)journalCount, (unsigned long)chatCount];
+            [r appendFormat:@"  delete_paths=%@ repeat_delete=%@\n",
+             deletePaths.count ? [deletePaths componentsJoinedByString:@","] : @"none",
+             repeatDelete ? @"yes" : @"no"];
+            if (lastDelete) {
+                [r appendFormat:@"  last_delete: source=%@ container=%@ owner=%@ policy=%@ hookOut=%@ modified=%@ packet=%@ didParse=%@\n",
+                 lastDelete[@"source"] ?: @"?", lastDelete[@"container"] ?: @"?",
+                 lastDelete[@"owner"] ?: @"?", lastDelete[@"policy"] ?: @"?",
+                 lastDelete[@"hookOut"] ?: @"?", lastDelete[@"modified"] ?: @"?",
+                 lastDelete[@"packet"] ?: @"?", lastDelete[@"didParse"] ?: @"?"];
+            } else {
+                [r appendString:@"  last_delete: none\n"];
+            }
+            if (lastNSE) {
+                [r appendFormat:@"  last_nse: phase=%@ loc_key=%@ msg_id=%@ account_id=%@ peer_id=%@ account_map=%@ delete_type=%@ ids=%@ payload=%@ body=%@\n",
+                 lastNSE[@"phase"] ?: @"?", lastNSE[@"loc_key"] ?: @"?",
+                 lastNSE[@"msg_id"] ?: @"?", lastNSE[@"account_id"] ?: @"?",
+                 lastNSE[@"peer_id"] ?: @"?", lastNSE[@"account_map"] ?: @"?",
+                 lastNSE[@"delete_type"] ?: @"?", lastNSE[@"ids"] ?: @"?",
+                 lastNSE[@"payload"] ?: @"?", lastNSE[@"body"] ?: @"?"];
+            } else {
+                [r appendString:@"  last_nse: none\n"];
+            }
+            if (lastPreview) {
+                [r appendFormat:@"  last_preview: source=%@ preview=%@ reconciled=%@\n",
+                 lastPreview[@"source"] ?: @"?", lastPreview[@"preview"] ?: @"?",
+                 lastPreview[@"reconciled"] ?: @"?"];
+            } else {
+                [r appendString:@"  last_preview: none\n"];
+            }
+            if (lastJournal) {
+                [r appendFormat:@"  last_journal: journal=%@ source=%@ status=%@ hasText=%@ deferred=%@\n",
+                 lastJournal[@"journal"] ?: @"?", lastJournal[@"source"] ?: @"?",
+                 lastJournal[@"status"] ?: @"?", lastJournal[@"hasText"] ?: @"?",
+                 lastJournal[@"deferred"] ?: @"?"];
+            } else {
+                [r appendString:@"  last_journal: none\n"];
+            }
+            NSDictionary *chatFields = lastChat ?: lastMarker;
+            if (chatFields) {
+                [r appendFormat:@"  last_chat: node=%@ marker=%@ journal=%@\n",
+                 chatFields[@"node"] ?: @"?", chatFields[@"marker"] ?: @"?",
+                 chatFields[@"journal"] ?: @"?"];
+            } else {
+                [r appendString:@"  last_chat: none\n"];
+            }
+            [r appendString:@"  postbox=unchecked\n"];
+        }
+        if (mappedOps == 0) {
+            [r appendString:@"(A/B ops не зарегистрированы: сценарий должен быть запущен до закрытия приложения)\n"];
+        }
+        NSUInteger unboundNSE = 0;
+        for (NSDictionary *e in snapshot) {
+            if (![e[@"stage"] isEqualToString:@"nse_probe"]) continue;
+            NSString *op = e[@"op"] ?: @"";
+            if (![roles objectForKey:op]) unboundNSE++;
+        }
+        [r appendFormat:@"NSE unbound probes: %lu (op nse_* в Chronology)\n", (unsigned long)unboundNSE];
+    }
 
     [r appendString:@"\n--- Chronology ---\n"];
     if (snapshot.count == 0) {
