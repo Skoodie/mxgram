@@ -3490,6 +3490,11 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     [vc.view bringSubviewToFront:pill];
 }
 
+@interface UIViewController (MxChatObserversPrivate)
+- (void)mxEnsureChatObservers;
+- (void)mxRemoveChatObservers;
+@end
+
 %hook _TtC10TelegramUI18ChatControllerImpl
 %new
 - (void)mxEnsureChatObservers {
