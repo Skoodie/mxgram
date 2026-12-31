@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.77",
-      "versionDate": "2026-12-31T13:40:00+01:00",
-      "versionDescription": "MxGram mx70 (test37, коммит 8c72606) — чёткие превью удалённых фото из локального кеша Swiftgram (Postbox/MediaBox) со строгой изоляцией по аккаунту, сохранение метаданных pending_photo_refs.json до перезапуска и разрешение превью до 512 px.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx70-test37/Swiftgram-13.5.1-Mx-test37.ipa",
-      "size": 95376415,
+      "version": "13.5.1.78",
+      "versionDate": "2026-12-31T16:57:00+01:00",
+      "versionDescription": "MxGram optimization/deepseek (stage10, коммит 541d166, сборка 6b36792b) — оптимизации Stage 0–9 и исправление Anti-Delete: защищённые id удаляются из вектора updateDeleteMessages/updateDeleteChannelMessages, добавлена диагностика переписанных обновлений удаления. Тестовая сборка, на iPhone не проверялась.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx-opt-stage10/Swiftgram-13.5.1-Mx-opt-stage10.ipa",
+      "size": 95425510,
       "versions": [
+        {
+          "version": "13.5.1.78",
+          "date": "2026-12-31T16:57:00+01:00",
+          "localizedDescription": "MxGram optimization/deepseek (stage10, коммит 541d166, сборка 6b36792b) — оптимизации Stage 0–9 и исправление Anti-Delete: защищённые id удаляются из вектора updateDeleteMessages/updateDeleteChannelMessages, добавлена диагностика переписанных обновлений удаления. Тестовая сборка, на iPhone не проверялась.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx-opt-stage10/Swiftgram-13.5.1-Mx-opt-stage10.ipa",
+          "size": 95425510
+        },
         {
           "version": "13.5.1.77",
           "date": "2026-12-31T13:40:00+01:00",
