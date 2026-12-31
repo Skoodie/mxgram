@@ -347,6 +347,7 @@ class TLParser: NSObject {
             for item in snapshot {
                 if (now - item.receivedAt) > kPendingDeletionTTL {
                     doneSeqs.insert(item.seq)
+                    mxTracePending(accountId: activeAcc, peer: item.peer, id: item.id, state: "expired", reason: "ttl_expired")
                     mxLog(logDebug, catAntiDelete, "NotificationSnapshotMissing", reason: "ttl_expired", opId: item.corrId)
                     mxLog(logDebug, catAntiDelete, "PendingDeletionExpired", reason: "ttl_expired", opId: item.corrId)
                     continue
@@ -356,14 +357,17 @@ class TLParser: NSObject {
                 }
                 guard let res = resolved else {
                     // Snapshot may still arrive from NSE import; keep until TTL.
+                    mxTracePending(accountId: activeAcc, peer: item.peer, id: item.id, state: "waiting", reason: "no_scoped_snapshot")
                     continue
                 }
                 doneSeqs.insert(item.seq)
                 if res.owner == -1 {
+                    mxTracePending(accountId: activeAcc, peer: item.peer, id: item.id, state: "ambiguous", reason: "multi_account_unscoped_delete")
                     mxLog(logDebug, catAntiDelete, "AccountOwnershipAmbiguous", reason: "multi_account_unscoped_delete", opId: item.corrId)
                     mxLog(logDebug, catAntiDelete, "PendingDeletionRejected", reason: "ambiguous_multi_account", opId: item.corrId)
                     continue
                 }
+                mxTracePending(accountId: res.owner, peer: res.peer, id: item.id, state: "owner_confirmed", reason: reason)
                 mxLog(logDebug, catAntiDelete, "AccountOwnershipConfirmed", reason: reason, opId: item.corrId)
                 mxLog(logDebug, catAntiDelete, "NotificationSnapshotMatched", reason: "scoped_snapshot", opId: item.corrId)
                 toRecord.append((item, res.owner, res.peer))
@@ -389,6 +393,7 @@ class TLParser: NSObject {
                       MxProtectionShouldProtectDelete(rec.owner, rec.peer),
                       isDeletedScopeAllowed(peer: rec.peer),
                       !isPeerSkippedForDeleted(rec.peer) else {
+                    mxTracePending(accountId: rec.owner, peer: rec.peer, id: rec.item.id, state: "rejected", reason: "protection_disabled")
                     mxLog(logDebug, catAntiDelete, "PendingDeletionRejected", reason: "protection_disabled", opId: rec.item.corrId)
                     mxLog(logDebug, catUI, "DeferredBannerSuppressed", reason: "protection_disabled", opId: rec.item.corrId)
                     continue
@@ -592,16 +597,36 @@ class TLParser: NSObject {
 
     // MARK: - Cold-delete trace bridge (Test Recorder scenario 3)
 
+    private static func mxTraceResolvePeer(id: Int32, peer: Int64, accountId: Int64) -> Int64 {
+        if peer != 0 { return peer }
+        let primaryAcc = accountId > 0 ? accountId : currentAccountId()
+        let fallbackAcc = currentAccountId()
+        var resolved: Int64 = 0
+        deletedQueue.sync {
+            if primaryAcc > 0, let entry = cloudSnapshotLocked(primaryAcc, id),
+               let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                resolved = p
+                return
+            }
+            if fallbackAcc > 0, fallbackAcc != primaryAcc, let entry = cloudSnapshotLocked(fallbackAcc, id),
+               let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
+                resolved = p
+            }
+        }
+        return resolved
+    }
+
     private static func mxTraceOp(accountId: Int64, peer: Int64, id: Int32, role: String? = nil) -> String? {
         guard MxTestRecorderIsActive() else { return nil }
+        let resolvedPeer = mxTraceResolvePeer(id: id, peer: peer, accountId: accountId)
         if let role = role {
             var op: String?
             role.withCString { rC in
-                op = MxTestRecorderRegisterMessage(accountId, peer, id, rC)
+                op = MxTestRecorderRegisterMessage(accountId, resolvedPeer, id, rC)
             }
             if let op = op, !op.isEmpty { return op }
         }
-        return MxTestRecorderRegisterMessage(accountId, peer, id, nil)
+        return MxTestRecorderRegisterMessage(accountId, resolvedPeer, id, nil)
     }
 
     private static func mxTraceDelete(accountId: Int64,
@@ -739,6 +764,17 @@ class TLParser: NSObject {
             event.withCString { eC in
                 reason.withCString { rC in
                     MxTestRecorderTraceNSEEvent(oC, eC, rC, count)
+                }
+            }
+        }
+    }
+
+    private static func mxTracePending(accountId: Int64, peer: Int64, id: Int32, state: String, reason: String) {
+        guard let op = mxTraceOp(accountId: accountId, peer: peer, id: id) else { return }
+        op.withCString { opC in
+            state.withCString { sC in
+                reason.withCString { rC in
+                    MxTestRecorderTracePending(opC, sC, rC)
                 }
             }
         }
@@ -5765,13 +5801,7 @@ class TLParser: NSObject {
     /// Protected ids are removed from the vector (an empty vector is a no-op
     /// for Telegram) while pts/pts_count stay as the server sent them.
     private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner, source: String = "unknown") -> [Int32]? {
-        let flags = featureFlags()
-        let antiRevoke = flags.antiRevoke || flags.antiAutoDelete
-        let antiSelfDestruct = flags.antiSelfDestruct
-        guard antiRevoke || antiSelfDestruct else { return nil }
-
         let live = ids.filter { $0 != 0 }
-        guard !live.isEmpty else { return nil }
         let container = (peer < -1_000_000_000_000) ? "channel" : "cloud"
         let activeAcc = confirmedActiveAccountId()
         let ownerDecision: String
@@ -5786,6 +5816,23 @@ class TLParser: NSObject {
         case let .identified(uid):
             ownerAccount = uid
             ownerDecision = (uid == activeAcc) ? "explicit_self" : "other_account"
+        }
+        let flags = featureFlags()
+        let antiRevoke = flags.antiRevoke || flags.antiAutoDelete
+        let antiSelfDestruct = flags.antiSelfDestruct
+        guard antiRevoke || antiSelfDestruct else {
+            for id in live {
+                mxTraceDelete(accountId: ownerAccount, peer: peer, id: id, source: source,
+                              container: container, owner: ownerDecision, policy: "feature_off",
+                              hookOut: "kept", modified: false, didParse: true)
+            }
+            return nil
+        }
+
+        guard !live.isEmpty else {
+            mxTraceHook(stage: "delete_empty", source: source, path: "parsed", container: container,
+                        didParse: true, modified: false)
+            return nil
         }
         switch owner {
         case .conflicting:
@@ -5826,7 +5873,7 @@ class TLParser: NSObject {
             if allow {
                 addDeletedId(id, peer: peer)
             }
-            let policy = allow ? "allow" : "deny"
+            let policy = allow ? "allow" : (activeAcc == 0 ? "account_unconfirmed" : "deny")
             if antiRevoke && allow {
                 keptIds.append(id)
                 decisions.append((id, policy, "removed"))

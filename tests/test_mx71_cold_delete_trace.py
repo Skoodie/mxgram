@@ -130,11 +130,12 @@ class StaticTraceWiring(unittest.TestCase):
         self.assertIn("neutralizeDeletions(data.messages, peer: cloudScope, owner: owner, source: source)", tl)
         # Same rules as before: missing owner proceeds; conflicting/other account keeps deletion.
         fn = tl[tl.index("private static func neutralizeDeletions("):tl.index("private static func stripAntiSelfDestruct(")]
-        self.assertIn("guard antiRevoke || antiSelfDestruct else { return nil }", fn)
+        self.assertIn("guard antiRevoke || antiSelfDestruct else {", fn)
         self.assertIn("case .conflicting:", fn)
         self.assertIn("return nil", fn)
         self.assertIn("guard antiRevoke else { return nil }", fn)
         self.assertIn("let allow = shouldKeepDeletedId(id, peer: peer)", fn)
+        self.assertIn("account_unconfirmed", fn)
 
     def test_hooks_and_ui_trace_points(self):
         hooks = read("Sources/tgapi/Hooks.xm")

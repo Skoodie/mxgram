@@ -130,6 +130,9 @@ void MxTestRecorderTraceNSEEvent(const char *opId,
                                  const char *eventName,
                                  const char *reason,
                                  int64_t count);
+void MxTestRecorderTracePending(const char *opId,
+                                const char *state,
+                                const char *reason);
 void MxTestRecorderTraceNSEProbe(const char *opId,
                                  const char *phase,
                                  const char *locKey,

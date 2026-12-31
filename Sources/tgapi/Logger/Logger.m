@@ -2346,7 +2346,7 @@ static NSSet<NSString *> *mxTestRecAllowedFieldKeys(void) {
             @"present", @"loc_key", @"msg_id", @"account_id", @"peer_id",
             @"messages", @"payload", @"body", @"account_map", @"account_ns",
             @"delete_type", @"ids", @"nse_op", @"postbox", @"count",
-            @"decision", @"repeat", @"state", @"chat",
+            @"decision", @"repeat", @"state", @"chat", @"pending",
         ]];
     });
     return allowed;
@@ -2516,7 +2516,7 @@ static NSString *mxTestRecOpaqueOpLocked(NSUserDefaults *d, int64_t accountId, i
 }
 
 NSString *MxTestRecorderRegisterMessage(int64_t accountId, int64_t peerId, int32_t msgId, const char *roleHint) {
-    if (accountId < 0 || peerId == 0 || msgId <= 0) return nil;
+    if (accountId < 0 || peerId < 0 || msgId <= 0) return nil;
     if (!MxTestRecorderIsActive()) return nil;
     mxTestRecEnsureQueue();
     @synchronized(sMxTestRecRolesLock) {
@@ -2527,22 +2527,44 @@ NSString *MxTestRecorderRegisterMessage(int64_t accountId, int64_t peerId, int32
             salt = [NSString stringWithFormat:@"%08x", (unsigned int)r];
             [d setObject:salt forKey:kMxTestRecSaltKey];
         }
-        // Accountless alias lets cold-launch events before account confirmation
-        // resolve to the same opaque op as events after confirmation.
-        NSString *aliasKey = mxTestRecOpaqueHash([NSString stringWithFormat:@"%@|alias|%lld|%d", salt, (long long)peerId, (int)msgId]);
         NSMutableDictionary<NSString *, NSString *> *aliases = [[d dictionaryForKey:kMxTestRecAliasKey] mutableCopy];
         if (!aliases) aliases = [NSMutableDictionary dictionary];
-        NSString *op = aliases[aliasKey];
+        NSString *msgAliasKey = mxTestRecOpaqueHash([NSString stringWithFormat:@"%@|msg|%d", salt, (int)msgId]);
+        NSString *aliasKey = nil;
+        if (peerId != 0) {
+            // Accountless alias lets cold-launch events before account confirmation
+            // resolve to the same opaque op as events after confirmation.
+            aliasKey = mxTestRecOpaqueHash([NSString stringWithFormat:@"%@|alias|%lld|%d", salt, (long long)peerId, (int)msgId]);
+        }
+        NSString *op = nil;
+        if (aliasKey.length) {
+            op = aliases[aliasKey];
+            if (!op.length) {
+                // If only a peerless event was seen earlier, reuse its op.
+                op = aliases[msgAliasKey];
+            }
+        } else {
+            // Peerless trace event: only link to an already registered A/B op.
+            op = aliases[msgAliasKey];
+            if (!op.length) return nil;
+        }
         if (!op.length) {
             op = mxTestRecOpaqueOpLocked(d, accountId, peerId, msgId);
-            aliases[aliasKey] = op;
+            if (aliasKey.length) {
+                aliases[aliasKey] = op;
+                aliases[msgAliasKey] = op;
+                [d setObject:aliases forKey:kMxTestRecAliasKey];
+            }
+        } else if (aliasKey.length && !aliases[msgAliasKey].length) {
+            aliases[msgAliasKey] = op;
             [d setObject:aliases forKey:kMxTestRecAliasKey];
         }
         NSMutableDictionary<NSString *, NSString *> *roles = [[d dictionaryForKey:kMxTestRecRolesKey] mutableCopy];
         if (!roles) roles = [NSMutableDictionary dictionary];
         if (roles[op].length) return op;
+        if (!aliasKey.length) return nil;
 
-        NSArray<NSString *> *validRoles = @[@"A", @"B", @"C", @"D"];
+        NSArray<NSString *> *validRoles = @[@"A", @"B"];
         NSString *chosen = nil;
         if (roleHint && roleHint[0]) {
             NSString *hint = [NSString stringWithUTF8String:roleHint];
@@ -2553,7 +2575,7 @@ NSString *MxTestRecorderRegisterMessage(int64_t accountId, int64_t peerId, int32
                 if (![roles.allValues containsObject:candidate]) { chosen = candidate; break; }
             }
         }
-        if (!chosen) chosen = @"X";
+        if (!chosen) return nil;
         roles[op] = chosen;
         [d setObject:roles forKey:kMxTestRecRolesKey];
         return op;
@@ -2845,6 +2867,17 @@ void MxTestRecorderTraceNSEEvent(const char *opId,
     MxTestRecorderRecordEvent("nse_event", "observed", opId, fields);
 }
 
+void MxTestRecorderTracePending(const char *opId,
+                                const char *state,
+                                const char *reason) {
+    if (!MxTestRecorderIsActive() || !opId || !opId[0]) return;
+    NSDictionary *fields = @{
+        @"pending": mxTestRecToken(state, @"unknown"),
+        @"reason": mxTestRecToken(reason, @"unknown"),
+    };
+    MxTestRecorderRecordEvent("pending_queue", "observed", opId, fields);
+}
+
 void MxTestRecorderTraceNSEProbe(const char *opId,
                                  const char *phase,
                                  const char *locKey,
@@ -2976,9 +3009,9 @@ NSString *MxTestRecorderBuildReport(void) {
             if (!op.length) continue;
             mappedOps++;
             NSUInteger evTotal = 0, incoming = 0, nseCount = 0, previewCount = 0;
-            NSUInteger deleteCount = 0, journalCount = 0, chatCount = 0;
+            NSUInteger deleteCount = 0, journalCount = 0, chatCount = 0, pendingCount = 0;
             NSMutableArray<NSString *> *deletePaths = [NSMutableArray array];
-            NSDictionary *lastNSE = nil, *lastPreview = nil;
+            NSDictionary *lastNSE = nil, *lastPreview = nil, *lastPending = nil;
             NSDictionary *lastJournal = nil, *lastChat = nil, *lastMarker = nil, *lastDelete = nil;
             for (NSDictionary *e in snapshot) {
                 if (![e[@"op"] isEqualToString:op]) continue;
@@ -2988,6 +3021,7 @@ NSString *MxTestRecorderBuildReport(void) {
                 if ([stage isEqualToString:@"incoming"]) { incoming++; }
                 else if ([stage isEqualToString:@"nse_probe"]) { nseCount++; lastNSE = f; }
                 else if ([stage isEqualToString:@"preview"]) { previewCount++; lastPreview = f; }
+                else if ([stage isEqualToString:@"pending_queue"]) { pendingCount++; lastPending = f; }
                 else if ([stage isEqualToString:@"delete_decision"]) {
                     deleteCount++; lastDelete = f;
                     NSString *src = f[@"source"];
@@ -3000,10 +3034,10 @@ NSString *MxTestRecorderBuildReport(void) {
             }
             BOOL repeatDelete = (deleteCount > 1) || (deletePaths.count > 1);
             [r appendFormat:@"Role %@: %@\n", role, op];
-            [r appendFormat:@"  events=%lu incoming=%lu nse_probe=%lu preview=%lu delete_decisions=%lu journal=%lu chat=%lu\n",
+            [r appendFormat:@"  events=%lu incoming=%lu nse_probe=%lu preview=%lu delete_decisions=%lu pending=%lu journal=%lu chat=%lu\n",
              (unsigned long)evTotal, (unsigned long)incoming, (unsigned long)nseCount,
              (unsigned long)previewCount, (unsigned long)deleteCount,
-             (unsigned long)journalCount, (unsigned long)chatCount];
+             (unsigned long)pendingCount, (unsigned long)journalCount, (unsigned long)chatCount];
             [r appendFormat:@"  delete_paths=%@ repeat_delete=%@\n",
              deletePaths.count ? [deletePaths componentsJoinedByString:@","] : @"none",
              repeatDelete ? @"yes" : @"no"];
@@ -3025,6 +3059,12 @@ NSString *MxTestRecorderBuildReport(void) {
                  lastNSE[@"payload"] ?: @"?", lastNSE[@"body"] ?: @"?"];
             } else {
                 [r appendString:@"  last_nse: none\n"];
+            }
+            if (lastPending) {
+                [r appendFormat:@"  last_pending: state=%@ reason=%@\n",
+                 lastPending[@"pending"] ?: @"?", lastPending[@"reason"] ?: @"?"];
+            } else {
+                [r appendString:@"  last_pending: none\n"];
             }
             if (lastPreview) {
                 [r appendFormat:@"  last_preview: source=%@ preview=%@ reconciled=%@\n",
