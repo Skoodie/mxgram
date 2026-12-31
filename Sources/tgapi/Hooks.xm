@@ -808,9 +808,10 @@ static NSData *mxDecompressIfGzip(NSData *data) {
         BOOL didParse = NO;
         id networkContext = nil;
         @try {
+          id protoSelf = (id)self;
           SEL ctxSel = NSSelectorFromString(@"context");
-          if ([self respondsToSelector:ctxSel]) {
-            networkContext = ((id (*)(id, SEL))objc_msgSend)(self, ctxSel);
+          if ([protoSelf respondsToSelector:ctxSel]) {
+            networkContext = ((id (*)(id, SEL))objc_msgSend)(protoSelf, ctxSel);
           }
         } @catch (NSException *ignored) {}
         NSData *strippedData =

@@ -36,7 +36,7 @@
                forState:UIControlStateNormal];
   closeButton.tintColor = [UIColor redColor];
   [closeButton sizeToFit];
-  closeButton.accessibilityLabel = MxTxt(@"Закрыть", @"Close");
+  closeButton.accessibilityLabel = [MxLocalization localizedStringForKey:@"CLOSE"] ?: @"Close";
   [closeButton addTarget:self
                   action:@selector(closeButtonTapped)
         forControlEvents:UIControlEventTouchUpInside];
