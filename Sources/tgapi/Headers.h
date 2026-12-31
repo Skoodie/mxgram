@@ -11,7 +11,7 @@
 + (int64_t)accountIdForNetworkContext:(id)context;
 + (void)loadPersistedIds;
 + (void)importBackgroundNotificationCache;
-+ (NSNumber *)getMessageId:(id)item;
++ (NSNumber *)getMessageIdFrom:(id)item;
 + (NSNumber *)getCurrentUserId;
 + (int64_t)confirmedActiveAccountId;
 + (NSString *)cachedAvatarForId:(int64_t)peerId accountId:(int64_t)accountId;

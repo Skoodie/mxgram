@@ -2218,7 +2218,7 @@ class TLParser: NSObject {
                 let targetAcc = entry.accountId
                 if itemKey.hasPrefix("delete:") {
                     keysToRemove.insert(itemKey)
-                    guard defaults.bool(forKey: "MxAntiRevoke"),
+                    guard antiRevoke,
                           let ids = entry.item["deletedIds"] as? [NSNumber],
                           !ids.isEmpty, ids.count <= 200,
                           let ts = (entry.item["ts"] as? NSNumber)?.doubleValue, ts >= cutoff,

@@ -533,7 +533,7 @@ static BOOL mxNSEHandleDeletion(NSUserDefaults *shared, UNNotificationContent *c
     }
     if (!explicitDelete) return NO;
     mxNSERecordDiagEx(MxLogLevelDebug, "Deletion marker detected", "explicit_type", -1, 1, corrId);
-    if (![shared boolForKey:@"MxAntiRevoke"]) return YES;
+    if (![shared boolForKey:@"MxAntiRevoke"] && ![shared boolForKey:@"MxAntiAutoDelete"]) return YES;
     int64_t account = 0, peer = 0;
     int32_t ignored = 0;
     NSString *key = nil, *ns = nil;

@@ -82,7 +82,19 @@ NSURL *mxSharedAppGroupContainerURL(void) {
 NSUserDefaults *mxSharedAppGroupDefaults(void) {
     NSString *group = mxEntitledAppGroup();
     if (!group.length) return nil;
-    return [[NSUserDefaults alloc] initWithSuiteName:group];
+    static NSMutableDictionary<NSString *, NSUserDefaults *> *sCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sCache = [NSMutableDictionary dictionary];
+    });
+    @synchronized(sCache) {
+        NSUserDefaults *cached = sCache[group];
+        if (!cached) {
+            cached = [[NSUserDefaults alloc] initWithSuiteName:group];
+            if (cached) sCache[group] = cached;
+        }
+        return cached;
+    }
 }
 
 static void mxSyncBoolIfChanged(NSUserDefaults *std, NSUserDefaults *shared, NSString *key) {
