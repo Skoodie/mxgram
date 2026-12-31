@@ -29,7 +29,7 @@ class TestMx68TestRecorder(unittest.TestCase):
             self.assertIn(sym, hdr)
             self.assertIn(sym, impl)
         # No new background timers; off-main serial queue; bounded buffer
-        self.assertIn("kMxTestRecMaxEvents = 256", impl)
+        self.assertIn("kMxTestRecMaxEvents = 1024", impl)
         self.assertIn('dispatch_queue_create("com.mx.testrecorder", DISPATCH_QUEUE_SERIAL)', impl)
         self.assertIn("mxTestRecAllowedFieldKeys", impl)
         self.assertIn("mxTestRecRestorePreviousLoggerSettings", impl)

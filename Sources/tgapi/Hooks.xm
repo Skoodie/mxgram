@@ -348,7 +348,7 @@ static inline BOOL mxNeedsResponsePatching(void) {
           rawClearedOK = YES;
         }
       }
-      if (MxTestRecorderIsActive()) {
+      if (MxTestRecorderIsActive() && (parsed != nil || rawClearedOK)) {
         const char *path = didParse ? "parsed" : (rawAttempted ? (rawClearedOK ? "raw_modified" : "raw_noop") : "none");
         MxTestRecorderTraceHook("hook_response", "mtrequest", path, "unknown",
                                 didParse ? 1 : 0, (parsed != nil || rawClearedOK) ? 1 : 0);
@@ -805,7 +805,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       }
     }
 
-    if (MxTestRecorderIsActive()) {
+    if (MxTestRecorderIsActive() && (parsedStripped || rawModified)) {
       const char *path = parsedStripped ? "parsed" : (rawAttempted ? (rawModified ? "raw_modified" : "raw_noop") : "none");
       MxTestRecorderTraceHook("hook_parse", "parseMessage", path, "unknown",
                               parsed ? 1 : 0, (parsedStripped || rawModified) ? 1 : 0);

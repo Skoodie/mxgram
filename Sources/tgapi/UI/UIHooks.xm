@@ -2589,6 +2589,16 @@ void MxHighlightJournalMessage(int64_t account, int64_t peer, int32_t messageId,
 // entry still has a node in the active list, whether that node is visible,
 // and whether the trash marker (tag 8898) is attached. Never records text.
 static NSMutableDictionary<NSString *, NSString *> *sMxTraceChatLast = nil;
+static NSString *sMxTraceChatOpenKey = nil;
+
+static void mxTraceChatOpen(int64_t account, int64_t peer, NSUInteger journalCount) {
+    if (!MxTestRecorderIsActive() || account <= 0 || peer == 0) return;
+    NSString *key = [NSString stringWithFormat:@"%lld|%lld|%lu", (long long)account, (long long)peer, (unsigned long)journalCount];
+    if ([sMxTraceChatOpenKey isEqualToString:key]) return;
+    sMxTraceChatOpenKey = [key copy];
+    MxTestRecorderRecordEvent("chat_open", "observed", NULL,
+                              @{@"source": @"ui", @"journal": @(journalCount)});
+}
 
 static void mxTraceChatRecord(int64_t account, int64_t peer, int32_t msgId,
                               NSString *stage, NSString *nodeState, NSString *markerState) {
@@ -3506,6 +3516,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         return;
     }
     NSArray<NSDictionary *> *items = [TLParser deletedMessagesLogForPeer:peerId];
+    mxTraceChatOpen(activeAcc, peerId, items.count);
     if (items.count == 0) {
         [existing removeFromSuperview];
         objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);

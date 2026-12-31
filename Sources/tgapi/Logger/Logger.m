@@ -2291,7 +2291,7 @@ static NSString *const kMxTestRecSaltKey         = @"MxTestRecSalt";
 static NSString *const kMxTestRecRolesKey        = @"MxTestRecRoles";
 static NSString *const kMxTestRecAliasKey        = @"MxTestRecAlias";
 
-static const NSUInteger kMxTestRecMaxEvents = 256;
+static const NSUInteger kMxTestRecMaxEvents = 1024;
 static atomic_bool sMxTestRecActive = false;
 static dispatch_queue_t sMxTestRecQueue = nil;
 static NSMutableArray<NSDictionary<NSString *, id> *> *sMxTestRecEvents = nil;
@@ -2950,6 +2950,12 @@ NSString *MxTestRecorderBuildReport(void) {
     [r appendString:@"\n--- Summary ---\n"];
     [r appendFormat:@"Events: %lu | подтверждено событием: %lu | пропущено: %lu | ошибка: %lu\n",
      (unsigned long)snapshot.count, (unsigned long)okCount, (unsigned long)skipCount, (unsigned long)errCount];
+    if (snapshot.count >= kMxTestRecMaxEvents) {
+        [r appendString:@"EventsCapped: yes (oldest events evicted)\n"];
+    }
+    if (knownAccounts > 1) {
+        [r appendFormat:@"Warning: KnownAccounts=%lld (>1); for clean A/B logout/remove the other account in Swiftgram and restart.\n", (long long)knownAccounts];
+    }
     [r appendString:@"VisualCheckRequired: белые фрагменты свитчей, фактический контраст темы и видимость баннера требуют проверки глазами на iPhone.\n"];
 
     NSDictionary<NSString *, NSString *> *roles = [d dictionaryForKey:kMxTestRecRolesKey];
