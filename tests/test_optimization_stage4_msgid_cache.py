@@ -36,11 +36,13 @@ class MsgIdHotPathInvariants(unittest.TestCase):
         self.assertIn("private static let dumpMessageIdRegex", self.src)
         self.assertIn("import ObjectiveC", self.src)
 
-    def test_node_cache_uses_item_identity(self):
+    def test_node_cache_uses_weak_item_identity(self):
         self.assertIn("private final class MxNodeCacheEntry: NSObject", self.src)
-        self.assertIn("private static func referenceIdentity", self.src)
+        self.assertIn("weak var item: AnyObject?", self.src)
+        self.assertIn("private static func referenceObject", self.src)
         self.assertIn("private static func cachedNodeNumber", self.src)
         self.assertIn("private static func storeNodeNumber", self.src)
+        self.assertIn("entry.item === item", self.src)
         id_body = fn_body(self.src, "@objc static func getMessageIdFromNode", "@objc static func getDebugDumpFromNode")
         self.assertIn("cachedNodeNumber(node, key: msgIdNodeCacheKey", id_body)
         self.assertIn("storeNodeNumber(node, key: msgIdNodeCacheKey", id_body)

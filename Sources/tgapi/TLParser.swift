@@ -3501,14 +3501,15 @@ class TLParser: NSObject {
     /// Capped so a failing extraction cannot flood the log from -layout.
     private static var peerKeyReports = 0
 
-    // Per-node cache for msgId / peerKey. Keyed by the identity of the node's
-    // `item` so reusing an ASDisplayNode for another message invalidates the
-    // cache automatically; no strong reference to the item is kept.
+    // Per-node cache for msgId / peerKey. The entry keeps a WEAK reference to
+    // the node's `item`, so reusing an ASDisplayNode for another message
+    // invalidates the cache automatically and a freed item address can never
+    // alias a new object (ObjectIdentifier reuse). No strong reference is kept.
     private final class MxNodeCacheEntry: NSObject {
-        let identity: ObjectIdentifier
+        weak var item: AnyObject?
         let value: NSNumber
-        init(identity: ObjectIdentifier, value: NSNumber) {
-            self.identity = identity
+        init(item: AnyObject, value: NSNumber) {
+            self.item = item
             self.value = value
         }
     }
@@ -3516,26 +3517,26 @@ class TLParser: NSObject {
     private static let msgIdNodeCacheKey = NSObject()
     private static let peerKeyNodeCacheKey = NSObject()
 
-    private static func referenceIdentity(_ value: Any) -> ObjectIdentifier? {
+    private static func referenceObject(_ value: Any) -> AnyObject? {
         let unwrapped = unwrapOptional(value)
         guard Mirror(reflecting: unwrapped).displayStyle == .class else { return nil }
-        return ObjectIdentifier(unwrapped as AnyObject)
+        return unwrapped as AnyObject
     }
 
     private static func nodeCacheKeyPointer(_ key: NSObject) -> UnsafeRawPointer {
         return UnsafeRawPointer(Unmanaged.passUnretained(key).toOpaque())
     }
 
-    private static func cachedNodeNumber(_ node: Any, key: NSObject, identity: ObjectIdentifier) -> NSNumber? {
+    private static func cachedNodeNumber(_ node: Any, key: NSObject, item: AnyObject) -> NSNumber? {
         let obj = node as AnyObject
         guard let entry = objc_getAssociatedObject(obj, nodeCacheKeyPointer(key)) as? MxNodeCacheEntry,
-              entry.identity == identity else { return nil }
+              entry.item === item else { return nil }
         return entry.value
     }
 
-    private static func storeNodeNumber(_ node: Any, key: NSObject, identity: ObjectIdentifier, value: NSNumber) {
+    private static func storeNodeNumber(_ node: Any, key: NSObject, item: AnyObject, value: NSNumber) {
         let obj = node as AnyObject
-        let entry = MxNodeCacheEntry(identity: identity, value: value)
+        let entry = MxNodeCacheEntry(item: item, value: value)
         objc_setAssociatedObject(obj, nodeCacheKeyPointer(key), entry, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
@@ -3544,15 +3545,15 @@ class TLParser: NSObject {
         var foundItem: Any?
         while let mirror = currentMirror {
             for child in mirror.children where child.label == "item" {
-                let identity = referenceIdentity(child.value)
-                if let identity = identity,
-                   let cached = cachedNodeNumber(node, key: peerKeyNodeCacheKey, identity: identity) {
+                let itemRef = referenceObject(child.value)
+                if let itemRef = itemRef,
+                   let cached = cachedNodeNumber(node, key: peerKeyNodeCacheKey, item: itemRef) {
                     return cached
                 }
                 if let key = peerKey(fromItem: child.value) {
                     let value = NSNumber(value: key)
-                    if let identity = identity {
-                        storeNodeNumber(node, key: peerKeyNodeCacheKey, identity: identity, value: value)
+                    if let itemRef = itemRef {
+                        storeNodeNumber(node, key: peerKeyNodeCacheKey, item: itemRef, value: value)
                     }
                     reportPeerKey(key)
                     return value
@@ -3627,14 +3628,14 @@ class TLParser: NSObject {
         while let mirror = currentMirror {
             for child in mirror.children {
                 if child.label == "item" {
-                    let identity = referenceIdentity(child.value)
-                    if let identity = identity,
-                       let cached = cachedNodeNumber(node, key: msgIdNodeCacheKey, identity: identity) {
+                    let itemRef = referenceObject(child.value)
+                    if let itemRef = itemRef,
+                       let cached = cachedNodeNumber(node, key: msgIdNodeCacheKey, item: itemRef) {
                         return cached
                     }
                     if let id = getMessageId(from: child.value) {
-                        if let identity = identity {
-                            storeNodeNumber(node, key: msgIdNodeCacheKey, identity: identity, value: id)
+                        if let itemRef = itemRef {
+                            storeNodeNumber(node, key: msgIdNodeCacheKey, item: itemRef, value: id)
                         }
                         return id
                     }
