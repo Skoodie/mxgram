@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.73",
-      "versionDate": "2026-12-31T02:36:06+01:00",
-      "versionDescription": "MxGram mx69 (test33, коммит add4a71) — Счётчики запросов невидимки, прочтения, сторис, медиа и скриншотов. В режиме «До смахивания» добавлены крестик и свайп вниз.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test33/Swiftgram-13.5.1-Mx-test33.ipa",
-      "size": 95322005,
+      "version": "13.5.1.74",
+      "versionDate": "2026-12-31T11:57:27+01:00",
+      "versionDescription": "MxGram mx69 (test34, коммит d79e8e0) — щит в чатах и каналах, причины отключения защиты, проверка совместимости за выбранный период, авторы в группах и переход к видимым сообщениям из журнала.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test34/Swiftgram-13.5.1-Mx-test34.ipa",
+      "size": 95332542,
       "versions": [
+        {
+          "version": "13.5.1.74",
+          "date": "2026-12-31T11:57:27+01:00",
+          "localizedDescription": "MxGram mx69 (test34, коммит d79e8e0) — щит в чатах и каналах, причины отключения защиты, проверка совместимости за выбранный период, авторы в группах и переход к видимым сообщениям из журнала.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test34/Swiftgram-13.5.1-Mx-test34.ipa",
+          "size": 95332542
+        },
         {
           "version": "13.5.1.73",
           "date": "2026-12-31T02:36:06+01:00",
