@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.75",
-      "versionDate": "2026-12-31T12:24:08+01:00",
-      "versionDescription": "MxGram mx69 (test35, коммит 35ea9ef) — категории «Личные», «Группы», «Каналы» с поиском, выбор функций до добавления правила и перенос щита и корзины под закреплённое сообщение.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test35/Swiftgram-13.5.1-Mx-test35.ipa",
-      "size": 95317114,
+      "version": "13.5.1.76",
+      "versionDate": "2026-12-31T13:24:00+01:00",
+      "versionDescription": "MxGram mx70 (test36, коммит 5650b46) — аватары аккаунтов и опциональные миниатюры удалённых фото в журнале, исправлена ошибка компиляции UIColor.tertiarySystemFillColor и сохранение photoPreview при обновлении pending-записи.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx70-test36/Swiftgram-13.5.1-Mx-test36.ipa",
+      "size": 95365758,
       "versions": [
+        {
+          "version": "13.5.1.76",
+          "date": "2026-12-31T13:24:00+01:00",
+          "localizedDescription": "MxGram mx70 (test36, коммит 5650b46) — аватары аккаунтов и опциональные миниатюры удалённых фото в журнале, исправлена ошибка компиляции UIColor.tertiarySystemFillColor и сохранение photoPreview при обновлении pending-записи.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx70-test36/Swiftgram-13.5.1-Mx-test36.ipa",
+          "size": 95365758
+        },
         {
           "version": "13.5.1.75",
           "date": "2026-12-31T12:24:08+01:00",
