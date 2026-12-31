@@ -94,6 +94,7 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
   if (peerId == 0)
     return;
 
+  NSUInteger count = 0;
   @synchronized(sLock) {
     loadIfNeeded();
 
@@ -116,11 +117,14 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
     }
 
     persist();
+    count = sEntries.count;
   }
-  MX_LOG(MxLogLevelInfo, MxLogCatGhost, "Ghost exception updated", NULL, NULL, -1.0, (int64_t)sEntries.count, NULL);
+  MX_LOG(MxLogLevelInfo, MxLogCatGhost, "Ghost exception updated", NULL, NULL, -1.0, (int64_t)count, NULL);
 }
 
 + (void)removePeerId:(int64_t)peerId {
+  NSUInteger count = 0;
+  BOOL removed = NO;
   @synchronized(sLock) {
     loadIfNeeded();
     NSUInteger index = indexOfPeerId(peerId);
@@ -128,8 +132,12 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
       return;
     [sEntries removeObjectAtIndex:index];
     persist();
+    count = sEntries.count;
+    removed = YES;
   }
-  MX_LOG(MxLogLevelInfo, MxLogCatGhost, "Ghost exception removed", NULL, NULL, -1.0, (int64_t)sEntries.count, NULL);
+  if (removed) {
+    MX_LOG(MxLogLevelInfo, MxLogCatGhost, "Ghost exception removed", NULL, NULL, -1.0, (int64_t)count, NULL);
+  }
 }
 
 + (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId {

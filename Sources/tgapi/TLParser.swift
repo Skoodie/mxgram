@@ -1777,7 +1777,7 @@ class TLParser: NSObject {
             let count = _deletedIds.count
             deletedIdsLock.unlock()
             mxLog(logInfo, catAntiDelete, "Deleted ids loaded", count: Int64(count))
-            diag("anti-revoke loaded \(count) deleted ids")
+            if diagEnabled { diag("anti-revoke loaded \(count) deleted ids") }
         }
         loadEditHistory()
         installApiLogger()
@@ -2955,7 +2955,7 @@ class TLParser: NSObject {
                 _editOrder.append(editKey)
             }
             mxLog(logInfo, catAntiEdit, "Edit history migrated", count: Int64(_editOrder.count))
-            diag("anti-edit migrated \(_editOrder.count) entries from 1.4.3, dropped \(dropped) without a peer")
+            if diagEnabled { diag("anti-edit migrated \(_editOrder.count) entries from 1.4.3, dropped \(dropped) without a peer") }
         }
     }
 
@@ -3275,7 +3275,7 @@ class TLParser: NSObject {
             mxLog(logDebug, catAntiEdit, "Edit skipped by chat policy", reason: "short_form_original")
             return
         }
-        diag("anti-edit RECORD id=\(id) peer=\(peer) \(text.count) chars")
+        if diagEnabled { diag("anti-edit RECORD id=\(id) peer=\(peer) \(text.count) chars") }
         recordOriginalText(text, forId: id, peer: peer, accountId: acc)
     }
 
@@ -5077,12 +5077,11 @@ class TLParser: NSObject {
         switch chat {
         case let .channel(data):
             var newFlags = data.flags
-            var newFlags2 = data.flags2
+            let newFlags2 = data.flags2
             if stripForwards {
                 // Bit 16 is standard, bit 27 is used in neutralizedPayload, bit 5 is restricted
                 let mask: Int32 = ~( (1 << 16) | (1 << 27) | (1 << 5) )
                 newFlags &= mask
-                newFlags2 &= mask
             }
             let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 9)) != 0 || data.restrictionReason != nil)
             if shouldClearRestriction {
@@ -5153,7 +5152,7 @@ class TLParser: NSObject {
             // Bit 10 is noforwards in some versions, clearing multiple bits for safety
             let mask: Int32 = ~( (1 << 10) | (1 << 27) | (1 << 16) | (1 << 26) )
             let newFlags = data.flags & mask
-            var newFlags2 = data.flags2 & mask
+            let newFlags2 = data.flags2 & mask
             
             if newFlags == data.flags && newFlags2 == data.flags2 {
                 return (chatFull, false)
@@ -5297,14 +5296,13 @@ class TLParser: NSObject {
         }
 
         var newFlags = shouldStripFlags ? (data.flags & ~(1 << 25) & ~(1 << 5)) : data.flags
-        var newFlags2 = data.flags2
+        let newFlags2 = data.flags2
         
         // Strip noforwards if requested
         if stripForwards {
             // Bit 14 is standard, bit 26 is used in neutralizePayload
             let mask: Int32 = ~( (1 << 14) | (1 << 26) )
             newFlags &= mask
-            newFlags2 &= mask
         }
 
         let shouldClearRestriction = stripBlocked && ((Int(newFlags) & Int(1 << 22)) != 0 || data.restrictionReason != nil)
@@ -5494,7 +5492,7 @@ class TLParser: NSObject {
                     object: nil, userInfo: ["ids": saved])
             }
         }
-        diag("anti-revoke: neutralised \(live.count) deletion(s) in the parsed path")
+        if diagEnabled { diag("anti-revoke: neutralised \(live.count) deletion(s) in the parsed path") }
         return kept
     }
 

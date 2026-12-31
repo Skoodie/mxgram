@@ -135,6 +135,34 @@
 - Компиляция: **не выполнена** (`BILLING_NOT_ENABLED`).
 - Откат: `git revert <commit Stage 7>`.
 
+## Stage 8 — UI и UI-хуки (выполнено; сборка недоступна)
+
+- **8a (P1-8):** `mxNodeFlagsForClass` — atomic last-class cache (`sMxLastNodeClass`/`sMxLastNodeFlags`) перед `os_unfair_lock`/`CFDictionary`.
+- **8b (P1-9):** `mxUpdateChatDeletedPill` — кэш `(account, peer, enabled, count)` в associated object контроллера; `viewDidLayoutSubviews` (`refresh == NO`) не читает журнал при неизменном состоянии; кэш обновляется на всех путях и при `refresh == YES`.
+- **8c (P1-16):** `activeMessageNodesById` (`NSMapTable strongToWeakObjectsMapTable`) — индекс `msgId → weak node`; `handleMessagesChanged` для удалений берёт только нужные узлы (полный обход оставлен для `becomeActive`).
+- **8d (P1-12):** `loadPersistedIds` прогревает `_peerNames`/`peerAvatars` на `peerNameQueue` (не на main).
+- **8g (P1-14):** `ChatControllerImpl`: `mxEnsureChatObservers`/`mxRemoveChatObservers` (идемпотентно), подписка в `viewDidLoad`/`viewWillAppear`, отписка в `viewWillDisappear`/`dealloc`.
+- Не реализованы в этой итерации: 8e (асинхронный thumbnail), 8f (ленивый журнал/кэш дат), 8h (`INPreferences`) — требуют сборки/проверки на устройстве и отдельного решения по поведению Siri.
+- Коммит `ec6f6b8`; тест `tests/test_optimization_stage8_ui.py`; общий прогон `Ran 251 tests — OK (skipped=1)`.
+- Компиляция: **не выполнена** (`BILLING_NOT_ENABLED`).
+
+## Stage 9 — дополнительные P2-исправления (выполнено; сборка недоступна)
+
+- **9a (P2-1):** добавлен хук `NSNotificationCenter postNotificationName:object:` (2-аргументный) для anti-screenshot.
+- **9b (P2-2):** `ASControlNode sendActionsForControlEvents:withEvent:` — `sMxConfirmCalls` проверяется до чтения `accessibilityLabel`.
+- **9c (P2-3):** `_mxGestureAttached` → `atomic_bool sMxGestureAttached`; чтение/запись атомарные.
+- **9d (P2-4):** `MxDownloadBoost +install` — скан классов на глобальной очереди, swizzle/наблюдатель на main.
+- **9f (P2-6):** `mxContextForService` кэширует `Ivar` (dispatch_once), вычисляется лениво только для нужных function ID в `addRequest:`.
+- **9l (P2-12):** маска `flags` больше не применяется к `flags2` (в `stripNoForwards` и `stripTTLMessage`).
+- **9m (P2-13):** интерполяция строк в `diag(...)` на горячем пути обёрнута в `if diagEnabled`.
+- **9o (P2-15, частично):** `GhostExceptions.m` — `sEntries.count` для лога читается под локом; `sharedContext`/`warnedUnresolvedOwnId` не менялись (низкий риск, отложено).
+- **9p (P2-16):** `Mx.m fetchAnnouncement` — кэш ответа на 1 час в памяти.
+- Не реализованы: 9e, 9g (уже покрыты Stage 7/гейтинг), 9h, 9i, 9j, 9k (спойлеры — согласование), 9n (мёртвый код — согласование), 9q/9r (продуктовые решения).
+- Изменены `Hooks.xm`, `UIHooks.xm`, `TLParser.swift`, `MxDownloadBoost.m`, `GhostExceptions.m`, `Mx.m`; добавлен тест `tests/test_optimization_stage9_p2.py`.
+- Тесты: `Ran 251 tests in 0.668s — OK (skipped=1)`.
+- Компиляция: **не выполнена** (`BILLING_NOT_ENABLED`).
+- Откат: `git revert <commit Stage 8>` / `<commit Stage 9>`.
+
 ## Непроведённые проверки (накопленно)
 
 - Компиляция Swift/ObjC (Theos/Codemagic) — не выполнялась (нет тулчейна на Windows).

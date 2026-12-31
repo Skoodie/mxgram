@@ -1732,6 +1732,13 @@ static uint64_t mxCheckAccountVersion;
 #pragma mark - Mx Announcements
 
 - (void)fetchAnnouncement {
+  static NSArray *sCachedAnnouncements = nil;
+  static NSDate *sCachedAt = nil;
+  if (sCachedAnnouncements && sCachedAt && -[sCachedAt timeIntervalSinceNow] < 3600.0) {
+    self.announcementsData = sCachedAnnouncements;
+    [self rebuildAnnouncementCards];
+    return;
+  }
   NSURL *url = [NSURL URLWithString:kMxAnnouncementsURL];
   NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
   req.timeoutInterval = 10;
@@ -1760,6 +1767,8 @@ static uint64_t mxCheckAccountVersion;
             } else {
               strongSelf.announcementsData = @[];
             }
+            sCachedAnnouncements = strongSelf.announcementsData;
+            sCachedAt = [NSDate date];
             [strongSelf rebuildAnnouncementCards];
           });
         }] resume];

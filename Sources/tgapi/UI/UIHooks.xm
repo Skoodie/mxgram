@@ -359,7 +359,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 // anywhere in the tree. objc_getClass returned nil for both, so %init simply
 // skipped them.
 
-static BOOL _mxGestureAttached = NO;
+static atomic_bool sMxGestureAttached = false;
 
 // Helper target object for late-attached gestures
 @interface MxGestureTarget : NSObject
@@ -379,7 +379,7 @@ static void tryAttachMxGesture(void);
 %hook TGLocalization
 - (id)get:(id)key {
     TGLocalizationShared = self;
-    if (!_mxGestureAttached) {
+    if (!atomic_load(&sMxGestureAttached)) {
         dispatch_async(dispatch_get_main_queue(), ^{
             tryAttachMxGesture();
         });
@@ -392,7 +392,7 @@ static void tryAttachMxGesture(void);
     if (instance) {
         TGLocalizationShared = instance;
         // Settings may already be rendered — try to attach gesture now
-        if (!_mxGestureAttached) {
+        if (!atomic_load(&sMxGestureAttached)) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 tryAttachMxGesture();
             });
@@ -421,7 +421,7 @@ static void tryAttachMxGestureInView(UIView *view) {
                         initWithTarget:_mxGestureTarget action:@selector(handleLongPress:)];
                     gr.cancelsTouchesInView = YES;
                     [parent addGestureRecognizer:gr];
-                    _mxGestureAttached = YES;
+                    atomic_store(&sMxGestureAttached, true);
                     MX_LOG_DEBUG(MxLogCatUI, "Settings gesture late-attached");
                 }
             }
@@ -430,7 +430,7 @@ static void tryAttachMxGestureInView(UIView *view) {
     }
     for (UIView *sub in view.subviews) {
         tryAttachMxGestureInView(sub);
-        if (_mxGestureAttached) return;
+        if (atomic_load(&sMxGestureAttached)) return;
     }
 }
 
@@ -452,7 +452,7 @@ static UIWindow *mxActiveKeyWindow(void) {
 }
 
 static void tryAttachMxGesture(void) {
-    if (_mxGestureAttached) return;
+    if (atomic_load(&sMxGestureAttached)) return;
     UIWindow *window = mxActiveKeyWindow();
     if (window) tryAttachMxGestureInView(window);
 }
@@ -3616,9 +3616,9 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
 
 %hook ASControlNode
 - (void)sendActionsForControlEvents:(NSUInteger)controlEvents withEvent:(UIEvent *)event {
-    if (controlEvents == (1 << 4)) { // ASControlNodeEventTouchUpInside
+    if (controlEvents == (1 << 4) && atomic_load(&sMxConfirmCalls)) { // ASControlNodeEventTouchUpInside
         NSString *label = [(id)self accessibilityLabel];
-        if (label && label.length > 0 && atomic_load(&sMxConfirmCalls)) {
+        if (label && label.length > 0) {
             static NSSet *callLabels = nil;
             static NSSet *videoLabels = nil;
             static dispatch_once_t labelsOnce;

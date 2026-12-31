@@ -64,75 +64,74 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
 @implementation MxDownloadBoost
 
 + (void)install {
-    // Scan all ObjC classes for FetchingState (private nested class in TelegramCore)
-    int classCount = objc_getClassList(NULL, 0);
-    if (classCount <= 0) return;
+    // Class scan runs off the main thread; only the swizzle itself is applied on main.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        int classCount = objc_getClassList(NULL, 0);
+        if (classCount <= 0) return;
 
-    Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * classCount);
-    if (!classes) return;
-    classCount = objc_getClassList(classes, classCount);
+        Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * classCount);
+        if (!classes) return;
+        classCount = objc_getClassList(classes, classCount);
 
-    Class target = nil;
-    for (int i = 0; i < classCount; i++) {
-        const char *name = class_getName(classes[i]);
-        if (!name) continue;
-        // Looking for something like _TtCCC12TelegramCore9FetchImpl12FetchingState
-        // or _TtCC12TelegramCore9FetchImpl12FetchingState
-        if (strstr(name, "TelegramCore") &&
-            strstr(name, "FetchImpl") &&
-            strstr(name, "FetchingState")) {
-            target = classes[i];
-            MX_LOG_DEBUG(MxLogCatDownload, "FetchingState class found");
-            break;
-        }
-    }
-    free(classes);
-
-    if (!target) {
-        MxDebugLogSetModuleStatus("DownloadBoost", NO, "FetchingState missing");
-        MX_LOG_WARN(MxLogCatDownload, "Download boost unavailable", "class_missing");
-        return;
-    }
-
-    // Find the init method — it has 8 parameters after self/cmd
-    // Selector: initWithFetchLocation:partSize:minPartSize:maxPartSize:partAlignment:partDivision:maxPendingParts:decryptionState:
-    SEL initSel = @selector(initWithFetchLocation:partSize:minPartSize:maxPartSize:partAlignment:partDivision:maxPendingParts:decryptionState:);
-    Method m = class_getInstanceMethod(target, initSel);
-    if (!m) {
-        // Try finding any init method with the right number of args
-        unsigned int methodCount = 0;
-        Method *methods = class_copyMethodList(target, &methodCount);
-        for (unsigned int j = 0; j < methodCount; j++) {
-            if (method_getNumberOfArguments(methods[j]) == 10) { // self + cmd + 8 params
-                m = methods[j];
-                MX_LOG_DEBUG(MxLogCatDownload, "FetchingState init matched by arity");
+        Class target = nil;
+        for (int i = 0; i < classCount; i++) {
+            const char *name = class_getName(classes[i]);
+            if (!name) continue;
+            if (strstr(name, "TelegramCore") &&
+                strstr(name, "FetchImpl") &&
+                strstr(name, "FetchingState")) {
+                target = classes[i];
+                MX_LOG_DEBUG(MxLogCatDownload, "FetchingState class found");
                 break;
             }
         }
-        free(methods);
-    }
+        free(classes);
 
-    if (!m) {
-        MxDebugLogSetModuleStatus("DownloadBoost", NO, "init selector missing");
-        MX_LOG_WARN(MxLogCatDownload, "Download boost unavailable", "selector_missing");
-        return;
-    }
+        if (!target) {
+            MxDebugLogSetModuleStatus("DownloadBoost", NO, "FetchingState missing");
+            MX_LOG_WARN(MxLogCatDownload, "Download boost unavailable", "class_missing");
+            return;
+        }
 
-    mxRefreshDownloadBoostPref();
-    static dispatch_once_t obsOnce;
-    dispatch_once(&obsOnce, ^{
-        [[NSNotificationCenter defaultCenter]
-            addObserverForName:NSUserDefaultsDidChangeNotification
-                        object:nil
-                         queue:nil
-                    usingBlock:^(NSNotification *note) {
-                        mxRefreshDownloadBoostPref();
-                    }];
+        SEL initSel = @selector(initWithFetchLocation:partSize:minPartSize:maxPartSize:partAlignment:partDivision:maxPendingParts:decryptionState:);
+        Method m = class_getInstanceMethod(target, initSel);
+        if (!m) {
+            unsigned int methodCount = 0;
+            Method *methods = class_copyMethodList(target, &methodCount);
+            for (unsigned int j = 0; j < methodCount; j++) {
+                if (method_getNumberOfArguments(methods[j]) == 10) {
+                    m = methods[j];
+                    MX_LOG_DEBUG(MxLogCatDownload, "FetchingState init matched by arity");
+                    break;
+                }
+            }
+            free(methods);
+        }
+
+        if (!m) {
+            MxDebugLogSetModuleStatus("DownloadBoost", NO, "init selector missing");
+            MX_LOG_WARN(MxLogCatDownload, "Download boost unavailable", "selector_missing");
+            return;
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            mxRefreshDownloadBoostPref();
+            static dispatch_once_t obsOnce;
+            dispatch_once(&obsOnce, ^{
+                [[NSNotificationCenter defaultCenter]
+                    addObserverForName:NSUserDefaultsDidChangeNotification
+                                object:nil
+                                 queue:nil
+                            usingBlock:^(NSNotification *note) {
+                                mxRefreshDownloadBoostPref();
+                            }];
+            });
+            originalFetchingStateInit = (FetchingStateInitIMP)method_getImplementation(m);
+            method_setImplementation(m, (IMP)boostedFetchingStateInit);
+            MxDebugLogSetModuleStatus("DownloadBoost", YES, "installed");
+            MX_LOG_INFO(MxLogCatDownload, "Download boost installed");
+        });
     });
-    originalFetchingStateInit = (FetchingStateInitIMP)method_getImplementation(m);
-    method_setImplementation(m, (IMP)boostedFetchingStateInit);
-    MxDebugLogSetModuleStatus("DownloadBoost", YES, "installed");
-    MX_LOG_INFO(MxLogCatDownload, "Download boost installed");
 }
 
 @end

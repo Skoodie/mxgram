@@ -356,9 +356,14 @@ static inline BOOL mxNeedsResponsePatching(void) {
 
 static id mxContextForService(id service) {
   if (!service) return nil;
-  Ivar ivar = class_getInstanceVariable([service class], "_context");
-  if (!ivar) return nil;
-  return object_getIvar(service, ivar);
+  static Ivar ctxIvar = NULL;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    ctxIvar = class_getInstanceVariable([service class], "_context");
+  });
+  if (!ctxIvar) ctxIvar = class_getInstanceVariable([service class], "_context");
+  if (!ctxIvar) return nil;
+  return object_getIvar(service, ctxIvar);
 }
 
         // Manager which handles requests
@@ -370,15 +375,14 @@ static id mxContextForService(id service) {
     [request.payload getBytes:&fid length:4];
     mxRecordFunctionID(fid);
     if (!request.functionID) request.functionID = @(fid);
-    id accountCtx = mxContextForService(self);
     switch (fid) {
     case kMessagesSendMessage:
     case kMessagesSendMedia:
     case kMessagesSendMultiMedia:
-      mxWrapReplyRequest(request, accountCtx, self);
+      mxWrapReplyRequest(request, mxContextForService(self), self);
       break;
     case kMessagesReadHistory:
-      handleMessageReadReceipt(request, request.payload, accountCtx, self);
+      handleMessageReadReceipt(request, request.payload, mxContextForService(self), self);
       break;
     case kChannelsReadHistory:
     case kMessagesReadDiscussion:
@@ -459,6 +463,16 @@ static id mxContextForService(id service) {
 %end
 
 %hook NSNotificationCenter
+
+- (void)postNotificationName:(NSNotificationName)aName
+                      object:(id)anObject {
+  if (atomic_load(&sMxDisableScreenshot) &&
+      [aName isEqualToString:UIApplicationUserDidTakeScreenshotNotification]) {
+    atomic_fetch_add(&sScreenshotNotifications, 1);
+    return;
+  }
+  %orig;
+}
 
 - (void)postNotificationName:(NSNotificationName)aName
                       object:(id)anObject
