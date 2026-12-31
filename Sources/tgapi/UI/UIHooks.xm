@@ -1224,6 +1224,26 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
     return nil;
 }
 
+// Only the banner receives touches. Keep the Swiftgram window key for the keyboard.
+@interface MxBannerWindow : UIWindow
+@property(nonatomic, weak) UIView *banner;
+@end
+
+@implementation MxBannerWindow
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *banner = self.banner;
+    return banner && [banner pointInside:[banner convertPoint:point fromView:self] withEvent:event];
+}
+@end
+
+static MxBannerWindow *mxBannerWindow;
+static NSUInteger mxInfoButtons;
+NSUInteger mxProfileButtonsAttached(void) { return mxInfoButtons; }
+static NSUInteger mxShownCount;
+static NSUInteger mxDismissedCount;
+NSUInteger mxBannersShown(void) { return mxShownCount; }
+NSUInteger mxBannersDismissedManually(void) { return mxDismissedCount; }
+
 @interface MxDeleteBannerView : UIVisualEffectView <UIGestureRecognizerDelegate>
 @property(nonatomic, assign) int64_t peerId;
 @property(nonatomic, copy) NSString *username;
@@ -1277,11 +1297,11 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
     CGPoint vel = [pan velocityInView:self.superview];
     if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
         CGFloat dx = tr.x * 0.85;
-        CGFloat dy = tr.y < 0 ? tr.y : (tr.y * 0.25);
+        CGFloat dy = tr.y < 0 ? tr.y : (tr.y * 0.65);
         self.transform = CGAffineTransformMakeTranslation(dx, dy);
     } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
         BOOL shouldDismiss = pan.state == UIGestureRecognizerStateEnded &&
-            (tr.y < -20.0 || vel.y < -230.0 || fabs(tr.x) > 36.0 || fabs(vel.x) > 300.0);
+            (fabs(tr.y) > 16.0 || fabs(vel.y) > 200.0 || fabs(tr.x) > 18.0 || fabs(vel.x) > 220.0);
         if (shouldDismiss) {
             [self mxDismissWithReason:@"swipe"];
         } else {
@@ -1299,7 +1319,15 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
     self.isDismissing = YES;
     self.userInteractionEnabled = NO;
     void (^removeBanner)(void) = ^{
+        if (mxBannerWindow.banner == self) {
+            mxBannerWindow.hidden = YES;
+            mxBannerWindow = nil;
+        }
         [self removeFromSuperview];
+        if ([reason isEqualToString:@"tap"] || [reason isEqualToString:@"swipe"] ||
+            [reason isEqualToString:@"close_button"] || [reason isEqualToString:@"accessibility"]) {
+            mxDismissedCount++;
+        }
         if (self.testOperation.length && MxTestRecorderIsActive()) {
             MxTestRecorderRecordEvent("banner_dismissed", "confirmed", self.testOperation.UTF8String,
                                       @{@"reason": reason});
@@ -1374,6 +1402,8 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         });
     }
 
+    mxBannerWindow.hidden = YES;
+    mxBannerWindow = nil;
     UIView *old = [window viewWithTag:998877];
     if (old) [old removeFromSuperview];
 
@@ -1416,7 +1446,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     bodyLbl.text = text;
     bodyLbl.font = [UIFont systemFontOfSize:13.0];
     bodyLbl.numberOfLines = 2;
-    BOOL showCloseBtn = !useIsland && duration <= 0.0;
+    BOOL showCloseBtn = duration <= 0.0;
     CGFloat rightPad = showCloseBtn ? 54.0 : 16.0;
     CGFloat textMaxW = maxW - 56.0 - rightPad;
 
@@ -1491,7 +1521,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
         UIImageSymbolConfiguration *xCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightBold];
         [closeBtn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:xCfg] forState:UIControlStateNormal];
-        closeBtn.tintColor = useIsland ? [UIColor colorWithWhite:0.75 alpha:1.0] : [UIColor secondaryLabelColor];
+        closeBtn.tintColor = UIColor.secondaryLabelColor;
         closeBtn.frame = CGRectMake(maxW - 48.0, (bannerH - 44.0) * 0.5, 44.0, 44.0);
         closeBtn.accessibilityLabel = MxHookTxt(@"Закрыть баннер", @"Dismiss banner");
         UIView *circle = [[UIView alloc] initWithFrame:CGRectMake(9, 9, 26, 26)];
@@ -1517,8 +1547,21 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
 
     [tap requireGestureRecognizerToFail:pan];
 
+    if (showCloseBtn && window.windowScene) {
+        MxBannerWindow *overlay = [[MxBannerWindow alloc] initWithWindowScene:window.windowScene];
+        overlay.frame = window.frame;
+        overlay.windowLevel = window.windowLevel + 1;
+        overlay.backgroundColor = UIColor.clearColor;
+        overlay.rootViewController = [[UIViewController alloc] init];
+        overlay.rootViewController.view.backgroundColor = UIColor.clearColor;
+        overlay.banner = banner;
+        mxBannerWindow = overlay;
+        window = overlay;
+        overlay.hidden = NO;
+    }
     [window addSubview:banner];
     if (banner.superview == window) {
+        mxShownCount++;
         MX_LOG_DEBUG(MxLogCatUI, "BannerAttached");
         MX_LOG_DEBUG(MxLogCatUI, "BannerDisplayed");
         MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
@@ -1532,6 +1575,10 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
             });
         }
     } else {
+        if (mxBannerWindow.banner == banner) {
+            mxBannerWindow.hidden = YES;
+            mxBannerWindow = nil;
+        }
         MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
         if (testOpId) {
             MxTestRecorderRecordEvent("banner_attached", "error", testOpId.UTF8String, @{
@@ -2389,6 +2436,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                             action:@selector(handleTap:)
                   forControlEvents:UIControlEventTouchUpInside];
                 [container addSubview:infoBtn];
+                if (infoBtn.superview == container) mxInfoButtons++;
             }
             applyGlassPill(infoBtn);
             if (infoBtn.imageView) [infoBtn bringSubviewToFront:infoBtn.imageView];
@@ -2569,6 +2617,10 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     return instance;
 }
 - (void)mxAccountSwitched:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        mxBannerWindow.hidden = YES;
+        mxBannerWindow = nil;
+    });
     if ([note.userInfo[@"invalidated"] boolValue] ||
         [self.pendingBanner[@"accountId"] longLongValue] != [TLParser confirmedActiveAccountId])
         self.pendingBanner = nil;

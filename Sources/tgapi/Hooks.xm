@@ -7,6 +7,48 @@ static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
 static atomic_int_fast64_t sMxVoiceBlockedCount = 0;
 static atomic_int_fast64_t sMxParsedRespCount = 0;
+static atomic_ulong sScreenshotNotifications;
+static atomic_ulong sForwardAuthorChanges;
+NSUInteger mxScreenshotNotificationsSuppressed(void) { return atomic_load(&sScreenshotNotifications); }
+NSUInteger mxForwardAuthorChanges(void) { return atomic_load(&sForwardAuthorChanges); }
+
+static atomic_ulong sBlocked[MxRequestFeatureCount];
+static atomic_ulong sForwarded[MxRequestFeatureCount];
+
+MxRequestActivity mxRequestActivity(MxRequestFeature feature) {
+  return (MxRequestActivity){
+    atomic_load_explicit(&sBlocked[feature], memory_order_relaxed),
+    atomic_load_explicit(&sForwarded[feature], memory_order_relaxed)
+  };
+}
+
+static void mxRecordRequestOutcome(MTRequest *request) {
+  MxRequestFeature feature;
+  switch (request.functionID.intValue) {
+    case kAccountUpdateOnlineStatus: {
+      NSData *payload = request.payload;
+      if (payload.length < 8) return;
+      uint32_t offline;
+      [payload getBytes:&offline range:NSMakeRange(payload.length - 4, 4)];
+      if (offline != 0xBC799737) return; // Only offline:false announces online status.
+      feature = MxRequestOnline;
+      break;
+    }
+    case kMessagesReadHistory:
+    case kChannelsReadHistory:
+    case kMessagesReadDiscussion:
+    case kMessagesReadEncryptedHistory: feature = MxRequestRead; break;
+    case kStoriesReadStories: feature = MxRequestStory; break;
+    case kGetSponsoredMessages:
+    case kMessagesGetSponsoredMessages: feature = MxRequestAds; break;
+    case kSendScreenshotNotification: feature = MxRequestScreenshot; break;
+    case kMessagesReadMessageContents:
+    case kChannelsReadMessageContents: feature = MxRequestContents; break;
+    default: return;
+  }
+  atomic_ulong *counter = request.fakeData ? &sBlocked[feature] : &sForwarded[feature];
+  atomic_fetch_add_explicit(counter, 1, memory_order_relaxed);
+}
 
 // Fixed-size ring buffer so recording recent function IDs allocates zero objects
 // on the network hot path. Formatted to NSString only when the Mx menu reads it.
@@ -152,6 +194,7 @@ static inline BOOL mxNeedsResponsePatching(void) {
     NSMutableData *mut = [payload mutableCopy];
     int32_t flags = 0;
     [mut getBytes:&flags range:NSMakeRange(4, 4)];
+    if (!(flags & (1 << 11))) atomic_fetch_add(&sForwardAuthorChanges, 1);
     flags |= (1 << 11); // drop_author
     [mut replaceBytesInRange:NSMakeRange(4, 4) withBytes:&flags];
     payload = mut;
@@ -331,6 +374,7 @@ static id mxContextForService(id service) {
       break;
     }
   }
+  mxRecordRequestOutcome(request);
   if (request.fakeData) {
     atomic_fetch_add(&sMxOutBlockedCount, 1);
     int32_t fid = request.functionID.intValue;
@@ -396,6 +440,7 @@ static id mxContextForService(id service) {
                     userInfo:(NSDictionary *)aUserInfo {
   if (atomic_load(&sMxDisableScreenshot) &&
       [aName isEqualToString:UIApplicationUserDidTakeScreenshotNotification]) {
+    atomic_fetch_add(&sScreenshotNotifications, 1);
     return;
   }
   %orig;
@@ -404,6 +449,7 @@ static id mxContextForService(id service) {
 - (void)postNotification:(NSNotification *)notification {
   if (atomic_load(&sMxDisableScreenshot) &&
       [notification.name isEqualToString:UIApplicationUserDidTakeScreenshotNotification]) {
+    atomic_fetch_add(&sScreenshotNotifications, 1);
     return;
   }
   %orig;

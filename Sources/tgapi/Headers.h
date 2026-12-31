@@ -12,6 +12,8 @@
 + (NSNumber *)getCurrentUserId;
 + (int64_t)confirmedActiveAccountId;
 + (uint64_t)accountStateVersion;
++ (NSDictionary<NSString *, NSNumber *> *)journalActivityForAccountId:(int64_t)accountId;
++ (NSDictionary<NSString *, NSNumber *> *)parserActivity;
 + (void)invalidateConfirmedActiveAccountWithReason:(NSString *)reason;
 + (NSDictionary<NSString *, NSString *> *)getPeerDisplayInfoFromNode:(id)node;
 + (NSDictionary<NSString *, NSString *> *)cachedPeerInfoForId:(NSNumber *)peerId;
@@ -117,6 +119,24 @@ NSInteger mxNetworkRequestsCount(void);
 NSInteger mxOutgoingFilteredCount(void);
 NSInteger mxVoiceBlockedCount(void);
 NSInteger mxParserResponsesCount(void);
+
+typedef NS_ENUM(NSUInteger, MxRequestFeature) {
+  MxRequestOnline, MxRequestRead, MxRequestStory, MxRequestScreenshot, MxRequestContents,
+  MxRequestAds, MxRequestFeatureCount
+};
+typedef struct {
+  NSUInteger blocked;
+  NSUInteger forwarded;
+} MxRequestActivity;
+MxRequestActivity mxRequestActivity(MxRequestFeature feature);
+NSUInteger mxBannersShown(void);
+NSDictionary<NSString *, NSNumber *> *mxGhostActionCounts(void);
+NSUInteger mxReadExceptionsAllowed(void);
+NSUInteger mxReadOnReplyReplays(void);
+NSUInteger mxScreenshotNotificationsSuppressed(void);
+NSUInteger mxProfileButtonsAttached(void);
+NSUInteger mxForwardAuthorChanges(void);
+NSUInteger mxBannersDismissedManually(void);
 NSString *mxRecentFunctionIDs(void);
 void MxHapticLight(void);
 void MxHapticMedium(void);

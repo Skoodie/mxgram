@@ -209,19 +209,8 @@
 
 @implementation MXGhostPanel
 
-- (void)prepareOptions {
-  self.basic = @[
-    @[kDisableOnlineStatus, MxTxt(@"Скрыть онлайн", @"Hide online status"), @"wifi.slash", UIColor.systemGreenColor],
-    @[kDisableTypingStatus, MxTxt(@"Скрыть набор текста", @"Hide typing"), @"ellipsis.bubble.fill", UIColor.systemBlueColor],
-    @[kDisableMessageReadReceipt, MxTxt(@"Скрыть прочтение", @"Hide read receipts"), @"checkmark.circle.fill", UIColor.systemIndigoColor,
-      MxTxt(@"Не отправлять отметку о прочтении", @"Keep read receipts private")],
-    @[kDisableStoriesReadReceipt, MxTxt(@"Скрыть просмотр историй", @"Hide story views"), @"eye.slash.fill", UIColor.systemPinkColor],
-    @[kReadOnReply, MxTxt(@"Читать при ответе", @"Read on reply"), @"arrowshape.turn.up.left.fill", UIColor.systemTealColor,
-      MxTxt(@"Отметить чат прочитанным после ответа", @"Mark as read when you reply")],
-    @[kKeepVoiceUnplayed, MxTxt(@"Голосовые без отметки", @"Keep voice unplayed"), @"waveform", ({ UIColor *c = UIColor.systemTealColor; if (@available(iOS 15.0, *)) { c = UIColor.systemCyanColor; } c; }),
-      MxTxt(@"Для голосовых и видеокружков", @"Voice and video messages")]
-  ];
-  self.groups = @[
++ (NSArray *)actionGroups {
+  return @[
     @[@0, MxTxt(@"Запись и звонки", @"Recording and calls"), @"headphones", UIColor.systemIndigoColor, @[
       @[kDisableRecordingVoiceStatus, MxTxt(@"Запись голосовых", @"Recording voice messages"), @"mic.fill", UIColor.systemRedColor],
       @[kDisableRecordingVideoStatus, MxTxt(@"Запись видео", @"Recording video"), @"video.fill", UIColor.systemBlueColor],
@@ -242,6 +231,21 @@
       @[kDisableChoosingContactStatus, MxTxt(@"Выбор контакта", @"Choosing a contact"), @"person.crop.circle.fill", UIColor.systemGreenColor],
       @[kDisablePlayingGameStatus, MxTxt(@"Игры", @"Playing games"), @"gamecontroller.fill", UIColor.systemPurpleColor]]]
   ];
+}
+
+- (void)prepareOptions {
+  self.basic = @[
+    @[kDisableOnlineStatus, MxTxt(@"Скрыть онлайн", @"Hide online status"), @"wifi.slash", UIColor.systemGreenColor],
+    @[kDisableTypingStatus, MxTxt(@"Скрыть набор текста", @"Hide typing"), @"ellipsis.bubble.fill", UIColor.systemBlueColor],
+    @[kDisableMessageReadReceipt, MxTxt(@"Скрыть прочтение", @"Hide read receipts"), @"checkmark.circle.fill", UIColor.systemIndigoColor,
+      MxTxt(@"Не отправлять отметку о прочтении", @"Keep read receipts private")],
+    @[kDisableStoriesReadReceipt, MxTxt(@"Скрыть просмотр историй", @"Hide story views"), @"eye.slash.fill", UIColor.systemPinkColor],
+    @[kReadOnReply, MxTxt(@"Читать при ответе", @"Read on reply"), @"arrowshape.turn.up.left.fill", UIColor.systemTealColor,
+      MxTxt(@"Отметить чат прочитанным после ответа", @"Mark as read when you reply")],
+    @[kKeepVoiceUnplayed, MxTxt(@"Голосовые без отметки", @"Keep voice unplayed"), @"waveform", ({ UIColor *c = UIColor.systemTealColor; if (@available(iOS 15.0, *)) { c = UIColor.systemCyanColor; } c; }),
+      MxTxt(@"Для голосовых и видеокружков", @"Voice and video messages")]
+  ];
+  self.groups = [MXGhostPanel actionGroups];
   self.keys = [[Mx ghostSubFeatureKeys] arrayByAddingObjectsFromArray:@[kReadOnReply, kKeepVoiceUnplayed]];
   NSMutableSet *maximum = [NSMutableSet setWithArray:self.keys];
   [maximum removeObject:kReadOnReply]; // Don't send read receipts on reply in Maximum.

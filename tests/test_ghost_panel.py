@@ -8,6 +8,29 @@ panel = (root / "UI/MxGhostPanel.inc").read_text(encoding="utf-8")
 
 
 class GhostPanelTests(unittest.TestCase):
+    def test_action_diagnostics_use_the_same_keys_as_the_panel(self):
+        handler = (root / "FunctionHandler.m").read_text(encoding="utf-8")
+        action_handler = handler.split("void handleSetTyping(", 1)[1].split("@interface MxPendingRead", 1)[0]
+        groups = panel.split("+ (NSArray *)actionGroups {", 1)[1].split("- (void)prepareOptions", 1)[0]
+        keys = set(re.findall(r"@\[(k\w+),", groups)) | {"kDisableTypingStatus"}
+        self.assertEqual(keys, set(re.findall(r"actionKey = (k\w+);", action_handler)))
+        self.assertLess(action_handler.index("request.fakeData = boolTrue()"), action_handler.index("sGhostActions[actionKey]"))
+
+    def test_activity_is_scoped_to_the_actual_request_or_media(self):
+        hooks = (root / "Hooks.xm").read_text(encoding="utf-8")
+        parser = (root / "TLParser.swift").read_text(encoding="utf-8")
+        outcome = hooks.split("static void mxRecordRequestOutcome(", 1)[1].split("// Fixed-size", 1)[0]
+        self.assertIn("offline != 0xBC799737", outcome)
+        self.assertIn("case kStoriesReadStories: feature = MxRequestStory", outcome)
+        self.assertIn("request.fakeData ? &sBlocked[feature] : &sForwarded[feature]", outcome)
+        self.assertIn("mxRecordRequestOutcome(request);", hooks)
+        media = parser.split("private static func stripTTLMedia(", 1)[1].split("default:", 1)[0]
+        for kind in ("photo", "document"):
+            branch = media.split(f'diagTTLMedia("{kind}"', 1)[1].split("return .messageMedia", 1)[0]
+            self.assertLess(branch.index("if data.ttlSeconds != nil"), branch.index(f'recordActivity("{kind}")'))
+        self.assertIn("mxScreenshotNotificationsSuppressed()", host)
+        self.assertIn("mxReadExceptionsAllowed()", host)
+
     def test_exact_key_coverage(self):
         old = host.split("+ (NSArray<NSString *> *)ghostSubFeatureKeys {")[1].split("return keys;")[0]
         expected = set(re.findall(r"\bkDisable\w+", old)) | {"kKeepVoiceUnplayed", "kReadOnReply"}
@@ -15,7 +38,7 @@ class GhostPanelTests(unittest.TestCase):
         actual = re.findall(r"@\[(k\w+),", rows)
         self.assertEqual(len(expected), 21)
         self.assertCountEqual(expected, actual)
-        self.assertEqual(len(re.findall(r"@\[(k\w+),", rows.split("self.groups =")[0])), 6)
+        self.assertEqual(len(re.findall(r"@\[(k\w+),", rows.split("- (void)prepareOptions {")[1])), 6)
 
     def test_read_only_open_and_reset(self):
         self.assertNotIn("setBool:", panel.split("- (void)changed {")[0])
@@ -30,7 +53,7 @@ class GhostPanelTests(unittest.TestCase):
         self.assertIn("mxSyncSettingsToSharedGroup()", panel)
 
     def test_all_nested_and_category_items_have_icons(self):
-        groups_block = panel.split("self.groups = @[")[1].split("self.keys =")[0]
+        groups_block = panel.split("+ (NSArray *)actionGroups {")[1].split("- (void)prepareOptions")[0]
         # 4 category headers with symbol + color
         headers = re.findall(r"@\[@\d+,\s*MxTxt\([^)]+\),\s*@\"([^\"]+)\",\s*UIColor\.", groups_block)
         self.assertEqual(len(headers), 4)

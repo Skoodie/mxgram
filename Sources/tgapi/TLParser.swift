@@ -903,6 +903,7 @@ class TLParser: NSObject {
                 }
             }
             _deletedLogCache.insert(entry, at: 0)
+            journalActivity[ownId, default: (0, 0)].deleted += 1
             if _deletedLogCache.count > 200 { _deletedLogCache = Array(_deletedLogCache.prefix(200)) }
             mxSaveJSON(_deletedLogCache, name: "deleted_log.json")
             inserted = true
@@ -2451,6 +2452,16 @@ class TLParser: NSObject {
         }
     }
 
+    // Accessed only on deletedQueue. These counts survive journal trimming and clearing.
+    private static var journalActivity: [Int64: (deleted: Int, edited: Int)] = [:]
+
+    @objc static func journalActivityForAccountId(_ accountId: Int64) -> [String: NSNumber] {
+        return deletedQueue.sync {
+            let counts = journalActivity[accountId] ?? (deleted: 0, edited: 0)
+            return ["deleted": NSNumber(value: counts.deleted), "edited": NSNumber(value: counts.edited)]
+        }
+    }
+
     private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String, accountId: Int64 = 0) {
         let acc = accountId > 0 ? accountId : currentAccountId()
         guard MxProtectionShouldProtectEdit(acc, peer) else {
@@ -2482,6 +2493,7 @@ class TLParser: NSObject {
         ]
         deletedQueue.async(flags: .barrier) {
             _editedLogCache.insert(entry, at: 0)
+            journalActivity[acc, default: (0, 0)].edited += 1
             if _editedLogCache.count > 200 { _editedLogCache = Array(_editedLogCache.prefix(200)) }
             mxSaveJSON(_editedLogCache, name: "edited_log.json")
             mxLog(logDebug, catAntiEdit, "Edit log updated", count: Int64(_editedLogCache.count))
@@ -4065,6 +4077,7 @@ class TLParser: NSObject {
                                 "detail": detail,
                                 "ts": now
                             ], at: 0)
+                            recordActivity("profiles")
                             changesDirty = true
                         }
                     }
@@ -4251,12 +4264,29 @@ class TLParser: NSObject {
         }
     }
 
+    // Counts describe parser actions, not unique messages or successful playback.
+    private static let activityLock = NSLock()
+    private static var activity: [String: Int] = [:]
+
+    private static func recordActivity(_ key: String) {
+        activityLock.lock()
+        defer { activityLock.unlock() }
+        activity[key, default: 0] += 1
+    }
+
+    @objc static func parserActivity() -> [String: NSNumber] {
+        activityLock.lock()
+        defer { activityLock.unlock() }
+        return activity.mapValues { NSNumber(value: $0) }
+    }
+
     private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32) -> Api.MessageMedia {
         guard UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") else { return media }
         switch media {
         case let .messageMediaPhoto(data):
             diagTTLMedia("photo", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
+                recordActivity("photo")
                 selfDestructingMessageIds.insert(messageId)
             }
             // Clear ttlSeconds (bit 2) and spoiler (bit 3) and media_unread (bit 5) just in case
@@ -4264,6 +4294,7 @@ class TLParser: NSObject {
         case let .messageMediaDocument(data):
             diagTTLMedia("document", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             if data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 {
+                recordActivity("document")
                 selfDestructingMessageIds.insert(messageId)
             }
             // Clear ttlSeconds (bit 2) and spoiler (bit 3) and video stuff
@@ -4300,6 +4331,10 @@ class TLParser: NSObject {
                 return (chat, false)
             }
 
+            if shouldClearRestriction { recordActivity("restricted") }
+            if stripForwards && ((data.flags ^ newFlags) & ((1 << 16) | (1 << 27))) != 0 {
+                recordActivity("forward")
+            }
             return (.channel(Api.Chat.Cons_channel(
                 flags: newFlags,
                 flags2: newFlags2,
@@ -4538,6 +4573,11 @@ class TLParser: NSObject {
         
         let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntities?.count != data.entities?.count) || (newFlags2 != data.flags2) || shouldClearRestriction
         
+        if shouldClearRestriction { recordActivity("restricted") }
+        if stripForwards && ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 {
+            recordActivity("forward")
+        }
+        if shouldStripFlags && data.ttlPeriod != nil { recordActivity("ttlPeriod") }
         return (resultMsg, modified)
     }
 
@@ -4731,6 +4771,7 @@ class TLParser: NSObject {
                 let newFlags = flags | (1 << 0) | (1 << 1)
                 if newFlags != flags {
                     let outBuf = Buffer()
+                    recordActivity("sensitive")
                     outBuf.appendInt32(1474462241)
                     outBuf.appendInt32(newFlags)
                     return outBuf.makeData() as NSData
@@ -4898,6 +4939,8 @@ class TLParser: NSObject {
                     if (newEntities?.count ?? 0) > 0 {
                         newFlags |= (1 << 7)
                     }
+                    if data.ttlPeriod != nil { recordActivity("ttlPeriod") }
+                    if ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 { recordActivity("forward") }
                     newResult = Api.Updates.updateShortMessage(Api.Updates.Cons_updateShortMessage(flags: newFlags, id: data.id, userId: data.userId, message: newMessageText, pts: data.pts, ptsCount: data.ptsCount, date: data.date, fwdFrom: data.fwdFrom, viaBotId: data.viaBotId, replyTo: data.replyTo, entities: newEntities, ttlPeriod: isDestructing ? nil : data.ttlPeriod))
                     modified = true
                 }
@@ -4929,6 +4972,8 @@ class TLParser: NSObject {
                     if (newEntities?.count ?? 0) > 0 {
                         newFlags |= (1 << 7)
                     }
+                    if data.ttlPeriod != nil { recordActivity("ttlPeriod") }
+                    if ((data.flags ^ newFlags) & ((1 << 14) | (1 << 26))) != 0 { recordActivity("forward") }
                     newResult = Api.Updates.updateShortChatMessage(Api.Updates.Cons_updateShortChatMessage(flags: newFlags, id: data.id, fromId: data.fromId, chatId: data.chatId, message: newMessageText, pts: data.pts, ptsCount: data.ptsCount, date: data.date, fwdFrom: data.fwdFrom, viaBotId: data.viaBotId, replyTo: data.replyTo, entities: newEntities, ttlPeriod: isDestructing ? nil : data.ttlPeriod))
                     modified = true
                 }

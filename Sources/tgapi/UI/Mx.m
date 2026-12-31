@@ -3026,26 +3026,88 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
                      okFg);
   };
 
-  NSString *(^journalStatus)(BOOL, NSUInteger) = ^NSString *(BOOL enabled, NSUInteger count) {
-    NSString *status = feat(enabled, networkPointsFound);
-    if (confirmedAcc <= 0) return status;
-    return [NSString stringWithFormat:MxTxt(@"%@\nВ журнале аккаунта: %lu", @"%@\nAccount journal: %lu"), status, (unsigned long)count];
+  // Network events have no reliable account ID. Journal events are account-scoped.
+  NSString *(^requestStatus)(BOOL, BOOL, MxRequestFeature) = ^NSString *(BOOL enabled, BOOL hookOk, MxRequestFeature feature) {
+    MxRequestActivity activity = mxRequestActivity(feature);
+    if (!activity.blocked && !activity.forwarded) {
+      return enabled && hookOk ? MxTxt(@"Включено · запросов пока нет", @"On · no requests yet") : feat(enabled, hookOk);
+    }
+    NSString *setting = enabled ? MxTxt(@"Включено", @"On") : MxTxt(@"Выключено", @"Off");
+    return [NSString stringWithFormat:MxTxt(@"%@\nЗаблокировано: %lu · Передано дальше: %lu",
+                                            @"%@\nBlocked: %lu · Forwarded: %lu"),
+            setting, (unsigned long)activity.blocked, (unsigned long)activity.forwarded];
   };
+  NSDictionary *activity = confirmedAcc > 0 ? [TLParser journalActivityForAccountId:confirmedAcc] : nil;
+  NSString *(^journalStatus)(BOOL, NSUInteger, NSString *) = ^NSString *(BOOL enabled, NSUInteger count, NSString *key) {
+    if (!activity) return feat(enabled, networkPointsFound);
+    NSString *setting = enabled ? MxTxt(@"Включено", @"On") : MxTxt(@"Выключено", @"Off");
+    return [NSString stringWithFormat:MxTxt(@"%@\nВ журнале аккаунта: %lu · Новых за сеанс: %@",
+                                            @"%@\nAccount journal: %lu · New this session: %@"),
+            setting, (unsigned long)count, activity[key]];
+  };
+  BOOL storiesHidden = ghostOn && [d boolForKey:kDisableStoriesReadReceipt];
+  BOOL bannerOn = [d boolForKey:@"MxDeleteBanner"];
+  NSString *bannerStatus = [NSString stringWithFormat:MxTxt(@"%@\nПоказано: %lu · Закрыто вручную: %lu",
+                                                           @"%@\nShown: %lu · Dismissed manually: %lu"),
+      bannerOn ? MxTxt(@"Включено", @"On") : MxTxt(@"Выключено", @"Off"),
+      (unsigned long)mxBannersShown(), (unsigned long)mxBannersDismissedManually()];
+  NSString *scope = MxTxt(@"За сеанс с запуска. Запросы, обработка данных и баннеры — по всем аккаунтам. Журнал — только для текущего. Счётчики показывают действия на устройстве. Повторная обработка учитывается повторно.",
+                          @"Since launch. Requests, processing and banners cover all accounts. Journal counts cover the current account. Counts reflect local actions, including repeated processing.");
+  NSDictionary *parser = [TLParser parserActivity];
+  NSString *(^eventStatus)(BOOL, NSUInteger, NSString *) = ^NSString *(BOOL enabled, NSUInteger count, NSString *label) {
+    NSString *setting = enabled ? MxTxt(@"Включено", @"On") : MxTxt(@"Выключено", @"Off");
+    return [NSString stringWithFormat:@"%@\n%@ · %lu", setting, label, (unsigned long)count];
+  };
+  BOOL mediaOn = [d boolForKey:kAntiSelfDestruct];
+  BOOL readOnReply = [d boolForKey:kReadOnReply];
+  BOOL adsOn = [d boolForKey:kDisableAllAds];
+  NSString *mediaStatus = [NSString stringWithFormat:MxTxt(@"%@\nОбработано с таймером · Фото %lu, документы %lu",
+                                                          @"%@\nTimed media processed · Photos %lu, documents %lu"),
+      mediaOn ? MxTxt(@"Включено", @"On") : MxTxt(@"Выключено", @"Off"),
+      (unsigned long)[parser[@"photo"] unsignedIntegerValue], (unsigned long)[parser[@"document"] unsignedIntegerValue]];
+  NSString *shotStatus = [NSString stringWithFormat:MxTxt(@"%@\nПодавлено уведомлений iOS: %lu", @"%@\nSuppressed iOS notifications: %lu"),
+      requestStatus(antiShotOn, okMTReq, MxRequestScreenshot), (unsigned long)mxScreenshotNotificationsSuppressed()];
+  NSString *readStatus = [NSString stringWithFormat:MxTxt(@"%@\nРазрешено по исключениям: %lu", @"%@\nAllowed by exceptions: %lu"),
+      requestStatus(readReceiptOff, networkPointsFound, MxRequestRead), (unsigned long)mxReadExceptionsAllowed()];
   NSArray *funcRows = @[
-    @{@"icon": featIcon(antiShotOn, okMTReq), @"label": MxTxt(@"Анти-скриншот", @"Anti-Screenshot"), @"value": feat(antiShotOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(readReceiptOff, networkPointsFound), @"label": MxTxt(@"Не читать сообщения", @"Disable Read Receipts"), @"value": feat(readReceiptOff, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(voiceUnplayedOn, networkPointsFound), @"label": MxTxt(@"Голосовые и кружочки", @"Keep Voice Unplayed"), @"value": feat(voiceUnplayedOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(onlineHidden, networkPointsFound), @"label": MxTxt(@"Скрыть онлайн", @"Hide Online"), @"value": feat(onlineHidden, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiRevokeOn, networkPointsFound), @"label": MxTxt(@"Анти-удаление (Anti-Revoke)", @"Save Deleted (Anti-Revoke)"), @"value": journalStatus(antiRevokeOn, deletedCount), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiAutoDelOn, networkPointsFound), @"label": MxTxt(@"Автоудаляемые сообщения", @"Save Auto-Delete"), @"value": feat(antiAutoDelOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(antiEditOn, networkPointsFound), @"label": MxTxt(@"История редактирования", @"Edit History"), @"value": journalStatus(antiEditOn, editedCount), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(sensitiveOn, networkPointsFound), @"label": MxTxt(@"Контент 18+", @"18+ Content"), @"value": feat(sensitiveOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(blockedOn, networkPointsFound), @"label": MxTxt(@"Скрытые App Store чаты", @"Blocked Chats"), @"value": feat(blockedOn, networkPointsFound), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": MxTxt(@"Защищённый контент", @"Protected Content"), @"value": feat(fwdUnlockOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"value": feat(fwdDropAuthorOn, okMTReq), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": MxTxt(@"ID / год / DC (#)", @"ID / Year / DC (#)"), @"value": feat(peerInfoOn, okPeerHdr), @"color": [UIColor secondaryLabelColor]},
-    @{@"icon": featIcon(profLogOn, networkPointsFound), @"label": MxTxt(@"Лог профилей", @"Profile Log"), @"value": [NSString stringWithFormat:MxTxt(@"%@ (записей: %lu)", @"%@ (entries: %lu)"), feat(profLogOn, networkPointsFound), (unsigned long)profileChangesCount], @"color": [UIColor secondaryLabelColor]}
+    @{@"icon": featIcon(antiShotOn, okMTReq), @"label": MxTxt(@"Анти-скриншот", @"Anti-Screenshot"), @"value": shotStatus, @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(readReceiptOff, networkPointsFound), @"label": MxTxt(@"Не читать сообщения", @"Disable Read Receipts"), @"value": readStatus, @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(storiesHidden, okMTReq), @"label": MxTxt(@"Просмотр историй", @"Story read receipts"), @"value": requestStatus(storiesHidden, okMTReq, MxRequestStory)},
+    @{@"icon": featIcon(readOnReply, networkPointsFound), @"label": MxTxt(@"Читать при ответе", @"Read on reply"),
+      @"value": eventStatus(readOnReply, mxReadOnReplyReplays(), MxTxt(@"Повторных запросов прочтения", @"Read requests replayed"))},
+    @{@"icon": featIcon(mediaOn, networkPointsFound), @"label": MxTxt(@"Одноразовые фото и медиа", @"View-once photos and media"), @"value": mediaStatus},
+    @{@"icon": featIcon(voiceUnplayedOn, networkPointsFound), @"label": MxTxt(@"Голосовые и кружочки", @"Keep Voice Unplayed"), @"value": [NSString stringWithFormat:MxTxt(@"%@\nОбщий счётчик с исчезающими медиа", @"%@\nShared with disappearing media"),
+        requestStatus(voiceUnplayedOn, networkPointsFound, MxRequestContents)], @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(onlineHidden, networkPointsFound), @"label": MxTxt(@"Скрыть онлайн", @"Hide Online"), @"value": requestStatus(onlineHidden, networkPointsFound, MxRequestOnline), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(bannerOn, YES), @"label": MxTxt(@"Баннер при удалении", @"Delete banner"), @"value": bannerStatus},
+    @{@"icon": featIcon(antiRevokeOn, networkPointsFound), @"label": MxTxt(@"Анти-удаление (Anti-Revoke)", @"Save Deleted (Anti-Revoke)"), @"value": journalStatus(antiRevokeOn, deletedCount, @"deleted"), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiAutoDelOn, networkPointsFound), @"label": MxTxt(@"Автоудаляемые сообщения", @"Save Auto-Delete"), @"value": eventStatus(antiAutoDelOn, [parser[@"ttlPeriod"] unsignedIntegerValue], MxTxt(@"Обработано таймеров чата", @"Chat timers processed")), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(antiEditOn, networkPointsFound), @"label": MxTxt(@"История редактирования", @"Edit History"), @"value": journalStatus(antiEditOn, editedCount, @"edited"), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(adsOn, okMTReq), @"label": MxTxt(@"Рекламные сообщения", @"Sponsored messages"), @"value": requestStatus(adsOn, okMTReq, MxRequestAds)},
+    @{@"icon": featIcon(sensitiveOn, networkPointsFound), @"label": MxTxt(@"Контент 18+", @"18+ Content"), @"value": eventStatus(sensitiveOn, [parser[@"sensitive"] unsignedIntegerValue], MxTxt(@"Изменено ответов", @"Responses changed")), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(blockedOn, networkPointsFound), @"label": MxTxt(@"Скрытые App Store чаты", @"Blocked Chats"), @"value": eventStatus(blockedOn, [parser[@"restricted"] unsignedIntegerValue], MxTxt(@"Обработано ограничений", @"Restrictions processed")), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(fwdUnlockOn, okMTReq), @"label": MxTxt(@"Защищённый контент", @"Protected Content"), @"value": eventStatus(fwdUnlockOn, [parser[@"forward"] unsignedIntegerValue], MxTxt(@"Изменено ограничений пересылки", @"Forward restrictions changed")), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(fwdDropAuthorOn, okMTReq), @"label": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"value": eventStatus(fwdDropAuthorOn, mxForwardAuthorChanges(), MxTxt(@"Изменено запросов", @"Requests changed")), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(peerInfoOn, okPeerHdr), @"label": MxTxt(@"ID / год / DC (#)", @"ID / Year / DC (#)"), @"value": eventStatus(peerInfoOn, mxProfileButtonsAttached(), MxTxt(@"Добавлено кнопок", @"Buttons attached")), @"color": [UIColor secondaryLabelColor]},
+    @{@"icon": featIcon(profLogOn, networkPointsFound), @"label": MxTxt(@"Лог профилей", @"Profile Log"), @"value": eventStatus(profLogOn, [parser[@"profiles"] unsignedIntegerValue], MxTxt(@"Новых записей", @"New entries")), @"color": [UIColor secondaryLabelColor]}
   ];
+
+  NSDictionary *actions = mxGhostActionCounts();
+  NSMutableArray *ghostRows = [NSMutableArray array];
+  NSMutableArray *options = [NSMutableArray arrayWithObject:@[kDisableTypingStatus, MxTxt(@"Набор текста", @"Typing")]];
+  for (NSArray *group in [MXGhostPanel actionGroups]) {
+    [options addObjectsFromArray:group[4]];
+  }
+  for (NSArray *option in options) {
+    NSString *key = option[0];
+    BOOL enabled = ghostOn && [d boolForKey:key];
+    NSUInteger count = [actions[key] unsignedIntegerValue];
+    [ghostRows addObject:@{
+      @"label": option[1],
+      @"icon": featIcon(enabled, okMTReq),
+      @"value": eventStatus(enabled, count, MxTxt(@"Скрыто действий", @"Actions hidden"))
+    }];
+  }
 
   NSString *debugStatus = MxDebugLogIsEnabled() ? MxTxt(@"Отладка включена", @"Debugging on") : MxTxt(@"Отладка выключена", @"Debugging off");
   NSString *cacheSummary = [NSString stringWithFormat:
@@ -3061,8 +3123,10 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   NSMutableString *full = [NSMutableString string];
   [full appendFormat:@"Client: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
   for (NSDictionary *r in checkRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
-  [full appendString:@"\n— Features —\n"];
+  [full appendFormat:@"\n— Features —\n%@\n", scope];
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
+  [full appendString:@"\n— Ghost mode —\n"];
+  for (NSDictionary *r in ghostRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
   // Export only aggregate App Group availability.
   @try {
     Class bpCls = NSClassFromString(@"LSBundleProxy");
@@ -3092,7 +3156,8 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
       @"footer": MxTxt(@"Нажмите «Обновить», чтобы пересчитать показатели. Кнопка копирования сохраняет текущий отчёт.",
                        @"Tap Refresh to recalculate. Copy saves the current report.")
     },
-    @{@"title": MxTxt(@"Общие настройки функций", @"General feature settings"), @"rows": funcRows}
+    @{@"title": MxTxt(@"Общие настройки функций", @"General feature settings"), @"rows": funcRows, @"footer": scope},
+    @{@"title": MxTxt(@"Невидимка · действия", @"Ghost mode · actions"), @"rows": ghostRows}
   ];
   vc.fullReport = full;
 }

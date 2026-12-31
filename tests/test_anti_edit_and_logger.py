@@ -485,6 +485,9 @@ class TestAntiEditAndLogger(unittest.TestCase):
         self.assertIn("editedMessagesLogForAccountId:confirmedAcc", compat_fn)
         self.assertIn("action:@selector(refreshReport)", mx)
         self.assertIn("[Mx populateCompatibility:self];", mx)
+        self.assertIn("journalActivityForAccountId:confirmedAcc", compat_fn)
+        self.assertIn("requestStatus(onlineHidden, networkPointsFound, MxRequestOnline)", compat_fn)
+        self.assertIn("mxBannersDismissedManually()", compat_fn)
 
         self.assertIn("MxDebugLogViewController", mx)
         self.assertIn("UIActivityViewController", vc)

@@ -3,6 +3,24 @@
 #import <objc/runtime.h>
 #include <stdatomic.h>
 
+static NSMutableDictionary<NSString *, NSNumber *> *sGhostActions;
+static NSObject *mxGhostActionLock(void) {
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    return lock;
+}
+NSDictionary<NSString *, NSNumber *> *mxGhostActionCounts(void) {
+    @synchronized (mxGhostActionLock()) {
+        return [sGhostActions copy] ?: @{};
+    }
+}
+
+static atomic_ulong sReadExceptions;
+static atomic_ulong sReplyReplays;
+NSUInteger mxReadExceptionsAllowed(void) { return atomic_load(&sReadExceptions); }
+NSUInteger mxReadOnReplyReplays(void) { return atomic_load(&sReplyReplays); }
+
 static NSData *mxAffectedMessagesEmpty(void) {
     static NSData *data = nil;
     static dispatch_once_t once;
@@ -206,65 +224,69 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 	int32_t actionID = 0;
 	[payload getBytes:&actionID range:NSMakeRange(offset, 4)];
 
-	bool shouldBlockAction = false;
+	NSString *actionKey = nil;
 	
 	//customLog(@"Handle Set Typing action : %d actionData:%@", actionID, [payload description]);
 	switch (actionID) {
 		case kActionIDTyping:
-		shouldBlockAction = [defaults boolForKey:kDisableTypingStatus];
+		actionKey = kDisableTypingStatus;
 		  break;
 		case kActionIDRecordingVideo:
-		  shouldBlockAction = [defaults boolForKey:kDisableRecordingVideoStatus];
+		  actionKey = kDisableRecordingVideoStatus;
 		  break;
 		case kActionIDUploadingVideo:
-		  shouldBlockAction = [defaults boolForKey:kDisableUploadingVideoStatus];
+		  actionKey = kDisableUploadingVideoStatus;
 		  break;
 		case kActionIDRecordingAudio:
-		  shouldBlockAction = [defaults boolForKey:kDisableRecordingVoiceStatus];
+		  actionKey = kDisableRecordingVoiceStatus;
 		  break;
 		case kActionIDUploadingVoice:
-		  shouldBlockAction = [defaults boolForKey:kDisableUploadingVoiceStatus];
+		  actionKey = kDisableUploadingVoiceStatus;
 		  break;
 		case kActionIDUploadingPhoto:
-		  shouldBlockAction = [defaults boolForKey:kDisableUploadingPhotoStatus];
+		  actionKey = kDisableUploadingPhotoStatus;
 		  break;
 		case kActionIDUploadingFile:
-		  shouldBlockAction = [defaults boolForKey:kDisableUploadingFileStatus];
+		  actionKey = kDisableUploadingFileStatus;
 		  break;
 		case kActionIDChoosingLocation:
-		  shouldBlockAction = [defaults boolForKey:kDisableChoosingLocationStatus];
+		  actionKey = kDisableChoosingLocationStatus;
 		  break;
 		case kActionIDChoosingContact:
-		  shouldBlockAction = [defaults boolForKey:kDisableChoosingContactStatus];
+		  actionKey = kDisableChoosingContactStatus;
 		  break;
 		case kActionIDPlayingGame:
-		  shouldBlockAction = [defaults boolForKey:kDisablePlayingGameStatus];
+		  actionKey = kDisablePlayingGameStatus;
 		  break;
 		case kActionIDRecordingRoundVideo:
-		  shouldBlockAction = [defaults boolForKey:kDisableRecordingRoundVideoStatus];
+		  actionKey = kDisableRecordingRoundVideoStatus;
 		  break;
 		case kActionIDUploadingRoundVideo:
-		  shouldBlockAction = [defaults boolForKey:kDisableUploadingRoundVideoStatus];
+		  actionKey = kDisableUploadingRoundVideoStatus;
 		  break;
 		case kActionIDSpeakingInGroupCall:
-		  shouldBlockAction = [defaults boolForKey:kDisableSpeakingInGroupCallStatus];
+		  actionKey = kDisableSpeakingInGroupCallStatus;
 		  break;
 		case kActionIDReserverHistoryImport:
-		  shouldBlockAction = [defaults boolForKey:@"reserverHistroyImport"];
+		  actionKey = @"reserverHistroyImport";
 		  break;
 		case kActionIDChoosingSticker:
-		  shouldBlockAction = [defaults boolForKey:kDisableChoosingStickerStatus];
+		  actionKey = kDisableChoosingStickerStatus;
 		  break;
 		case kActionIDEmojiInteraction:
-		  shouldBlockAction = [defaults boolForKey:kDisableEmojiInteractionStatus];
+		  actionKey = kDisableEmojiInteractionStatus;
 		  break;
 		case kActionIDEmojiAcknowledgement:
-		  shouldBlockAction = [defaults boolForKey:kDisableEmojiAcknowledgementStatus];
+		  actionKey = kDisableEmojiAcknowledgementStatus;
 		  break;
 	}
 	
-	if (shouldBlockAction) {
+	if (actionKey && [defaults boolForKey:actionKey]) {
 		request.fakeData = boolTrue();
+		@synchronized (mxGhostActionLock()) {
+			if (!sGhostActions) sGhostActions = [NSMutableDictionary dictionary];
+			sGhostActions[actionKey] = @(sGhostActions[actionKey].unsignedIntegerValue + 1);
+		}
 	}
 }
 
@@ -468,6 +490,7 @@ static void mxReplayPendingRead(MxPendingRead *pending, id accountContext, int64
 	replayReq.completed = ^(__unused id r, __unused MTRequestResponseInfo *i, __unused MTRpcError *e) {};
 	mxAllowReadReceiptRequest(replayReq);
 	[service addRequest:replayReq];
+	atomic_fetch_add(&sReplyReplays, 1);
 
 	id keyCtx = accountContext ?: mxFallbackContext();
 	NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
@@ -622,6 +645,7 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountCon
 		}
 
 		if (isGhostException(peerUserId)) {
+			atomic_fetch_add(&sReadExceptions, 1);
 			objc_setAssociatedObject(request, kMxReadReceiptDecisionKey, @(kMxReadDecisionAllow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 			MX_LOG_DEBUG(MxLogCatGhost, "Read receipt exception allow");
 			return;
