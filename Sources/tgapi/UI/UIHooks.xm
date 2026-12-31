@@ -54,13 +54,13 @@ enum {
     kMxNodeFlagPinnedPanel       = 1 << 5,
 };
 
-static atomic_uintptr_t sMxLastNodeClass = 0;
-static atomic_uint_fast32_t sMxLastNodeFlags = 0;
+static _Thread_local uintptr_t sMxTLLastNodeClass = 0;
+static _Thread_local uint32_t sMxTLLastNodeFlags = 0;
 
 static uint32_t mxNodeFlagsForClass(Class cls) {
     uintptr_t clsBits = (uintptr_t)(__bridge void *)cls;
-    if (atomic_load_explicit(&sMxLastNodeClass, memory_order_relaxed) == clsBits) {
-        return (uint32_t)atomic_load_explicit(&sMxLastNodeFlags, memory_order_relaxed);
+    if (sMxTLLastNodeClass == clsBits) {
+        return sMxTLLastNodeFlags;
     }
     static CFMutableDictionaryRef cache = NULL;
     static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
@@ -72,8 +72,8 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
     if (CFDictionaryGetValueIfPresent(cache, (__bridge const void *)cls, (const void **)&cached)) {
         os_unfair_lock_unlock(&lock);
         uint32_t flags = (uint32_t)(cached - 1);
-        atomic_store_explicit(&sMxLastNodeClass, clsBits, memory_order_relaxed);
-        atomic_store_explicit(&sMxLastNodeFlags, flags, memory_order_relaxed);
+        sMxTLLastNodeClass = clsBits;
+        sMxTLLastNodeFlags = flags;
         return flags;
     }
     os_unfair_lock_unlock(&lock);
@@ -96,8 +96,8 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
     os_unfair_lock_lock(&lock);
     CFDictionarySetValue(cache, (__bridge const void *)cls, (const void *)(uintptr_t)(flags + 1));
     os_unfair_lock_unlock(&lock);
-    atomic_store_explicit(&sMxLastNodeClass, clsBits, memory_order_relaxed);
-    atomic_store_explicit(&sMxLastNodeFlags, flags, memory_order_relaxed);
+    sMxTLLastNodeClass = clsBits;
+    sMxTLLastNodeFlags = flags;
     return flags;
 }
 
@@ -2546,7 +2546,6 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 }
 
 static NSHashTable *activeMessageNodes = nil;
-static NSMapTable *activeMessageNodesById = nil;
 
 // A journal entry or a deletion marker alone does not prove that the chat still has the message.
 UIView *MxVisibleJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted) {
@@ -2786,16 +2785,10 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     
     NSMutableArray<ASDisplayNode *> *nodesCopy = [NSMutableArray array];
     @synchronized(activeMessageNodes) {
-        if (resume) {
-            for (ASDisplayNode *n in activeMessageNodes) [nodesCopy addObject:n];
-        } else if (activeMessageNodesById) {
-            for (NSNumber *deletedId in deletedIds) {
-                ASDisplayNode *n = [activeMessageNodesById objectForKey:deletedId];
-                if (n && ![nodesCopy containsObject:n]) [nodesCopy addObject:n];
-            }
-        } else {
-            for (ASDisplayNode *n in activeMessageNodes) [nodesCopy addObject:n];
-        }
+        // Scan all live message nodes. A single msgId -> node index dropped
+        // other representations and could mark the wrong channel; matching is
+        // verified again by TLParser using the node's own peer below.
+        for (ASDisplayNode *n in activeMessageNodes) [nodesCopy addObject:n];
     }
     
     for (ASDisplayNode *node in nodesCopy) {
@@ -3134,7 +3127,6 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         activeMessageNodes = [NSHashTable weakObjectsHashTable];
-        activeMessageNodesById = [NSMapTable strongToWeakObjectsMapTable];
     });
 
     @synchronized(activeMessageNodes) {
@@ -3142,11 +3134,6 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     }
 
     NSNumber *msgId = [TLParser getMessageIdFromNode:self];
-    if (msgId) {
-        @synchronized(activeMessageNodes) {
-            [activeMessageNodesById setObject:self forKey:msgId];
-        }
-    }
     NSNumber *nodePeerKey = msgId ? [TLParser getMessagePeerKeyFromNode:self] : nil;
     BOOL isDeletedMsg = (needRevoke && msgId && [TLParser isDeleted:msgId peer:nodePeerKey]);
     BOOL isSelfDestructMsg = (needSelfDestruct && msgId && [TLParser isMessageSelfDestructing:msgId]);
@@ -3483,13 +3470,17 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     mxUpdateChatShield(vc, activeAcc, peerId, refresh);
     // Layout-only refreshes (viewDidLayoutSubviews) must not re-read the
     // deleted journal when account/peer/feature state has not changed.
+    BOOL showPill = mxBoolDefaultTrue(kShowDeletedPill);
     static char kMxPillCacheKey;
     if (!refresh) {
         NSArray *cached = objc_getAssociatedObject(vc, &kMxPillCacheKey);
-        if (cached.count == 4 &&
+        BOOL pillStillPresent = (cached.count == 5 && [cached[4] unsignedIntegerValue] == 0) || existing != nil;
+        if (cached.count == 5 &&
+            pillStillPresent &&
             [cached[0] longLongValue] == activeAcc &&
             [cached[1] longLongValue] == peerId &&
-            [cached[2] boolValue] == enabled) {
+            [cached[2] boolValue] == enabled &&
+            [cached[3] boolValue] == showPill) {
             if (MxTestRecorderIsActive() && activeAcc > 0 && peerId != 0) {
                 mxTraceChatStateForChat(activeAcc, peerId, [TLParser deletedMessagesLogForPeer:peerId]);
             }
@@ -3497,29 +3488,29 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
             return;
         }
     }
-    if (!enabled || !mxBoolDefaultTrue(kShowDeletedPill)) {
+    if (!enabled || !showPill) {
         [existing removeFromSuperview];
-        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxLogChatUIReasonOnce(vc, "Local entry removed", "feature_disabled");
         return;
     }
     if (activeAcc <= 0) {
         [existing removeFromSuperview];
-        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         MxDebugLogRecordChatUIStat(MxChatUIStatAccountResFailure, 1);
         mxLogChatUIReasonOnce(vc, "Render failed", "account_unresolved");
         return;
     }
     if (peerId == 0) {
         [existing removeFromSuperview];
-        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     NSArray<NSDictionary *> *items = [TLParser deletedMessagesLogForPeer:peerId];
     mxTraceChatOpen(activeAcc, peerId, items.count);
     if (items.count == 0) {
         [existing removeFromSuperview];
-        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(0)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxLogChatUIReasonOnce(vc, "No matching entries", "empty_history");
         return;
     }
@@ -3568,7 +3559,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     UILabel *lbl = (UILabel *)[pill.contentView viewWithTag:2];
     lbl.text = [NSString stringWithFormat:@"%lu", (unsigned long)items.count];
     pill.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённые сообщения: %lu", @"Deleted messages: %lu"), (unsigned long)items.count];
-    objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(items.count)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(items.count)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     mxLayoutChatControls(vc.view);
     [vc.view bringSubviewToFront:pill];

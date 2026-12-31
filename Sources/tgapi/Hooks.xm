@@ -370,14 +370,25 @@ static inline BOOL mxNeedsResponsePatching(void) {
 
 static id mxContextForService(id service) {
   if (!service) return nil;
-  static Ivar ctxIvar = NULL;
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    ctxIvar = class_getInstanceVariable([service class], "_context");
-  });
-  if (!ctxIvar) ctxIvar = class_getInstanceVariable([service class], "_context");
-  if (!ctxIvar) return nil;
-  return object_getIvar(service, ctxIvar);
+  Class cls = [service class];
+  static CFMutableDictionaryRef ivarCache = NULL;
+  static os_unfair_lock cacheLock = OS_UNFAIR_LOCK_INIT;
+  static char noIvarSentinel;
+  os_unfair_lock_lock(&cacheLock);
+  if (!ivarCache) {
+    ivarCache = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);
+  }
+  const void *cached = NULL;
+  Ivar ivar = NULL;
+  if (CFDictionaryGetValueIfPresent(ivarCache, (__bridge const void *)cls, &cached)) {
+    ivar = (cached == &noIvarSentinel) ? NULL : (Ivar)cached;
+  } else {
+    ivar = class_getInstanceVariable(cls, "_context");
+    CFDictionarySetValue(ivarCache, (__bridge const void *)cls, ivar ? (const void *)ivar : (const void *)&noIvarSentinel);
+  }
+  os_unfair_lock_unlock(&cacheLock);
+  if (!ivar) return nil;
+  return object_getIvar(service, ivar);
 }
 
         // Manager which handles requests
@@ -864,7 +875,21 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                   object:nil
                    queue:nil
               usingBlock:^(NSNotification *note) {
-                [TLParser flushPendingWrites];
+                UIApplication *app = UIApplication.sharedApplication;
+                __block UIBackgroundTaskIdentifier bgTask = UIBackgroundTaskInvalid;
+                bgTask = [app beginBackgroundTaskWithExpirationHandler:^{
+                  if (bgTask != UIBackgroundTaskInvalid) {
+                    [app endBackgroundTask:bgTask];
+                    bgTask = UIBackgroundTaskInvalid;
+                  }
+                }];
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                  [TLParser flushPendingWrites];
+                  if (bgTask != UIBackgroundTaskInvalid) {
+                    [app endBackgroundTask:bgTask];
+                    bgTask = UIBackgroundTaskInvalid;
+                  }
+                });
               }];
   %init(MainAppHooks);
   MxDebugLogSetModuleStatus("Hooks", YES, "MainAppHooks initialized");

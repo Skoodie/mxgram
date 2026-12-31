@@ -333,13 +333,6 @@ static void mxEnsurePendingStorage(void) {
 	});
 }
 
-static id mxFallbackContext(void) {
-	static id fallback = nil;
-	static dispatch_once_t onceToken;
-	dispatch_once(&onceToken, ^{ fallback = [NSObject new]; });
-	return fallback;
-}
-
 void mxClearAllPendingReadReceipts(void) {
 	mxEnsurePendingStorage();
 	@synchronized(sPendingLock) {
@@ -358,7 +351,9 @@ static void mxSavePendingRead(id accountContext,
                               MTRequestMessageService *service) {
 	if (peerUserId == 0 || !payload || !service) return;
 	mxEnsurePendingStorage();
-	id keyCtx = accountContext ?: mxFallbackContext();
+	// Without a per-account context, key by the request service itself. A global
+	// fallback bucket would merge pending reads from different accounts.
+	id keyCtx = accountContext ?: service;
 	NSString *savedOpId = nil;
 	BOOL replacedExisting = NO;
 	BOOL sameOp = NO, sameConv = NO, sameCtx = NO, sameMax = NO, hiMax = NO, loMax = NO, replayDone = NO;
@@ -436,10 +431,11 @@ static void mxSavePendingRead(id accountContext,
 	                           replacedExisting, replayDone, elapsedMs, savedOpId.UTF8String);
 }
 
-static MxPendingRead *mxPeekPendingRead(id accountContext, int64_t peerUserId) {
+static MxPendingRead *mxPeekPendingRead(id accountContext, int64_t peerUserId, MTRequestMessageService *service) {
 	if (peerUserId == 0) return nil;
 	mxEnsurePendingStorage();
-	id keyCtx = accountContext ?: mxFallbackContext();
+	id keyCtx = accountContext ?: service;
+	if (!keyCtx) return nil;
 	@synchronized(sPendingLock) {
 		NSMutableDictionary<NSNumber *, MxPendingRead *> *perPeer = [sPendingReadsByContext objectForKey:keyCtx];
 		if (!perPeer) return nil;
@@ -452,7 +448,8 @@ static BOOL mxClaimPendingReadForReplay(id accountContext,
                                         MxPendingRead *captured) {
 	if (peerUserId == 0 || !captured) return NO;
 	mxEnsurePendingStorage();
-	id keyCtx = accountContext ?: mxFallbackContext();
+	id keyCtx = accountContext ?: captured.service;
+	if (!keyCtx) return NO;
 	@synchronized(sPendingLock) {
 		if (captured.replayed || captured.generation != sPendingGeneration) {
 			MX_LOG(MxLogLevelDebug, MxLogCatReadOnReply, "Pending replay skipped", captured.replayed ? "already_replayed" : "stale_generation", NULL, -1.0, INT64_MIN, captured.opId.UTF8String);
@@ -492,7 +489,8 @@ static void mxReplayPendingRead(MxPendingRead *pending, id accountContext, int64
 	[service addRequest:replayReq];
 	atomic_fetch_add(&sReplyReplays, 1);
 
-	id keyCtx = accountContext ?: mxFallbackContext();
+	id keyCtx = accountContext ?: service;
+	if (!keyCtx) return;
 	NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
 	BOOL sameOp = NO, sameConv = NO, sameCtx = NO, sameMax = NO, hiMax = NO, loMax = NO;
 	double elapsedMs = -1.0;
@@ -580,7 +578,7 @@ void mxWrapReplyRequest(MTRequest *request, id accountContext, MTRequestMessageS
 
 		// Snapshot the pending read present when the reply starts sending so a
 		// newer incoming message arriving before completion stays unread.
-		MxPendingRead *capturedPending = mxPeekPendingRead(accountContext, peerUserId);
+		MxPendingRead *capturedPending = mxPeekPendingRead(accountContext, peerUserId, service);
 		NSString *capturedOpId = capturedPending.opId;
 		void (^origCompleted)(id, MTRequestResponseInfo *, MTRpcError *) = [request.completed copy];
 		BOOL hadContext = (accountContext != nil);
