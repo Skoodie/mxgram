@@ -107,6 +107,22 @@
 - Python-тесты: `Ran 227 tests in 0.638s — OK (skipped=1)`.
 - **Остановка для проверки результатов** (по требованию). Следующие этапы: Stage 6a/6b, 7, 8, 9; Stage 10 (P0-5) и Stage 7e (бэкап) — только после согласования.
 
+## Stage 4 follow-up — weak item в кэше узла (выполнено)
+
+- **Причина:** кэш `msgId`/`peerKey` по `ObjectIdentifier` мог дать ложное попадание при переиспользовании адреса освобождённого `item`.
+- **Исправление:** `MxNodeCacheEntry` хранит `weak var item: AnyObject?`; сравнение `entry.item === item`; `referenceObject` вместо `referenceIdentity`.
+- Коммит `62e756d`; тест `tests/test_optimization_stage4_msgid_cache.py` обновлён.
+- Тесты: `Ran 232 tests — OK (skipped=1)`.
+
+## Stage 6 — сетевой парсинг (код готов, ожидает сборки)
+
+- **6a (P1-17):** `MxFeatureFlags` + `featureFlagsLock` (`NSLock`), `refreshFeatureFlags()` (вызывается из `Hooks.mxRefreshHooksPrefs` и на `DidBecomeActive`), `featureFlags()`, `isAntiRevokeOrAutoDeleteEnabled`, `isStripForwardsEnabled`; на снимок переведены `isAntiEditEnabled`, `isSensitiveContentEnabled`, `isBlockedChatsEnabled`, `isProfileLogEnabled`, `isOwnIdKnown`, `stripTTLMedia`, `stripNoForwards`, `stripNoForwardsFromFullChat`, `applyTTLIndicator`, `stripTTLMessage`, `neutralizeDeletions`, `stripAntiSelfDestruct`, `cacheSnapshotIfNeeded`, `cacheSnapshots`, `trackVersions`, `recordShortFormOriginal`, ветки `updateShortMessage`/`updateShortChatMessage`.
+- **6b (P1-1):** `stripAntiSelfDestruct` получил `parsedFlag`; `handleResponse:functionID:didParse:` и `stripAntiSelfDestruct:didParse:`; `MTRequest`-обёртка вызывает `neutralizePayload` только при `!didParse && !parsed`; `MTProto.parseMessage:` декомпрессит gzip один раз, сначала parsed-путь, raw `neutralizePayload` — только если парсер не обработал payload.
+- Изменены `Sources/tgapi/TLParser.swift`, `Sources/tgapi/Hooks.xm`, `Sources/tgapi/Headers.h`; добавлен тест `tests/test_optimization_stage6_parsing.py`; обновлён `tests/test_optimization_stage1_ttl_indicator.py`.
+- Тесты: `Ran 232 tests in 0.632s — OK (skipped=1)`.
+- Компиляция: **ожидает Codemagic**.
+- Откат: `git revert <commit Stage 6>`.
+
 ## Непроведённые проверки (накопленно)
 
 - Компиляция Swift/ObjC (Theos/Codemagic) — не выполнялась (нет тулчейна на Windows).

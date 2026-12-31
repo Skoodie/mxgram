@@ -2520,9 +2520,79 @@ class TLParser: NSObject {
     private static let maxTrackedMessages = 2000
     private static let maxVersionsPerMessage = 20
 
+    // MARK: - Hot-path feature flag snapshot
+
+    private struct MxFeatureFlags {
+        var antiRevoke = false
+        var antiAutoDelete = false
+        var antiSelfDestruct = false
+        var disableForwardRestriction = false
+        var antiEdit = false
+        var showSensitiveContent = false
+        var showBlockedChats = false
+        var profileChangesLog = false
+        var hideDisappearingLabel = false
+        var showPeerInfo = false
+        var ownIdKnown = false
+        var loaded = false
+    }
+
+    // Refreshed on every NSUserDefaultsDidChangeNotification (Hooks.xm) and on
+    // foreground. One locked snapshot read per response/batch replaces ~12
+    // UserDefaults lookups per response; values match a direct read.
+    private static let featureFlagsLock = NSLock()
+    private static var _featureFlags = MxFeatureFlags()
+
+    private static func readFeatureFlagsFromDefaults() -> MxFeatureFlags {
+        let d = UserDefaults.standard
+        var f = MxFeatureFlags()
+        f.antiRevoke = d.bool(forKey: "MxAntiRevoke")
+        f.antiAutoDelete = d.bool(forKey: "MxAntiAutoDelete")
+        f.antiSelfDestruct = d.bool(forKey: "MxAntiSelfDestruct")
+        f.disableForwardRestriction = d.bool(forKey: "disableForwardRestriction")
+        f.antiEdit = d.bool(forKey: "MxAntiEdit")
+        f.showSensitiveContent = d.bool(forKey: "MxShowSensitiveContent")
+        f.showBlockedChats = d.bool(forKey: "MxShowBlockedChats")
+        f.profileChangesLog = d.bool(forKey: "MxProfileChangesLog")
+        f.hideDisappearingLabel = d.bool(forKey: "MxHideDisappearingLabel")
+        f.showPeerInfo = d.bool(forKey: "MxShowPeerInfo")
+        f.ownIdKnown = d.integer(forKey: "MxLastKnownUserId") != 0
+        f.loaded = true
+        return f
+    }
+
+    @objc static func refreshFeatureFlags() {
+        let fresh = readFeatureFlagsFromDefaults()
+        featureFlagsLock.lock()
+        _featureFlags = fresh
+        featureFlagsLock.unlock()
+    }
+
+    private static func featureFlags() -> MxFeatureFlags {
+        featureFlagsLock.lock()
+        let current = _featureFlags
+        featureFlagsLock.unlock()
+        if current.loaded { return current }
+        let fresh = readFeatureFlagsFromDefaults()
+        featureFlagsLock.lock()
+        if !_featureFlags.loaded { _featureFlags = fresh }
+        let result = _featureFlags
+        featureFlagsLock.unlock()
+        return result
+    }
+
+    private static var isAntiRevokeOrAutoDeleteEnabled: Bool {
+        let f = featureFlags()
+        return f.antiRevoke || f.antiAutoDelete
+    }
+
+    private static var isStripForwardsEnabled: Bool {
+        let f = featureFlags()
+        return f.disableForwardRestriction || f.antiSelfDestruct
+    }
 
     private static var isAntiEditEnabled: Bool {
-        return UserDefaults.standard.bool(forKey: "MxAntiEdit")
+        return featureFlags().antiEdit
     }
 
     // MARK: - Custom Stars balance (display only)
@@ -2543,15 +2613,15 @@ class TLParser: NSObject {
     }
 
     private static var isSensitiveContentEnabled: Bool {
-        return UserDefaults.standard.bool(forKey: "MxShowSensitiveContent")
+        return featureFlags().showSensitiveContent
     }
 
     private static var isBlockedChatsEnabled: Bool {
-        return UserDefaults.standard.bool(forKey: "MxShowBlockedChats")
+        return featureFlags().showBlockedChats
     }
 
     private static var isProfileLogEnabled: Bool {
-        return UserDefaults.standard.bool(forKey: "MxProfileChangesLog")
+        return featureFlags().profileChangesLog
     }
 
     /// Replaces the balance in a starsStatus, keeping every other field.
@@ -3097,8 +3167,7 @@ class TLParser: NSObject {
     }
 
     private static func cacheSnapshotIfNeeded(for apiMsg: Api.Message) {
-        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
+        guard isAntiRevokeOrAutoDeleteEnabled else { return }
         guard case let .message(data) = apiMsg, data.id != 0 else { return }
         let peer = peerKey(data.peerId)
         let account = confirmedActiveAccountId()
@@ -3153,9 +3222,7 @@ class TLParser: NSObject {
     private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64) {
         let acc = currentAccountId()
         let allowCache = MxProtectionShouldCacheMessage(acc, peer)
-        if allowCache &&
-           (UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")) {
+        if allowCache && isAntiRevokeOrAutoDeleteEnabled {
             cacheMessageSnapshot(id: id, peer: peer, text: text, source: "network", accountId: acc)
         } else if !allowCache {
             mxLog(logDebug, catCore, "Snapshot skipped by chat policy")
@@ -3280,14 +3347,12 @@ class TLParser: NSObject {
     /// Applied to every batch of loaded messages. Records only; the batch is
     /// handed back untouched, so this never marks the response as modified.
     private static func cacheSnapshots(in msgs: [Api.Message]) {
-        guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
+        guard isAntiRevokeOrAutoDeleteEnabled else { return }
         msgs.forEach(cacheSnapshotIfNeeded)
     }
 
     private static func trackVersions(in msgs: [Api.Message]) {
-        if isAntiEditEnabled || UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") {
+        if isAntiEditEnabled || isAntiRevokeOrAutoDeleteEnabled {
             msgs.forEach(rememberGroupAuthor)
         }
         cacheSnapshots(in: msgs)
@@ -4136,7 +4201,7 @@ class TLParser: NSObject {
     /// True once the id above is on file. Used to keep the response parser
     /// running until it has been learned, and no longer after that.
     private static var isOwnIdKnown: Bool {
-        return UserDefaults.standard.integer(forKey: "MxLastKnownUserId") != 0
+        return featureFlags().ownIdKnown
     }
 
     /// Pulls the users vector out of whatever just parsed, without having to
@@ -4939,7 +5004,7 @@ class TLParser: NSObject {
     }
 
     private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32) -> Api.MessageMedia {
-        guard UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") else { return media }
+        guard featureFlags().antiSelfDestruct else { return media }
         switch media {
         case let .messageMediaPhoto(data):
             diagTTLMedia("photo", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
@@ -4963,10 +5028,9 @@ class TLParser: NSObject {
     }
 
     private static func stripNoForwards(_ chat: Api.Chat) -> (Api.Chat, Bool) {
-        let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-                            UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
-                            UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
-        let stripBlocked = isBlockedChatsEnabled
+        let flags = featureFlags()
+        let stripForwards = flags.disableForwardRestriction || flags.antiSelfDestruct || flags.antiAutoDelete
+        let stripBlocked = flags.showBlockedChats
         guard stripForwards || stripBlocked else { return (chat, false) }
               
         switch chat {
@@ -5040,9 +5104,8 @@ class TLParser: NSObject {
     }
     
     private static func stripNoForwardsFromFullChat(_ chatFull: Api.ChatFull) -> (Api.ChatFull, Bool) {
-        guard UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-              UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
-              UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return (chatFull, false) }
+        let flags = featureFlags()
+        guard flags.disableForwardRestriction || flags.antiSelfDestruct || flags.antiAutoDelete else { return (chatFull, false) }
               
         switch chatFull {
         case let .channelFull(data):
@@ -5138,7 +5201,7 @@ class TLParser: NSObject {
 
         // Hide Disappearing Label: keep intercepting the media, just don't
         // prepend the marker text to it.
-        if UserDefaults.standard.bool(forKey: "MxHideDisappearingLabel") {
+        if featureFlags().hideDisappearingLabel {
             return (message, entities)
         }
 
@@ -5165,9 +5228,9 @@ class TLParser: NSObject {
     }
 
     private static func stripTTLMessage(_ apiMsg: Api.Message) -> (Api.Message, Bool) {
-        let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-                            UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")
-        let stripBlocked = isBlockedChatsEnabled
+        let flags = featureFlags()
+        let stripForwards = flags.disableForwardRestriction || flags.antiSelfDestruct
+        let stripBlocked = flags.showBlockedChats
         guard stripForwards || stripBlocked else { return (apiMsg, false) }
         guard case let .message(data) = apiMsg else {
             return (apiMsg, false)
@@ -5337,9 +5400,9 @@ class TLParser: NSObject {
     /// count, pts and pts_count stay as the server sent them, and message 0
     /// exists nowhere, so Telegram applies the deletion to nothing.
     private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner) -> [Int32]? {
-        let defaults = UserDefaults.standard
-        let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
-        let antiSelfDestruct = defaults.bool(forKey: "MxAntiSelfDestruct")
+        let flags = featureFlags()
+        let antiRevoke = flags.antiRevoke || flags.antiAutoDelete
+        let antiSelfDestruct = flags.antiSelfDestruct
         guard antiRevoke || antiSelfDestruct else { return nil }
 
         let live = ids.filter { $0 != 0 }
@@ -5398,20 +5461,27 @@ class TLParser: NSObject {
         return stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true)
     }
 
-    private static func stripAntiSelfDestruct(_ data: NSData, source: String, depth: Int, recordTLStats: Bool = true) -> NSData? {
-        let isAntiSelfDestruct = UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")
-        let isNoForwardsBypass = UserDefaults.standard.bool(forKey: "disableForwardRestriction")
+    @objc static func stripAntiSelfDestruct(_ data: NSData, didParse: UnsafeMutablePointer<ObjCBool>?) -> NSData? {
+        var parsed = false
+        let result = stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true, parsedFlag: &parsed)
+        didParse?.pointee = ObjCBool(parsed)
+        return result
+    }
+
+    private static func stripAntiSelfDestruct(_ data: NSData, source: String, depth: Int, recordTLStats: Bool = true, parsedFlag: UnsafeMutablePointer<Bool>? = nil) -> NSData? {
+        let flags = featureFlags()
+        let isAntiSelfDestruct = flags.antiSelfDestruct
+        let isNoForwardsBypass = flags.disableForwardRestriction
         
         // The last clause keeps the parser running while your own user id is
         // still unknown, so it can be picked off a users vector. It stops
         // applying the moment the id is learned, which takes a few seconds.
-        let isAntiRevoke = UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
-                           UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
-        let isShowPeerInfo = UserDefaults.standard.bool(forKey: "MxShowPeerInfo")
-        guard isAntiSelfDestruct || isNoForwardsBypass || isAntiEditEnabled
-                || isCustomStarsEnabled || isAntiRevoke || !isOwnIdKnown
-                || isSensitiveContentEnabled || isBlockedChatsEnabled
-                || isProfileLogEnabled || isShowPeerInfo else { return nil }
+        let isAntiRevoke = flags.antiRevoke || flags.antiAutoDelete
+        let isShowPeerInfo = flags.showPeerInfo
+        guard isAntiSelfDestruct || isNoForwardsBypass || flags.antiEdit
+                || isCustomStarsEnabled || isAntiRevoke || !flags.ownIdKnown
+                || flags.showSensitiveContent || flags.showBlockedChats
+                || flags.profileChangesLog || isShowPeerInfo else { return nil }
         guard depth <= 4 else {
             if recordTLStats {
                 recordTLIssue(ctor: 0, typeName: nil, reason: "invalid_object_format", source: source, outcome: tlOutcomeMalformed, level: logWarn)
@@ -5431,7 +5501,8 @@ class TLParser: NSObject {
         diagSignature(signature)
 
         // Sensitive Content (18+): account.contentSettings#57d0a630 (flags:int)
-        if signature == 1474462241, isSensitiveContentEnabled {
+        if signature == 1474462241, flags.showSensitiveContent {
+            parsedFlag?.pointee = true
             if let flags = reader.readInt32() {
                 if recordTLStats && MxDebugLogIsEnabled() {
                     callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: source)
@@ -5543,6 +5614,7 @@ class TLParser: NSObject {
             }
             return nil
         }
+        parsedFlag?.pointee = true
         if recordTLStats && MxDebugLogIsEnabled() {
             callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: source)
         }
@@ -5595,8 +5667,7 @@ class TLParser: NSObject {
                 // unconditionally clearing them on every message caused
                 // pересериализацию обычных сообщений и ломало rich notifications.
                 let hasNoForwards = (Int(data.flags) & (1 << 14)) != 0 || (Int(data.flags) & (1 << 26)) != 0
-                if hasNoForwards && (UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-                   UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")) {
+                if hasNoForwards && isStripForwardsEnabled {
                     newFlags &= ~(1 << 14)
                     newFlags &= ~(1 << 26)
                 }
@@ -5629,8 +5700,7 @@ class TLParser: NSObject {
 
                 // Only clear noforwards flags if they are actually set
                 let hasNoForwardsChatMsg = (Int(data.flags) & (1 << 14)) != 0 || (Int(data.flags) & (1 << 26)) != 0
-                if hasNoForwardsChatMsg && (UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
-                   UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")) {
+                if hasNoForwardsChatMsg && isStripForwardsEnabled {
                     newFlags &= ~(1 << 14)
                     newFlags &= ~(1 << 26)
                 }
@@ -5960,6 +6030,17 @@ class TLParser: NSObject {
     private static var reportedLayer = false
 
     @objc static func handleResponse(_ data: NSData, functionID: NSNumber) -> NSData? {
+        return handleResponseInternal(data, functionID: functionID, parsedFlag: nil)
+    }
+
+    @objc static func handleResponse(_ data: NSData, functionID: NSNumber, didParse: UnsafeMutablePointer<ObjCBool>?) -> NSData? {
+        var parsed = false
+        let result = handleResponseInternal(data, functionID: functionID, parsedFlag: &parsed)
+        didParse?.pointee = ObjCBool(parsed)
+        return result
+    }
+
+    private static func handleResponseInternal(_ data: NSData, functionID: NSNumber, parsedFlag: UnsafeMutablePointer<Bool>?) -> NSData? {
         if diagEnabled, !reportedLayer {
             reportedLayer = true
             MxApiCompat.diagReportCurrentLayer()
@@ -5972,6 +6053,7 @@ class TLParser: NSObject {
             case .parsedObject:
                 // Already parsed & accounted for once in harvestPeerNames; allow
                 // stripAntiSelfDestruct to rewrite if needed without re-counting.
+                parsedFlag?.pointee = true
                 recordTopLevelTLStats = false
             case .notParsed:
                 break
@@ -5979,7 +6061,7 @@ class TLParser: NSObject {
         }
         // Returns patched data only if something was actually modified.
         // Returning nil means "no change" — caller uses original data as-is.
-        return stripAntiSelfDestruct(data, source: "api_response", depth: 0, recordTLStats: recordTopLevelTLStats)
+        return stripAntiSelfDestruct(data, source: "api_response", depth: 0, recordTLStats: recordTopLevelTLStats, parsedFlag: parsedFlag)
     }
     // MARK: - Forward Cloning (Universal Forwarding)
 

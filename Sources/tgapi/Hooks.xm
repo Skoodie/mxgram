@@ -183,6 +183,7 @@ static void mxRefreshHooksPrefs(void) {
                userIdUnknown || noFwd || antiSD || antiAuto || antiEdit ||
                antiRev || show18 || showBlocked || hideStories || customStars ||
                profileLog);
+  [TLParser refreshFeatureFlags];
 }
 
 // YES when any feature needs server responses rewritten before Telegram parses
@@ -326,16 +327,18 @@ static inline BOOL mxNeedsResponsePatching(void) {
     id (^hooked_block)(NSData *) = ^(NSData *inputData) {
       NSData *uncompressed = mxDecompressIfGzip(inputData) ?: inputData;
       NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
+      BOOL didParse = NO;
       NSData *parsed =
-          [TLParser handleResponse:uncompressed functionID:functionIDNumber];
+          [TLParser handleResponse:uncompressed functionID:functionIDNumber didParse:&didParse];
       atomic_fetch_add(&sMxParsedRespCount, 1);
       NSData *toUse = parsed ?: uncompressed;
 
-      // Fallback raw-TL anti-revoke when TLParser could not decode or rewrite
-      // a newer-layer response (e.g. updates.getDifference / getChannelDifference).
+      // Fallback raw-TL anti-revoke only when TLParser could not parse the
+      // response at all (unknown/newer layer). Parsed responses already had
+      // deletions handled on the parsed path.
       BOOL antiRev = atomic_load(&sMxAntiRevokeAny);
       BOOL antiSD = atomic_load(&sMxAntiSelfDestruct);
-      if (!parsed && (antiRev || antiSD)) {
+      if (!didParse && !parsed && (antiRev || antiSD)) {
         NSData *cleared = neutralizePayload(toUse, antiRev, antiSD);
         if (cleared)
           toUse = cleared;
@@ -740,27 +743,30 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     BOOL antiSelfDestruct = atomic_load(&sMxAntiSelfDestruct);
     BOOL modified = NO;
 
-    if (antiRevoke || antiSelfDestruct) {
-      NSData *modifiedData = neutralizePayload(
-          data, antiRevoke, antiSelfDestruct);
-      if (modifiedData) {
-        MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage neutralized");
-        data = modifiedData;
-        modified = YES;
-      }
-    }
-
-    // Rewrite push updates: strips TTL/NoForwards, and restores the original
-    // text of edited messages for Anti-Edit.
-    if (mxNeedsResponsePatching()) {
+    // Decompress once; the parsed path handles deletions, TTL and edits.
+    // The raw byte scan is only a fallback for payloads TLParser cannot parse.
+    if (antiRevoke || antiSelfDestruct || mxNeedsResponsePatching()) {
       NSData *uncompressed = mxDecompressIfGzip(data) ?: data;
-
-      NSData *strippedData =
-          [NSClassFromString(@"TLParser") stripAntiSelfDestruct:uncompressed];
-      if (strippedData) {
-        MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage TTL stripped");
-        data = strippedData;
-        modified = YES;
+      BOOL parsed = NO;
+      if (mxNeedsResponsePatching()) {
+        BOOL didParse = NO;
+        NSData *strippedData =
+            [TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse];
+        parsed = didParse;
+        if (strippedData) {
+          MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage TTL stripped");
+          data = strippedData;
+          modified = YES;
+        }
+      }
+      if (!parsed && (antiRevoke || antiSelfDestruct)) {
+        NSData *modifiedData = neutralizePayload(
+            uncompressed, antiRevoke, antiSelfDestruct);
+        if (modifiedData) {
+          MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage neutralized");
+          data = modifiedData;
+          modified = YES;
+        }
       }
     }
 
@@ -804,6 +810,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                   object:nil
                    queue:nil
               usingBlock:^(NSNotification *note) {
+                [TLParser refreshFeatureFlags];
                 [TLParser importBackgroundNotificationCache];
               }];
   // Flush queued JSON writes before iOS suspends the process.

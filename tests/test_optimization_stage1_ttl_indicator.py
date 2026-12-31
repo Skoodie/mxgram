@@ -24,7 +24,7 @@ class ApplyTtlIndicatorSourceInvariants(unittest.TestCase):
         self.assertIn("guard shouldApply else { return (message, entities) }", fn)
         # The early return must come before the HideDisappearingLabel branch
         # and before `var newEntities = entities ?? []`.
-        self.assertLess(fn.index("guard shouldApply else"), fn.index("MxHideDisappearingLabel"))
+        self.assertLess(fn.index("guard shouldApply else"), fn.index("hideDisappearingLabel"))
         self.assertLess(fn.index("guard shouldApply else"), fn.index("entities ?? []"))
 
     def test_modified_compares_effective_entity_counts(self):
