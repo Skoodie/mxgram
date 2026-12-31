@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.70",
-      "versionDate": "2026-12-31T00:47:52+01:00",
-      "versionDescription": "MxGram mx69 (test30, коммит 774962b) — добавлен стиль баннера удаления «Остров (внутри приложения)» в стиле Dynamic Island и настройка длительности показа (2 / 3 / 5 / 7 / 10 сек / До смахивания). Включает фикс определения темы из f516a85 и режим «Записать тест».",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test30/Swiftgram-13.5.1-Mx-test30.ipa",
-      "size": 95326698,
+      "version": "13.5.1.71",
+      "versionDate": "2026-12-31T01:20:18+01:00",
+      "versionDescription": "MxGram mx69 (test31, коммит 8a72857) — исправлена позиция баннера «Остров» (строго ниже safeAreaInsets, не за часами/батареей и не под вырезом), добавлен жест перетаскивания UIPanGestureRecognizer и кнопка закрытия × в режиме «До смахивания».",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test31/Swiftgram-13.5.1-Mx-test31.ipa",
+      "size": 95328488,
       "versions": [
+        {
+          "version": "13.5.1.71",
+          "date": "2026-12-31T01:20:18+01:00",
+          "localizedDescription": "MxGram mx69 (test31, коммит 8a72857) — исправлена позиция баннера «Остров» (строго ниже safeAreaInsets, не за часами/батареей и не под вырезом), добавлен жест перетаскивания UIPanGestureRecognizer и кнопка закрытия × в режиме «До смахивания».",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test31/Swiftgram-13.5.1-Mx-test31.ipa",
+          "size": 95328488
+        },
         {
           "version": "13.5.1.70",
           "date": "2026-12-31T00:47:52+01:00",
