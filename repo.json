@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.71",
-      "versionDate": "2026-12-31T01:20:18+01:00",
-      "versionDescription": "MxGram mx69 (test31, коммит 8a72857) — исправлена позиция баннера «Остров» (строго ниже safeAreaInsets, не за часами/батареей и не под вырезом), добавлен жест перетаскивания UIPanGestureRecognizer и кнопка закрытия × в режиме «До смахивания».",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test31/Swiftgram-13.5.1-Mx-test31.ipa",
-      "size": 95328488,
+      "version": "13.5.1.72",
+      "versionDate": "2026-12-31T02:00:57+01:00",
+      "versionDescription": "MxGram mx69 (test32, коммит 41635eb) — обновление проверки совместимости, сводный отчёт без Telegram ID, исправления жестов и оформления баннера «Остров».",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test32/Swiftgram-13.5.1-Mx-test32.ipa",
+      "size": 95314056,
       "versions": [
+        {
+          "version": "13.5.1.72",
+          "date": "2026-12-31T02:00:57+01:00",
+          "localizedDescription": "MxGram mx69 (test32, коммит 41635eb) — обновление проверки совместимости, сводный отчёт без Telegram ID, исправления жестов и оформления баннера «Остров».",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx69-test32/Swiftgram-13.5.1-Mx-test32.ipa",
+          "size": 95314056
+        },
         {
           "version": "13.5.1.71",
           "date": "2026-12-31T01:20:18+01:00",
