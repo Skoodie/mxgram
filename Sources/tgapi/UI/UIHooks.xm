@@ -550,6 +550,27 @@ void showUI() {
         return;
     }
 
+    // setAccessibilityLabel: may run on a background ASDisplayNode update queue.
+    // Gesture creation/attachment touches UIView, so perform it on main.
+    if (!NSThread.isMainThread) {
+        __weak ASDisplayNode *weakParent = parent;
+        NSString *labelCopy = [label copy];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ASDisplayNode *strongParent = weakParent;
+            if (strongParent) {
+                [strongParent mxAttachSupportGestureForLabel:labelCopy];
+            }
+        });
+        return;
+    }
+    [self mxAttachSupportGestureForLabel:label];
+}
+
+%new(v@:@)
+- (void)mxAttachSupportGestureForLabel:(NSString *)label {
+    ASDisplayNode *parent = [self supernode];
+    if (!parent) return;
+
     if (!parent.mxLongPressGesture) {
         UILongPressGestureRecognizer *gr = [[UILongPressGestureRecognizer alloc]
             initWithTarget:parent
@@ -2679,6 +2700,15 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     [self handleMessagesChanged:note];
 }
 - (void)handleMessagesChanged:(NSNotification *)note {
+    // MxMessageDeletedRealtime / MxMessageEditedRealtime may arrive from the
+    // network parsing thread; this handler touches ASDisplayNode/UIView and must
+    // run on the main thread.
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self handleMessagesChanged:note];
+        });
+        return;
+    }
     BOOL resume = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
     NSArray *deletedIds = note.userInfo[@"ids"];
     if (!resume && !deletedIds.count) return;
@@ -2942,6 +2972,55 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     mxLayoutChatControls(root);
 }
 
+// UI mutations must run on main: ASDisplayNode -layout can execute on a
+// background layout queue. These helpers never touch node.view off-main.
+static void mxHideNodeOnMain(ASDisplayNode *node) {
+    if (!node) return;
+    if (!NSThread.isMainThread) {
+        __weak ASDisplayNode *weakNode = node;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ASDisplayNode *strongNode = weakNode;
+            if (strongNode) mxHideNodeOnMain(strongNode);
+        });
+        return;
+    }
+    UIView *view = node.view;
+    if (!view) return;
+    view.hidden = YES;
+    view.alpha = 0.0;
+}
+
+static void mxApplyProfileHeaderUI(ASDisplayNode *node) {
+    if (!node) return;
+    if (!NSThread.isMainThread) {
+        __weak ASDisplayNode *weakNode = node;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ASDisplayNode *strongNode = weakNode;
+            if (strongNode) mxApplyProfileHeaderUI(strongNode);
+        });
+        return;
+    }
+    NSString *cls = NSStringFromClass([node class]);
+    long long peerId = 0;
+    peerId = [[NSClassFromString(@"TLParser") performSelector:@selector(getPeerIdFromNode:) withObject:node] longLongValue];
+
+    BOOL headerHasNoPeer = NO;
+    if ([node respondsToSelector:@selector(peer)]) {
+        headerHasNoPeer = ([node peer] == nil);
+    }
+    if (peerId == 0 && headerHasNoPeer) {
+        peerId = atomic_load(&sMxLastKnownUserId);
+    }
+    if (!atomic_load(&sMxHideMxBadge)) {
+        recursiveSearchAndInject(node, node, peerId);
+    } else {
+        UIView *oldBadge = [node.view viewWithTag:9988];
+        if (oldBadge) [oldBadge removeFromSuperview];
+    }
+    mxDiagProfileNode(cls, peerId, node);
+    injectGhostExceptionButton(node, peerId);
+}
+
 %hook ASDisplayNode
 - (void)didEnterHierarchy {
     %orig;
@@ -2960,8 +3039,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     BOOL disableAds = atomic_load(&sMxDisableAllAds);
     if (disableAds) {
         if (nodeFlags & kMxNodeFlagAdClass) {
-            self.view.hidden = YES;
-            self.view.alpha = 0.0;
+            mxHideNodeOnMain(self);
             return;
         }
         if (nodeFlags & kMxNodeFlagChatMessage) {
@@ -2972,8 +3050,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
                         id message = [item valueForKey:@"message"];
                         if (message && [message respondsToSelector:NSSelectorFromString(@"adAttribute")]) {
                             if ([message valueForKey:@"adAttribute"] != nil) {
-                                self.view.hidden = YES;
-                                self.view.alpha = 0.0;
+                                mxHideNodeOnMain(self);
                                 return;
                             }
                         }
@@ -2984,30 +3061,11 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     }
 
     if (atomic_load(&sMxHideStories) && (nodeFlags & kMxNodeFlagStory)) {
-        self.view.hidden = YES;
-        self.view.alpha = 0.0;
+        mxHideNodeOnMain(self);
     }
 
     if (nodeFlags & kMxNodeFlagProfileHeader) {
-        NSString *cls = NSStringFromClass([self class]);
-        long long peerId = 0;
-        peerId = [[NSClassFromString(@"TLParser") performSelector:@selector(getPeerIdFromNode:) withObject:self] longLongValue];
-
-        BOOL headerHasNoPeer = NO;
-        if ([self respondsToSelector:@selector(peer)]) {
-            headerHasNoPeer = ([self peer] == nil);
-        }
-        if (peerId == 0 && headerHasNoPeer) {
-            peerId = atomic_load(&sMxLastKnownUserId);
-        }
-        if (!atomic_load(&sMxHideMxBadge)) {
-            recursiveSearchAndInject(self, self, peerId);
-        } else {
-            UIView *oldBadge = [self.view viewWithTag:9988];
-            if (oldBadge) [oldBadge removeFromSuperview];
-        }
-        mxDiagProfileNode(cls, peerId, self);
-        injectGhostExceptionButton(self, peerId);
+        mxApplyProfileHeaderUI(self);
     }
 
     if ((nodeFlags & kMxNodeFlagChatMessage) == 0) {

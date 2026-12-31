@@ -1,4 +1,5 @@
 import Foundation
+import ObjectiveC
 import tgapiC
 import os
 
@@ -3050,11 +3051,15 @@ class TLParser: NSObject {
         mxLog(logInfo, catAntiEdit, "Version saved", count: Int64(savedCount))
 
         // Only nudge the UI when a new version was actually persisted.
-        NotificationCenter.default.post(
-            name: NSNotification.Name("MxMessageEditedRealtime"),
-            object: nil,
-            userInfo: ["ids": [NSNumber(value: data.id)]]
-        )
+        // This method runs on the network parsing thread; UI observers touch
+        // ASDisplayNode/UIView, so the notification must be delivered on main.
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: NSNotification.Name("MxMessageEditedRealtime"),
+                object: nil,
+                userInfo: ["ids": [NSNumber(value: data.id)]]
+            )
+        }
     }
 
     /// Applied to every batch of loaded messages. Records only; the batch is
@@ -3097,43 +3102,27 @@ class TLParser: NSObject {
         return (final, newChats, changedChats || changedTTL)
     }
 
-    /// Dynamically extracts message.id.id from a ChatMessageItem using string description parsing.
-    /// This is safer than Mirror because it bypasses computed properties and layout differences.
+    // Compiled once. Previously each call built up to five NSRegularExpression
+    // objects on the layout hot path.
+    private static let msgIdDescRegex = try? NSRegularExpression(pattern: "MessageId\\(peerId: [^,]+, namespace: [^,]+, id: (\\d+)\\)", options: [])
+    private static let rawValueIdRegex = try? NSRegularExpression(pattern: "rawValue: \\d+\\):\\d+_(\\d+)", options: [])
+    private static let messageIdFallbackRegex = try? NSRegularExpression(pattern: "messageId: (\\d+)", options: [])
+
+    private static func firstInt32Group(_ regex: NSRegularExpression?, in text: String) -> Int32? {
+        guard let regex = regex, !text.isEmpty else { return nil }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: nsRange),
+              match.numberOfRanges > 1,
+              let idRange = Range(match.range(at: 1), in: text),
+              let id = Int32(text[idRange]) else { return nil }
+        return id
+    }
+
+    /// Dynamically extracts message.id.id from a ChatMessageItem.
+    /// Mirror reflection runs first (cheap); description regex fallbacks are
+    /// kept for shapes Mirror cannot see and are only reached when Mirror fails.
+    /// No dump() here: this is called from -layout and must stay bounded.
     @objc static func getMessageId(from item: Any) -> NSNumber? {
-        let description = String(describing: item)
-        
-        let pattern = "MessageId\\(peerId: [^,]+, namespace: [^,]+, id: (\\d+)\\)"
-        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
-            let nsRange = NSRange(description.startIndex..<description.endIndex, in: description)
-            if let match = regex.firstMatch(in: description, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: description), let id = Int32(description[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
-        // NEW PATTERN: Matches "id: 0:id(rawValue: 8310923053):0_11639"
-        let rawValuePattern = "rawValue: \\d+\\):\\d+_(\\d+)"
-        if let regex = try? NSRegularExpression(pattern: rawValuePattern, options: []) {
-            let nsRange = NSRange(description.startIndex..<description.endIndex, in: description)
-            if let match = regex.firstMatch(in: description, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: description), let id = Int32(description[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
-        let fallbackPattern = "messageId: (\\d+)"
-        if let regex = try? NSRegularExpression(pattern: fallbackPattern, options: []) {
-            let nsRange = NSRange(description.startIndex..<description.endIndex, in: description)
-            if let match = regex.firstMatch(in: description, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: description), let id = Int32(description[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
-        // Also try standard mirror reflection
         let mirror = Mirror(reflecting: item)
         for child in mirror.children {
             if child.label == "message" || child.label == "firstMessage" || child.label == "content" {
@@ -3148,32 +3137,13 @@ class TLParser: NSObject {
                 if let id = extractId(fromMessage: child.value) { return id }
             }
         }
-        
-        // Safe shallow dump. Limits depth to 5 to completely avoid the infinite recursion lag,
-        // but goes deep enough to print the MessageId which is usually at depth 1 to 4.
-        var dumpStr = ""
-        dump(item, to: &dumpStr, maxDepth: 5, maxItems: 200)
-        
-        let dumpPattern = "MessageId.*?id: (\\d+)"
-        if let regex = try? NSRegularExpression(pattern: dumpPattern, options: [.dotMatchesLineSeparators]) {
-            let nsRange = NSRange(dumpStr.startIndex..<dumpStr.endIndex, in: dumpStr)
-            if let match = regex.firstMatch(in: dumpStr, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: dumpStr), let id = Int32(dumpStr[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
-        let dumpRawValuePattern = "rawValue: \\d+\\):\\d+_(\\d+)"
-        if let regex = try? NSRegularExpression(pattern: dumpRawValuePattern, options: []) {
-            let nsRange = NSRange(dumpStr.startIndex..<dumpStr.endIndex, in: dumpStr)
-            if let match = regex.firstMatch(in: dumpStr, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: dumpStr), let id = Int32(dumpStr[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
+
+        // Fallback: string description parsing for shapes Mirror cannot see.
+        let description = String(describing: item)
+        if let id = firstInt32Group(msgIdDescRegex, in: description) { return NSNumber(value: id) }
+        // Matches "id: 0:id(rawValue: 8310923053):0_11639"
+        if let id = firstInt32Group(rawValueIdRegex, in: description) { return NSNumber(value: id) }
+        if let id = firstInt32Group(messageIdFallbackRegex, in: description) { return NSNumber(value: id) }
         return nil
     }
 
@@ -3310,14 +3280,62 @@ class TLParser: NSObject {
     /// Capped so a failing extraction cannot flood the log from -layout.
     private static var peerKeyReports = 0
 
+    // Per-node cache for msgId / peerKey. The entry keeps a WEAK reference to
+    // the node's `item`, so reusing an ASDisplayNode for another message
+    // invalidates the cache automatically and a freed item address can never
+    // alias a new object (ObjectIdentifier reuse). No strong reference is kept.
+    private final class MxNodeCacheEntry: NSObject {
+        weak var item: AnyObject?
+        let value: NSNumber
+        init(item: AnyObject, value: NSNumber) {
+            self.item = item
+            self.value = value
+        }
+    }
+
+    private static let msgIdNodeCacheKey = NSObject()
+    private static let peerKeyNodeCacheKey = NSObject()
+
+    private static func referenceObject(_ value: Any) -> AnyObject? {
+        let unwrapped = unwrapOptional(value)
+        guard Mirror(reflecting: unwrapped).displayStyle == .class else { return nil }
+        return unwrapped as AnyObject
+    }
+
+    private static func nodeCacheKeyPointer(_ key: NSObject) -> UnsafeRawPointer {
+        return UnsafeRawPointer(Unmanaged.passUnretained(key).toOpaque())
+    }
+
+    private static func cachedNodeNumber(_ node: Any, key: NSObject, item: AnyObject) -> NSNumber? {
+        let obj = node as AnyObject
+        guard let entry = objc_getAssociatedObject(obj, nodeCacheKeyPointer(key)) as? MxNodeCacheEntry,
+              entry.item === item else { return nil }
+        return entry.value
+    }
+
+    private static func storeNodeNumber(_ node: Any, key: NSObject, item: AnyObject, value: NSNumber) {
+        let obj = node as AnyObject
+        let entry = MxNodeCacheEntry(item: item, value: value)
+        objc_setAssociatedObject(obj, nodeCacheKeyPointer(key), entry, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
     @objc static func getMessagePeerKeyFromNode(_ node: Any) -> NSNumber? {
         var currentMirror: Mirror? = Mirror(reflecting: node)
         var foundItem: Any?
         while let mirror = currentMirror {
             for child in mirror.children where child.label == "item" {
+                let itemRef = referenceObject(child.value)
+                if let itemRef = itemRef,
+                   let cached = cachedNodeNumber(node, key: peerKeyNodeCacheKey, item: itemRef) {
+                    return cached
+                }
                 if let key = peerKey(fromItem: child.value) {
+                    let value = NSNumber(value: key)
+                    if let itemRef = itemRef {
+                        storeNodeNumber(node, key: peerKeyNodeCacheKey, item: itemRef, value: value)
+                    }
                     reportPeerKey(key)
-                    return NSNumber(value: key)
+                    return value
                 }
                 if foundItem == nil { foundItem = child.value }
             }
@@ -3381,43 +3399,35 @@ class TLParser: NSObject {
 
     private static var peerKeyFailureReports = 0
 
-    /// Dynamically extracts message ID from a ChatMessageBubbleItemNode
+    /// Dynamically extracts message ID from a ChatMessageBubbleItemNode.
+    /// Successful results are cached on the node keyed by the identity of its
+    /// `item`; the regex fallbacks use the statically compiled patterns.
     @objc static func getMessageIdFromNode(_ node: Any) -> NSNumber? {
         var currentMirror: Mirror? = Mirror(reflecting: node)
         while let mirror = currentMirror {
             for child in mirror.children {
                 if child.label == "item" {
+                    let itemRef = referenceObject(child.value)
+                    if let itemRef = itemRef,
+                       let cached = cachedNodeNumber(node, key: msgIdNodeCacheKey, item: itemRef) {
+                        return cached
+                    }
                     if let id = getMessageId(from: child.value) {
+                        if let itemRef = itemRef {
+                            storeNodeNumber(node, key: msgIdNodeCacheKey, item: itemRef, value: id)
+                        }
                         return id
                     }
                 }
             }
             currentMirror = mirror.superclassMirror
         }
-        
+
         // If reflection completely fails to find 'item', try parsing the node's string description.
         // This is 100% safe (unlike dump) and might reveal the message ID if the node implements CustomStringConvertible.
         let nodeDesc = String(describing: node)
-        let pattern = "MessageId\\(peerId: [^,]+, namespace: [^,]+, id: (\\d+)\\)"
-        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
-            let nsRange = NSRange(nodeDesc.startIndex..<nodeDesc.endIndex, in: nodeDesc)
-            if let match = regex.firstMatch(in: nodeDesc, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: nodeDesc), let id = Int32(nodeDesc[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
-        let fallbackPattern = "messageId: (\\d+)"
-        if let regex = try? NSRegularExpression(pattern: fallbackPattern, options: []) {
-            let nsRange = NSRange(nodeDesc.startIndex..<nodeDesc.endIndex, in: nodeDesc)
-            if let match = regex.firstMatch(in: nodeDesc, options: [], range: nsRange) {
-                if let idRange = Range(match.range(at: 1), in: nodeDesc), let id = Int32(nodeDesc[idRange]) {
-                    return NSNumber(value: id)
-                }
-            }
-        }
-        
+        if let id = firstInt32Group(msgIdDescRegex, in: nodeDesc) { return NSNumber(value: id) }
+        if let id = firstInt32Group(messageIdFallbackRegex, in: nodeDesc) { return NSNumber(value: id) }
         return nil
     }
 
