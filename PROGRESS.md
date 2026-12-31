@@ -47,7 +47,7 @@
 - Компиляция Swift/ObjC, TSan и проверка на iPhone — **не выполнялись**.
 - Откат: `git revert <commit Stage 3>`.
 
-## Stage 4 — P0-2 кэш `msgId`/`peerKey`, убрать regex/dump из горячего пути (код готов, ожидает сборки)
+## Stage 4 — P0-2 кэш `msgId`/`peerKey`, убрать regex/dump из горячего пути (выполнено)
 
 - Изменён `Sources/tgapi/TLParser.swift`:
   - `import ObjectiveC`;
@@ -57,8 +57,22 @@
   - `getMessageIdFromNode`/`getMessagePeerKeyFromNode` используют кэш; regex-фолбэк в `getMessageIdFromNode` — на статических regex, без `dump`.
 - Добавлен тест `tests/test_optimization_stage4_msgid_cache.py`.
 - Тесты: `Ran 213 tests in 0.571s — OK (skipped=1)`.
-- Компиляция: **ожидает Codemagic**. iPhone-проверка (Time Profiler, бейджи/маркеры) — не выполнялась.
+- **Codemagic build:** build `6b3660ea9caacd3d6d85fdee` (коммит `83526f0`) — `finished`, все шаги `success`, артефакт `mxgram_56_artifacts.zip` (1 192 570 B). Компиляция подтверждена.
+- iPhone-проверка (Time Profiler, бейджи/маркеры) — не выполнялась.
 - Откат: `git revert <commit Stage 4>`.
+
+## Stage 5a — P0-1a лёгкий кэш `_deletedIds` (код готов, ожидает сборки)
+
+- Изменён `Sources/tgapi/TLParser.swift`:
+  - `deletedIdsLock = NSLock()`, `deletedIdsPersistQueue` (serial, utility), `_deletedIdsPersistPending`/`_deletedIdsPersistInFlight` (только на очереди);
+  - `isDeletedMessage` больше не использует `deletedQueue.sync` — только `deletedIdsLock`;
+  - `rememberDeletion` выполняет вставку/вытеснение под локом, снимок COW и `scheduleDeletedIdsPersist` (вне лока; коалесцинговая запись в `UserDefaults` на serial-очереди, FIFO — последний снимок побеждает);
+  - `loadPersistedIds` перенесён с `deletedQueue.async(flags: .barrier)` на `deletedIdsPersistQueue`, объединяет загруженное через `formUnion` (не перетирает конкурентные вставки); fallback по `_deletedLogCache` читает копию через `deletedQueue.sync`;
+  - формат ключей/значений `MxDeletedMsgIdsByAccount` и лимит 1000 сохранены.
+- Добавлен тест `tests/test_optimization_stage5a_deleted_ids_cache.py`.
+- Тесты: `Ran 218 tests in 0.609s — OK (skipped=1)`.
+- Компиляция: **ожидает Codemagic**.
+- Откат: `git revert <commit Stage 5a>`.
 
 ## Непроведённые проверки (накопленно)
 

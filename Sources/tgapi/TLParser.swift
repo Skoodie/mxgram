@@ -31,6 +31,14 @@ class TLParser: NSObject {
     private static var _deletedIds = [String: Set<Int64>]()
     private static let udKey = "MxDeletedMsgIdsByAccount"
     private static var _loaded = false
+    // Guards _deletedIds and _loaded. Never held while touching deletedQueue,
+    // UserDefaults or any other lock; isDeleted() on the main thread only takes
+    // this lock, so it can no longer block behind deletedQueue's JSON/file I/O.
+    private static let deletedIdsLock = NSLock()
+    private static let deletedIdsPersistQueue = DispatchQueue(label: "com.mx.deletedIds.persist", qos: .utility)
+    // Accessed only on deletedIdsPersistQueue.
+    private static var _deletedIdsPersistPending: [String: Set<Int64>]?
+    private static var _deletedIdsPersistInFlight = false
     private static var protectedChannelIds = Set<Int64>()
 
     /// Called from ObjC (Hooks.xm) before zeroing message IDs in anti-revoke.
@@ -443,18 +451,42 @@ class TLParser: NSObject {
 
     private static func rememberDeletion(accountId: Int64, peer: Int64, id: Int32) {
         guard accountId > 0 else { return }
-        deletedQueue.async(flags: .barrier) {
-            let key = "\(accountId):\(id)"
-            guard _deletedIds[key, default: []].insert(peer).inserted else { return }
-            if _deletedIds.count > 1000 {
-                let oldest = _deletedIds.keys.filter { $0 != key }.min {
-                    (Int32($0.split(separator: ":").last ?? "0") ?? 0) <
-                    (Int32($1.split(separator: ":").last ?? "0") ?? 0)
-                }
-                if let oldest = oldest { _deletedIds.removeValue(forKey: oldest) }
+        let key = "\(accountId):\(id)"
+        deletedIdsLock.lock()
+        guard _deletedIds[key, default: []].insert(peer).inserted else {
+            deletedIdsLock.unlock()
+            return
+        }
+        if _deletedIds.count > 1000 {
+            let oldest = _deletedIds.keys.filter { $0 != key }.min {
+                (Int32($0.split(separator: ":").last ?? "0") ?? 0) <
+                (Int32($1.split(separator: ":").last ?? "0") ?? 0)
             }
-            let saved = _deletedIds.mapValues { scopes in scopes.map { NSNumber(value: $0) } }
-            UserDefaults.standard.set(saved, forKey: udKey)
+            if let oldest = oldest { _deletedIds.removeValue(forKey: oldest) }
+        }
+        let snapshot = _deletedIds
+        deletedIdsLock.unlock()
+        scheduleDeletedIdsPersist(snapshot)
+    }
+
+    /// Serialises MxDeletedMsgIdsByAccount off the hot path. Runs only on
+    /// deletedIdsPersistQueue; coalesces bursts to the latest snapshot while
+    /// keeping FIFO order so the newest snapshot always wins.
+    private static func scheduleDeletedIdsPersist(_ snapshot: [String: Set<Int64>]) {
+        deletedIdsPersistQueue.async {
+            _deletedIdsPersistPending = snapshot
+            if _deletedIdsPersistInFlight { return }
+            _deletedIdsPersistInFlight = true
+            while let pending = _deletedIdsPersistPending {
+                _deletedIdsPersistPending = nil
+                var saved = [String: [NSNumber]]()
+                saved.reserveCapacity(pending.count)
+                for (key, scopes) in pending {
+                    saved[key] = scopes.map { NSNumber(value: $0) }
+                }
+                UserDefaults.standard.set(saved, forKey: udKey)
+            }
+            _deletedIdsPersistInFlight = false
         }
     }
 
@@ -1530,36 +1562,50 @@ class TLParser: NSObject {
     private static func isDeletedMessage(id: Int32, peer: Int64) -> Bool {
         let owner = currentAccountId()
         guard owner > 0 else { return false }
-        return deletedQueue.sync {
-            guard let scopes = _deletedIds["\(owner):\(id)"] else { return false }
-            if scopes.contains(peer) { return true }
-            // Anything that is not a channel shares the account-wide range, so a
-            // cloudScope entry answers for all of them.
-            return scopes.contains(cloudScope) && peer > -1_000_000_000_000
-        }
+        deletedIdsLock.lock()
+        defer { deletedIdsLock.unlock() }
+        guard let scopes = _deletedIds["\(owner):\(id)"] else { return false }
+        if scopes.contains(peer) { return true }
+        // Anything that is not a channel shares the account-wide range, so a
+        // cloudScope entry answers for all of them.
+        return scopes.contains(cloudScope) && peer > -1_000_000_000_000
     }
 
     /// Load persisted deleted IDs from UserDefaults into memory (call once at startup).
     @objc static func loadPersistedIds() {
-        deletedQueue.async(flags: .barrier) {
-            guard !_loaded else { return }
+        deletedIdsPersistQueue.async {
+            deletedIdsLock.lock()
+            if _loaded {
+                deletedIdsLock.unlock()
+                return
+            }
             _loaded = true
+            deletedIdsLock.unlock()
+
             // Bare legacy ids have no owner. Restore only from scoped log entries.
+            var loaded = [String: Set<Int64>]()
             if let stored = UserDefaults.standard.dictionary(forKey: udKey) {
                 for (key, value) in stored {
                     guard let scopes = value as? [NSNumber] else { continue }
-                    _deletedIds[key] = Set(scopes.map { $0.int64Value })
+                    loaded[key] = Set(scopes.map { $0.int64Value })
                 }
             } else {
-                for entry in _deletedLogCache {
+                let entries = deletedQueue.sync { _deletedLogCache }
+                for entry in entries {
                     guard let acc = (entry["accountId"] as? NSNumber)?.int64Value, acc > 0,
                           let peer = (entry["peer"] as? NSNumber)?.int64Value, peer != 0,
                           let id = (entry["id"] as? NSNumber)?.int32Value, id > 0 else { continue }
-                    _deletedIds["\(acc):\(id)", default: []].insert(peer)
+                    loaded["\(acc):\(id)", default: []].insert(peer)
                 }
             }
-            mxLog(logInfo, catAntiDelete, "Deleted ids loaded", count: Int64(_deletedIds.count))
-            diag("anti-revoke loaded \(_deletedIds.count) deleted ids")
+            deletedIdsLock.lock()
+            for (key, scopes) in loaded {
+                _deletedIds[key, default: []].formUnion(scopes)
+            }
+            let count = _deletedIds.count
+            deletedIdsLock.unlock()
+            mxLog(logInfo, catAntiDelete, "Deleted ids loaded", count: Int64(count))
+            diag("anti-revoke loaded \(count) deleted ids")
         }
         loadEditHistory()
         installApiLogger()
