@@ -184,6 +184,17 @@ static void mxPersistLocked(void) {
     MxDebugLogSetProtectionStatValue(MxProtStatEnabledAntiEditAccounts, enEdit);
 }
 
+static MxCachedAccountRule *mxCopyRuleSnapshotLocked(MxCachedAccountRule *rule) {
+    if (!rule) return nil;
+    MxCachedAccountRule *copy = [[MxCachedAccountRule alloc] init];
+    copy.hasExplicitFlags = rule.hasExplicitFlags;
+    copy.antiDelete = rule.antiDelete;
+    copy.antiEdit = rule.antiEdit;
+    copy.chatMode = rule.chatMode;
+    copy.peers = rule.peers ?: @{};
+    return copy;
+}
+
 static BOOL mxEvalRuleForFeature(MxAccountProtectionMode mode,
                                  BOOL globalEnabled,
                                  MxCachedAccountRule *rule,
@@ -191,6 +202,12 @@ static BOOL mxEvalRuleForFeature(MxAccountProtectionMode mode,
                                  int64_t peerId,
                                  BOOL isDelete,
                                  BOOL isNSE) {
+    if (mode != MxAccountProtectionModeAll &&
+        mode != MxAccountProtectionModeSelected &&
+        mode != MxAccountProtectionModeOff) {
+        MxDebugLogRecordProtectionStat(isNSE ? MxProtStatNSESkippedDisabled : MxProtStatSkippedDisabled, 1);
+        return NO;
+    }
     if (isNSE) {
         MxDebugLogRecordProtectionStat(MxProtStatNSEChecks, 1);
     } else {
@@ -292,7 +309,10 @@ BOOL MxProtectionShouldProtectDelete(int64_t accountId, int64_t peerId) {
     mxEnsureLoadedLocked();
     MxAccountProtectionMode mode = sCachedMode;
     BOOL glob = sGlobalAntiDelete;
-    MxCachedAccountRule *rule = (accountId > 0) ? sCachedAccounts[@(accountId)] : nil;
+    MxCachedAccountRule *rule = nil;
+    if (accountId > 0) {
+        rule = mxCopyRuleSnapshotLocked(sCachedAccounts[@(accountId)]);
+    }
     os_unfair_lock_unlock(&sPolicyLock);
     return mxEvalRuleForFeature(mode, glob, rule, accountId, peerId, YES, NO);
 }
@@ -302,7 +322,10 @@ BOOL MxProtectionShouldProtectEdit(int64_t accountId, int64_t peerId) {
     mxEnsureLoadedLocked();
     MxAccountProtectionMode mode = sCachedMode;
     BOOL glob = sGlobalAntiEdit;
-    MxCachedAccountRule *rule = (accountId > 0) ? sCachedAccounts[@(accountId)] : nil;
+    MxCachedAccountRule *rule = nil;
+    if (accountId > 0) {
+        rule = mxCopyRuleSnapshotLocked(sCachedAccounts[@(accountId)]);
+    }
     os_unfair_lock_unlock(&sPolicyLock);
     return mxEvalRuleForFeature(mode, glob, rule, accountId, peerId, NO, NO);
 }
@@ -320,16 +343,28 @@ static BOOL mxEvalFromDefaults(NSUserDefaults *defaults, int64_t accountId, int6
     if (!glob) return NO;
 
     NSDictionary *raw = [defaults dictionaryForKey:kMxProtectionPolicyKey];
-    MxAccountProtectionMode mode = raw[@"mode"] ? (MxAccountProtectionMode)[raw[@"mode"] integerValue] : MxAccountProtectionModeAll;
+    NSInteger modeVal = raw[@"mode"] ? [raw[@"mode"] integerValue] : MxAccountProtectionModeAll;
+    if (modeVal < MxAccountProtectionModeAll || modeVal > MxAccountProtectionModeOff) {
+        // Unknown/corrupted policy mode: fail closed for NSE instead of
+        // falling through into the permissive All-accounts branch.
+        MxDebugLogRecordProtectionStat(MxProtStatNSESkippedDisabled, 1);
+        return NO;
+    }
+    MxAccountProtectionMode mode = (MxAccountProtectionMode)modeVal;
     MxCachedAccountRule *rule = nil;
     if (accountId > 0 && [raw[@"accounts"] isKindOfClass:[NSDictionary class]]) {
         NSDictionary *entry = raw[@"accounts"][[NSString stringWithFormat:@"%lld", accountId]];
         if ([entry isKindOfClass:[NSDictionary class]]) {
+            NSInteger chatModeVal = entry[@"chatMode"] ? [entry[@"chatMode"] integerValue] : MxChatProtectionModeAll;
+            if (chatModeVal < MxChatProtectionModeAll || chatModeVal > MxChatProtectionModeOff) {
+                MxDebugLogRecordProtectionStat(MxProtStatNSESkippedDisabled, 1);
+                return NO;
+            }
             rule = [[MxCachedAccountRule alloc] init];
             rule.hasExplicitFlags = entry[@"hasExplicitFlags"] ? [entry[@"hasExplicitFlags"] boolValue] : NO;
             rule.antiDelete = entry[@"antiDelete"] ? [entry[@"antiDelete"] boolValue] : NO;
             rule.antiEdit = entry[@"antiEdit"] ? [entry[@"antiEdit"] boolValue] : NO;
-            rule.chatMode = entry[@"chatMode"] ? (MxChatProtectionMode)[entry[@"chatMode"] integerValue] : MxChatProtectionModeAll;
+            rule.chatMode = (MxChatProtectionMode)chatModeVal;
             rule.peers = [entry[@"peers"] isKindOfClass:[NSDictionary class]] ? entry[@"peers"] : @{};
         }
     }

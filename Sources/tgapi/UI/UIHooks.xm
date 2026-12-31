@@ -134,17 +134,33 @@ static const void *kMxScrollScanSigKey = &kMxScrollScanSigKey;
 // getActiveTGLocalization() below for what the host app named a row on screen.
 #define MxLoc(key) [MxLocalization localizedStringForKey:(key)]
 
+static os_unfair_lock sMxTGLocLock = OS_UNFAIR_LOCK_INIT;
 static TGLocalization *TGLocalizationShared = nil;
 
+static TGLocalization *mxGetSharedTGLocalization(void) {
+    os_unfair_lock_lock(&sMxTGLocLock);
+    TGLocalization *loc = TGLocalizationShared;
+    os_unfair_lock_unlock(&sMxTGLocLock);
+    return loc;
+}
+
+static void mxSetSharedTGLocalization(TGLocalization *loc) {
+    if (!loc) return;
+    os_unfair_lock_lock(&sMxTGLocLock);
+    TGLocalizationShared = loc;
+    os_unfair_lock_unlock(&sMxTGLocLock);
+}
+
 static TGLocalization *getActiveTGLocalization(void) {
-    if (TGLocalizationShared) return TGLocalizationShared;
+    TGLocalization *cached = mxGetSharedTGLocalization();
+    if (cached) return cached;
     @try {
         Class cls = objc_getClass("LegacyComponentsGlobals");
         if (cls && [cls respondsToSelector:@selector(provider)]) {
             id provider = [cls performSelector:@selector(provider)];
             if ([provider respondsToSelector:@selector(effectiveLocalization)]) {
                 TGLocalization *loc = [provider performSelector:@selector(effectiveLocalization)];
-                if (loc) { TGLocalizationShared = loc; return loc; }
+                if (loc) { mxSetSharedTGLocalization(loc); return loc; }
             }
         }
     } @catch (...) {}
@@ -347,7 +363,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 // anywhere in the tree. objc_getClass returned nil for both, so %init simply
 // skipped them.
 
-static BOOL _mxGestureAttached = NO;
+static atomic_bool _mxGestureAttached = false;
 
 // Helper target object for late-attached gestures
 @interface MxGestureTarget : NSObject
@@ -366,8 +382,8 @@ static void tryAttachMxGesture(void);
 
 %hook TGLocalization
 - (id)get:(id)key {
-    TGLocalizationShared = self;
-    if (!_mxGestureAttached) {
+    mxSetSharedTGLocalization(self);
+    if (!atomic_load(&_mxGestureAttached)) {
         dispatch_async(dispatch_get_main_queue(), ^{
             tryAttachMxGesture();
         });
@@ -378,9 +394,9 @@ static void tryAttachMxGesture(void);
 - (id)initWithVersion:(int)a code:(id)b dict:(id)c isActive:(BOOL)d {
     TGLocalization *instance = %orig;
     if (instance) {
-        TGLocalizationShared = instance;
+        mxSetSharedTGLocalization(instance);
         // Settings may already be rendered — try to attach gesture now
-        if (!_mxGestureAttached) {
+        if (!atomic_load(&_mxGestureAttached)) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 tryAttachMxGesture();
             });
@@ -409,7 +425,7 @@ static void tryAttachMxGestureInView(UIView *view) {
                         initWithTarget:_mxGestureTarget action:@selector(handleLongPress:)];
                     gr.cancelsTouchesInView = YES;
                     [parent addGestureRecognizer:gr];
-                    _mxGestureAttached = YES;
+                    atomic_store(&_mxGestureAttached, true);
                     MX_LOG_DEBUG(MxLogCatUI, "Settings gesture late-attached");
                 }
             }
@@ -418,7 +434,7 @@ static void tryAttachMxGestureInView(UIView *view) {
     }
     for (UIView *sub in view.subviews) {
         tryAttachMxGestureInView(sub);
-        if (_mxGestureAttached) return;
+        if (atomic_load(&_mxGestureAttached)) return;
     }
 }
 
@@ -440,7 +456,7 @@ static UIWindow *mxActiveKeyWindow(void) {
 }
 
 static void tryAttachMxGesture(void) {
-    if (_mxGestureAttached) return;
+    if (atomic_load(&_mxGestureAttached)) return;
     UIWindow *window = mxActiveKeyWindow();
     if (window) tryAttachMxGestureInView(window);
 }
