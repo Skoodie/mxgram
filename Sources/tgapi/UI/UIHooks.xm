@@ -51,6 +51,7 @@ enum {
     kMxNodeFlagStory             = 1 << 2,
     kMxNodeFlagAdClass           = 1 << 3,
     kMxNodeFlagAccessibilityArea = 1 << 4,
+    kMxNodeFlagPinnedPanel       = 1 << 5,
 };
 
 static uint32_t mxNodeFlagsForClass(Class cls) {
@@ -79,6 +80,7 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
         if ([name containsString:@"ChatSponsoredMessage"] ||
             [name containsString:@"ChatChannelAdItemNode"]) flags |= kMxNodeFlagAdClass;
         if ([name containsString:@"AccessibilityAreaNode"]) flags |= kMxNodeFlagAccessibilityArea;
+        if ([name containsString:@"ChatPinnedMessageTitlePanelNode"]) flags |= kMxNodeFlagPinnedPanel;
     }
 
     os_unfair_lock_lock(&lock);
@@ -2878,11 +2880,82 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
     MX_LOG_VERBOSE(MxLogCatUI, "Edit badge updated");
 }
 
+static const NSInteger kMxChatDeletedPillTag = 998811;
+static const NSInteger kMxChatProtectionTag = 998812;
+
+// Keep the panel weak and scoped to the chat that owns it. Its height changes
+// with the pinned item, the font and the current Swiftgram layout.
+static void mxLayoutChatControls(UIView *root) {
+    if (!root) return;
+    CGFloat safeTop = root.safeAreaInsets.top > 0 ? root.safeAreaInsets.top : 44.0;
+    CGFloat top = safeTop + 56.0;
+    MxWeakBox *box = objc_getAssociatedObject(root, "mxPinnedPanel");
+    UIView *panel = box.object;
+    if (panel && !panel.hidden && panel.alpha > 0.01 && [panel isDescendantOfView:root]) {
+        CGRect bounds = [panel convertRect:panel.bounds toView:root];
+        if (!CGRectIsEmpty(bounds) && CGRectIntersectsRect(bounds, root.bounds)) {
+            top = MAX(top, CGRectGetMaxY(bounds) + 8.0);
+        }
+    }
+    UIView *shield = [root viewWithTag:kMxChatProtectionTag];
+    UIView *pill = [root viewWithTag:kMxChatDeletedPillTag];
+    CGFloat right = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 12.0;
+    CGRect shieldFrame = CGRectMake(right - 32.0, top, 32.0, 32.0);
+    CGRect pillFrame = CGRectMake(right - 104.0, top, 64.0, 32.0);
+    if (shield && !CGRectEqualToRect(shield.frame, shieldFrame)) shield.frame = shieldFrame;
+    if (pill && !CGRectEqualToRect(pill.frame, pillFrame)) pill.frame = pillFrame;
+}
+
+static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
+    if (!NSThread.isMainThread) {
+        __weak ASDisplayNode *weakNode = node;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (weakNode) mxUpdatePinnedPanel(weakNode, attached);
+        });
+        return;
+    }
+    MxWeakBox *host = objc_getAssociatedObject(node, "mxPinnedHost");
+    UIView *root = host.object;
+    if (attached) {
+        UIView *panel = node.view;
+        UIResponder *responder = panel;
+        while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
+        UIViewController *controller = (UIViewController *)responder;
+        if (!controller.isViewLoaded || ![panel isDescendantOfView:controller.view]) return;
+        root = controller.view;
+        if (!host) {
+            host = [MxWeakBox new];
+            objc_setAssociatedObject(node, "mxPinnedHost", host, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        host.object = root;
+        MxWeakBox *box = objc_getAssociatedObject(root, "mxPinnedPanel");
+        if (!box) {
+            box = [MxWeakBox new];
+            objc_setAssociatedObject(root, "mxPinnedPanel", box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        box.object = panel;
+    } else {
+        MxWeakBox *box = objc_getAssociatedObject(root, "mxPinnedPanel");
+        if (box.object == node.view) box.object = nil;
+        host.object = nil;
+    }
+    mxLayoutChatControls(root);
+}
+
 %hook ASDisplayNode
+- (void)didEnterHierarchy {
+    %orig;
+    if (mxNodeFlagsForClass([self class]) & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
+}
+- (void)didExitHierarchy {
+    %orig;
+    if (mxNodeFlagsForClass([self class]) & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, NO);
+}
 - (void)layout {
     %orig;
 
     uint32_t nodeFlags = mxNodeFlagsForClass([self class]);
+    if (nodeFlags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
 
     BOOL disableAds = atomic_load(&sMxDisableAllAds);
     if (disableAds) {
@@ -2991,9 +3064,6 @@ static Class mxChatControllerClass(void) {
 // its mangled name has been returning nil for as long as this hook has existed.
 // %init below resolves Impl first and keeps the old name as a fallback for any
 // client still shipping it.
-static const NSInteger kMxChatDeletedPillTag = 998811;
-static const NSInteger kMxChatProtectionTag = 998812;
-
 static NSString *mxDeletedSourceLabel(NSString *source) {
     if ([source isEqualToString:@"network"]) return MxHookTxt(@"Сеть", @"Network");
     if ([source isEqualToString:@"notification"]) return MxHookTxt(@"Из уведомления", @"From notification");
@@ -3272,9 +3342,7 @@ static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t pe
             shield.accessibilityValue = active ? MxHookTxt(@"Включена", @"On") : MxHookTxt(@"Выключена", @"Off");
         }
     }
-    CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
-    CGRect frame = CGRectMake(vc.view.bounds.size.width - 44.0, safeTop + 56.0, 32.0, 32.0);
-    if (!CGRectEqualToRect(shield.frame, frame)) shield.frame = frame;
+    mxLayoutChatControls(vc.view);
 }
 
 static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
@@ -3363,9 +3431,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     lbl.text = [NSString stringWithFormat:@"%lu", (unsigned long)items.count];
     pill.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённые сообщения: %lu", @"Deleted messages: %lu"), (unsigned long)items.count];
 
-    CGFloat safeTop = vc.view.safeAreaInsets.top > 0 ? vc.view.safeAreaInsets.top : 44.0;
-    CGFloat w = 64.0;
-    pill.frame = CGRectMake(vc.view.bounds.size.width - w - 52.0, safeTop + 56.0, w, 32.0);
+    mxLayoutChatControls(vc.view);
     [vc.view bringSubviewToFront:pill];
 }
 

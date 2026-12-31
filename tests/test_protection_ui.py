@@ -27,11 +27,26 @@ class ProtectionUI(unittest.TestCase):
         self.assertIn("edit ? mxProtAccountFlag(rule, NO) : sw.isOn", account)
         self.assertIn("edit ? sw.isOn : mxProtAccountFlag(rule, YES)", account)
 
+    def test_pinned_panel_offsets_both_chat_buttons(self):
+        hooks = (src / "UI/UIHooks.xm").read_text(encoding="utf-8")
+        layout = hooks.split("static void mxLayoutChatControls(", 1)[1].split("%hook ASDisplayNode", 1)[0]
+        self.assertIn("ChatPinnedMessageTitlePanelNode", hooks)
+        self.assertIn("CGRectGetMaxY(bounds) + 8.0", layout)
+        self.assertIn("right - 32.0, top", layout)
+        self.assertIn("right - 104.0, top", layout)
+        self.assertIn("box.object = nil", layout)
+        self.assertIn("mxUpdatePinnedPanel(self, NO)", hooks)
+
     def test_chat_rows_separate_from_feature_switches(self):
         self.assertIn("if (section == 0) return 2;", account)
         self.assertIn("if (section == 1) return 4;", account)
         self.assertIn("indexPath.section == 2 && indexPath.row == 0", account)
-        self.assertIn("if (!MxProtectionGetPeerRule(weakSelf.accountId, peerId))", account)
+        self.assertIn("if (!MxProtectionGetPeerRule(self.accountId, self.editingPeer))", account)
+        self.assertIn("detail.draftRule =", account)
+        self.assertIn("action:@selector(saveDraftRule)", account)
+        self.assertIn('if (!pid || rules[MxProtectionPeerNamespaceKey(pid)]) continue;', ui)
+        self.assertIn('if (![peer[@"type"] isEqualToString:type]) continue;', ui)
+        self.assertIn('self.categories.selectedSegmentIndex', ui)
         self.assertNotIn("accountId, namespace, peerId", ui)
         self.assertIn("Пока ничего не сохраняется", account)
         self.assertIn("Nothing is saved yet", account)

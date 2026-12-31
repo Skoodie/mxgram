@@ -92,6 +92,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 
 @interface MxChatPickerViewController ()
 @property (nonatomic, strong) NSArray<NSDictionary *> *allPeers;
+@property (nonatomic, strong) UISegmentedControl *categories;
 @property (nonatomic, strong) NSArray<NSDictionary *> *filteredPeers;
 @property (nonatomic, strong) UISearchController *searchController;
 @end
@@ -105,8 +106,23 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPTxt(@"Добавить чат", @"Add Chat");
-    self.allPeers = [TLParser cachedPeersList] ?: @[];
-    self.filteredPeers = self.allPeers;
+    NSDictionary *rules = MxProtectionGetAccountRule(self.accountId)[@"peers"];
+    NSMutableArray *available = [NSMutableArray array];
+    for (NSDictionary *peer in [TLParser cachedPeersList]) {
+        int64_t pid = [peer[@"peerId"] longLongValue];
+        if (!pid || rules[MxProtectionPeerNamespaceKey(pid)]) continue;
+        [available addObject:peer];
+    }
+    self.allPeers = available;
+    self.categories = [[UISegmentedControl alloc] initWithItems:@[
+        MxPTxt(@"Личные", @"People"), MxPTxt(@"Группы", @"Groups"), MxPTxt(@"Каналы", @"Channels")
+    ]];
+    self.categories.selectedSegmentIndex = 0;
+    [self.categories addTarget:self action:@selector(filterPeers) forControlEvents:UIControlEventValueChanged];
+    self.navigationItem.titleView = self.categories;
+    self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
+    [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"mxPeerPick"];
 
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
@@ -115,6 +131,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     self.navigationItem.searchController = self.searchController;
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
     self.definesPresentationContext = YES;
+    [self filterPeers];
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
@@ -127,21 +144,28 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    NSString *q = [[(searchController.searchBar.text ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
-    if (!q.length) {
-        self.filteredPeers = self.allPeers;
-    } else {
-        NSMutableArray *res = [NSMutableArray array];
-        for (NSDictionary *p in self.allPeers) {
-            NSString *n = [p[@"name"] ?: @"" lowercaseString];
-            NSString *u = [p[@"username"] ?: @"" lowercaseString];
-            if ([n containsString:q] || [u containsString:q]) {
-                [res addObject:p];
-            }
-        }
-        self.filteredPeers = res;
+    [self filterPeers];
+}
+
+- (void)filterPeers {
+    NSString *type = @[@"private", @"group", @"channel"][self.categories.selectedSegmentIndex];
+    NSString *query = [self.searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([query hasPrefix:@"@"]) query = [query substringFromIndex:1];
+    NSMutableArray *matches = [NSMutableArray array];
+    for (NSDictionary *peer in self.allPeers) {
+        if (![peer[@"type"] isEqualToString:type]) continue;
+        if (query.length && ![peer[@"name"] localizedCaseInsensitiveContainsString:query] &&
+            ![peer[@"username"] localizedCaseInsensitiveContainsString:query]) continue;
+        [matches addObject:peer];
     }
+    self.filteredPeers = matches;
     [self.tableView reloadData];
+    [self.tableView setContentOffset:CGPointMake(0, -self.tableView.adjustedContentInset.top) animated:NO];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return MxPTxt(@"Здесь показаны знакомые Swiftgram профили и чаты без отдельного правила. Если чат не найден, откройте его и вернитесь сюда.",
+                   @"Known profiles and chats without a custom rule. If a chat is missing, open it in Swiftgram and return here.");
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -151,29 +175,27 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.filteredPeers.count == 0) {
         UITableViewCell *empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        empty.textLabel.text = MxPTxt(@"Нет доступных локальных чатов. Откройте диалог в Swiftgram, чтобы он появился.", @"No cached chats yet. Open a chat in Swiftgram first.");
+        empty.textLabel.text = self.searchController.searchBar.text.length
+            ? MxPTxt(@"В этой категории ничего не найдено", @"No matches in this category")
+            : MxPTxt(@"Нет чатов для добавления", @"No chats to add");
         empty.textLabel.numberOfLines = 0;
         empty.textLabel.textColor = [UIColor secondaryLabelColor];
         empty.selectionStyle = UITableViewCellSelectionStyleNone;
         return empty;
     }
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"mxPeerPick"];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"mxPeerPick"];
-    }
+    MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"mxPeerPick" forIndexPath:indexPath];
     NSDictionary *p = self.filteredPeers[indexPath.row];
-    NSString *ptype = p[@"type"] ?: @"private";
-    NSString *sym = [ptype isEqualToString:@"channel"] ? @"megaphone.fill"
-                   : ([ptype isEqualToString:@"group"] ? @"person.3.fill" : @"person.fill");
-    cell.imageView.image = [UIImage systemImageNamed:sym];
-    cell.textLabel.text = p[@"name"] ?: @"?";
+    NSString *ptype = p[@"type"];
+    BOOL channel = [ptype isEqualToString:@"channel"];
+    BOOL group = [ptype isEqualToString:@"group"];
+    [cell configureIconSymbol:channel ? @"megaphone.fill" : group ? @"person.3.fill" : @"person.fill"
+                        color:channel ? UIColor.systemOrangeColor : group ? UIColor.systemGreenColor : UIColor.systemBlueColor
+                         size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    cell.titleLabel.text = p[@"name"] ?: MxPTxt(@"Чат", @"Chat");
     NSString *uname = p[@"username"];
-    if ([uname isKindOfClass:[NSString class]] && uname.length > 0) {
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · @%@", mxProtPeerTypeLabel(ptype), uname];
-    } else {
-        cell.detailTextLabel.text = mxProtPeerTypeLabel(ptype);
-    }
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.subtitleLabel.text = uname.length ? [@"@" stringByAppendingString:uname] : nil;
+    cell.subtitleLabel.hidden = !uname.length;
+    [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     return cell;
 }
 
@@ -183,10 +205,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     NSDictionary *p = self.filteredPeers[indexPath.row];
     int64_t pid = [p[@"peerId"] longLongValue];
     if (pid == 0) return;
-    if (self.onPickPeer) {
-        self.onPickPeer(pid, p[@"name"] ?: @"", p[@"type"] ?: @"private");
-    }
-    [self dismissViewControllerAnimated:YES completion:nil];
+    if (self.onPickPeer) self.onPickPeer(pid, p[@"name"] ?: @"", p[@"type"] ?: @"private");
 }
 
 @end
@@ -198,6 +217,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 @property (nonatomic, assign) MxChatProtectionMode chatMode;
 @property (nonatomic) int64_t editingPeer;
 @property (nonatomic) BOOL openedFromChat;
+@property (nonatomic, strong) NSMutableDictionary *draftRule;
 @property (nonatomic, assign) BOOL hasLoadedOnce;
 @property (nonatomic, assign) MxChatProtectionMode lastRenderedChatMode;
 @property (nonatomic, copy) NSString *activeTestOpId;
@@ -265,7 +285,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
 }
 
 - (void)updateChatCell:(MXSettingsRowCell *)cell edit:(BOOL)edit {
-    NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
+    NSDictionary *rule = self.draftRule ?: MxProtectionGetPeerRule(self.accountId, self.editingPeer);
     NSString *reason = mxProtBlockReason(MxProtectionGetAccountRule(self.accountId), self.editingPeer, edit);
     BOOL enabled = !reason && mxProtChatFlag(rule, self.chatMode, edit);
     cell.subtitleLabel.text = reason ?: (enabled ? MxPTxt(@"Включено для этого чата", @"On for this chat")
@@ -374,7 +394,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
         [list addObject:@{
             @"key": k,
             @"peerId": @(pid),
-            @"ns": pr[@"ns"] ?: @"user",
+            @"ns": info[@"chatType"] ?: pr[@"ns"] ?: @"user",
             @"name": name,
             @"username": info[@"username"] ?: @"",
             @"antiDelete": @([pr[@"antiDelete"] boolValue]),
@@ -422,7 +442,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 0) return MxPTxt(@"Что сохранять", @"What to save");
-    if (section == 1) return MxPTxt(@"В каких чатах", @"Which chats");
+    if (section == 1) return MxPTxt(@"Где сохранять удаления и правки", @"Where to save deletions and edits");
     return self.chatMode == MxChatProtectionModeSelected ? MxPTxt(@"Выбранные чаты", @"Selected chats")
         : MxPTxt(@"Правила для отдельных чатов", @"Custom chat rules");
 }
@@ -446,7 +466,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
         case MxChatProtectionModeSelected:
             return self.peerEntries.count
               ? MxPTxt(@"Защита работает только в чатах из списка ниже.", @"Only the chats listed below are protected.")
-              : MxPTxt(@"Пока ничего не сохраняется. Нажмите «Добавить чат» и выберите собеседника или группу.", @"Nothing is saved yet. Tap Add Chat and choose a person or group.");
+              : MxPTxt(@"Пока ничего не сохраняется. Нажмите «Добавить чат» и выберите собеседника, группу или канал.", @"Nothing is saved yet. Tap Add Chat and choose a person, group or channel.");
         case MxChatProtectionModeAllExcept:
             return MxPTxt(@"В новых исключениях обе функции выключены. Для уже добавленных чатов действуют переключатели ниже.", @"New exceptions start with both features off. Existing chats keep the switches shown below.");
         case MxChatProtectionModeOff:
@@ -592,8 +612,18 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
                      : (m == MxChatProtectionModeOff) ? UIColor.systemGrayColor : UIColor.systemGreenColor;
         [cell configureIconSymbol:sym color:col size:26.0 cornerRadius:6.5 symbolSize:14.0];
         cell.titleLabel.text = mxProtChatModeLabel(m);
+        switch (m) {
+            case MxChatProtectionModeSelected:
+                cell.subtitleLabel.text = MxPTxt(@"Только в списке ниже", @"Only chats listed below"); break;
+            case MxChatProtectionModeAllExcept:
+                cell.subtitleLabel.text = MxPTxt(@"В добавленных чатах обе функции сначала выключены", @"New exceptions start with both features off"); break;
+            case MxChatProtectionModeOff:
+                cell.subtitleLabel.text = MxPTxt(@"Приостановить сохранение для аккаунта", @"Pause saving for this account"); break;
+            default:
+                cell.subtitleLabel.text = MxPTxt(@"Можно изменить правило для отдельного чата", @"Custom rules can override this setting"); break;
+        }
         cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
-        cell.subtitleLabel.hidden = YES;
+        cell.subtitleLabel.hidden = NO;
         [cell showCheckmarkAccessory:(self.chatMode == m)];
         return cell;
     }
@@ -604,7 +634,8 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
         addCell.titleLabel.text = MxPTxt(@"Добавить чат", @"Add Chat");
         addCell.titleLabel.textColor = UIColor.systemBlueColor;
         addCell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
-        addCell.subtitleLabel.hidden = YES;
+        addCell.subtitleLabel.text = MxPTxt(@"Личные чаты, группы и каналы", @"People, groups and channels");
+        addCell.subtitleLabel.hidden = NO;
         [addCell hideAllAccessories];
         addCell.selectionStyle = UITableViewCellSelectionStyleDefault;
         return addCell;
@@ -629,12 +660,26 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
     return cell;
 }
 
+- (void)saveDraftRule {
+    if (!self.draftRule || !self.editingPeer || self.accountId <= 0) return;
+    if (!MxProtectionGetPeerRule(self.accountId, self.editingPeer)) {
+        MxProtectionSetPeerRule(self.accountId, self.editingPeer, [self.draftRule[@"antiDelete"] boolValue],
+                                [self.draftRule[@"antiEdit"] boolValue]);
+    }
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (void)peerSwitchChanged:(UISwitch *)sw {
     BOOL edit = sw.tag == 1;
-    NSDictionary *rule = MxProtectionGetPeerRule(self.accountId, self.editingPeer);
+    NSDictionary *rule = self.draftRule ?: MxProtectionGetPeerRule(self.accountId, self.editingPeer);
     if ((self.openedFromChat && self.accountId != [TLParser confirmedActiveAccountId]) ||
         mxProtBlockReason(MxProtectionGetAccountRule(self.accountId), self.editingPeer, edit)) {
         [self reloadPolicy];
+        return;
+    }
+    if (self.draftRule) {
+        self.draftRule[edit ? @"antiEdit" : @"antiDelete"] = @(sw.isOn);
+        [self refreshVisibleRowsInPlace];
         return;
     }
     MxProtectionSetPeerRule(self.accountId, self.editingPeer,
@@ -683,10 +728,19 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
         MxChatPickerViewController *picker = [[MxChatPickerViewController alloc] init];
         picker.accountId = self.accountId;
         __weak typeof(self) weakSelf = self;
+        __weak MxChatPickerViewController *weakPicker = picker;
         picker.onPickPeer = ^(int64_t peerId, NSString *name, NSString *ptype) {
-            BOOL defaultOn = weakSelf.chatMode != MxChatProtectionModeAllExcept;
-            if (!MxProtectionGetPeerRule(weakSelf.accountId, peerId))
-                MxProtectionSetPeerRule(weakSelf.accountId, peerId, defaultOn, defaultOn);
+            MxAccountChatProtectionViewController *owner = weakSelf;
+            if (!owner || MxProtectionGetPeerRule(owner.accountId, peerId)) return;
+            MxAccountChatProtectionViewController *detail = [MxAccountChatProtectionViewController new];
+            detail.accountId = owner.accountId;
+            detail.accountDisplayName = name;
+            detail.editingPeer = peerId;
+            BOOL defaultOn = owner.chatMode != MxChatProtectionModeAllExcept;
+            detail.draftRule = [@{@"antiDelete": @(defaultOn), @"antiEdit": @(defaultOn)} mutableCopy];
+            detail.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:MxPTxt(@"Добавить", @"Add")
+                style:UIBarButtonItemStyleDone target:detail action:@selector(saveDraftRule)];
+            [weakPicker.navigationController pushViewController:detail animated:YES];
         };
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
         [self presentViewController:nav animated:YES completion:nil];

@@ -3742,7 +3742,9 @@ class TLParser: NSObject {
         for chat in chats {
             switch chat {
             case let .channel(data):
-                var info = [String: String]()
+                // Supergroups share the channel ID namespace but belong in the Groups tab.
+                let isGroup = (data.flags & (1 << 8)) != 0
+                var info = ["chatType": isGroup ? "group" : "channel"]
                 if !data.title.isEmpty { info["name"] = data.title }
                 if let username = data.username, !username.isEmpty {
                     info["username"] = username
@@ -4239,7 +4241,7 @@ class TLParser: NSObject {
             out.reserveCapacity(_peerNames.count)
             for (pid, info) in _peerNames where pid != 0 {
                 let ptype: String
-                if pid < -1_000_000_000_000 { ptype = "channel" }
+                if pid < -1_000_000_000_000 { ptype = info["chatType"] ?? "channel" }
                 else if pid < 0 { ptype = "group" }
                 else { ptype = "private" }
                 out.append([
