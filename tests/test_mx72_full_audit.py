@@ -163,6 +163,24 @@ class TLMaskAndMediaChecks(unittest.TestCase):
         self.assertIn("mediaChanged", msg_strip)
         self.assertIn("|| mediaChanged", msg_strip)
 
+    def test_noforwards_and_ttl_gates_are_independent(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        acc = fn(tl, "private static var isStripForwardsEnabled", "private static var isAntiEditEnabled")
+        self.assertIn("return f.disableForwardRestriction", acc)
+        self.assertNotIn("antiSelfDestruct", acc)
+        chat_strip = fn(tl, "private static func stripNoForwards(_ chat", "private static func stripNoForwardsFromChats")
+        self.assertIn("let stripForwards = flags.disableForwardRestriction", chat_strip)
+        self.assertNotIn("antiSelfDestruct", chat_strip)
+        msg_strip = fn(tl, "private static func stripTTLMessage(", "// Only the users vector")
+        self.assertIn("let stripNoForwards = flags.disableForwardRestriction", msg_strip)
+        self.assertIn("let stripTTL = flags.antiSelfDestruct", msg_strip)
+        self.assertIn("if stripNoForwards {", msg_strip)
+        self.assertIn("if stripTTL &&", msg_strip)
+        for marker in ("case let .updateShortMessage(data):", "case let .updateShortChatMessage(data):"):
+            block = fn(tl, marker, "case let .updateShortSentMessage(data):" if "Message" in marker and "Chat" not in marker else "default:")
+            self.assertIn("let antiSelfDestruct = featureFlags().antiSelfDestruct", block)
+            self.assertIn("if antiSelfDestruct &&", block)
+
     def test_model_mask_preserves_unrelated_bits(self):
         # MODEL ONLY: channel flags.5/16, message flags.14/5, media altDocuments bit 5.
         channel_flags = (1 << 5) | (1 << 16) | (1 << 27)
@@ -178,8 +196,8 @@ class TLMaskAndMediaChecks(unittest.TestCase):
 class UIAndHookChecks(unittest.TestCase):
     def test_ui_thread_local_pair_and_full_scan(self):
         ui = read("Sources/tgapi/UI/UIHooks.xm")
-        self.assertIn("static _Thread_local uintptr_t sMxTLLastNodeClass", ui)
-        self.assertIn("static _Thread_local uint32_t sMxTLLastNodeFlags", ui)
+        self.assertIn("static __thread uintptr_t sMxTLLastNodeClass", ui)
+        self.assertIn("static __thread uint32_t sMxTLLastNodeFlags", ui)
         self.assertNotIn("static NSMapTable *activeMessageNodesById", ui)
         handler = fn(ui, "- (void)handleMessagesChanged:", "\n@end")
         self.assertIn("for (ASDisplayNode *n in activeMessageNodes) [nodesCopy addObject:n]", handler)
@@ -212,8 +230,84 @@ class UIAndHookChecks(unittest.TestCase):
         fn_body = fn(tl, "private static func isSelfDestructingMessageId(", "private static func adoptUnscopedSelfDestructIds")
         self.assertIn("let account = currentAccountId()", fn_body)
         self.assertIn("if account > 0", fn_body)
-        self.assertIn("selfDestructIdsByAccount[account]?.contains(id)", fn_body)
+        self.assertIn("selfDestructIdsByAccount[account]", fn_body)
+        self.assertIn("byPeer[peer]?.contains(id)", fn_body)
         self.assertNotIn("for (_, ids) in selfDestructIdsByAccount", fn_body)
+        # Per-peer storage: same msgId in another chat of the same account must not match.
+        store = {100: {-200: {7}}}
+        self.assertTrue(7 in store[100][-200])
+        self.assertFalse(7 in store[100].get(-201, set()))
+        self.assertNotIn(100, {})  # account 200 has no entry; must not fall back to 100
+
+    def test_foreign_account_response_gate(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        hooks = read("Sources/tgapi/Hooks.xm")
+        headers = read("Sources/tgapi/Headers.h")
+        self.assertIn("private static func pushResponseAccountGate", tl)
+        self.assertIn("guard responseAccountContextAllowed() else { return }", tl)
+        self.assertIn("let gate = pushResponseAccountGate(networkContext)", tl)
+        self.assertIn("findActiveNetworkContext", tl)
+        self.assertIn("objc_setAssociatedObject(request, &kMxRequestNetworkContextKey", hooks)
+        self.assertIn("objc_getAssociatedObject(weakRequest, &kMxRequestNetworkContextKey)", hooks)
+        self.assertIn("didParse:(BOOL *)didParse networkContext:(id)networkContext", headers)
+        self.assertIn("didParse:&didParse networkContext:networkContext", hooks)
+        # MODEL ONLY: matching active context passes; differing context blocks writes; unknown falls back.
+        active = object()
+        other = object()
+        def allowed(response_ctx, active_ctx):
+            if response_ctx is None or active_ctx is None:
+                return True
+            return response_ctx is active_ctx
+        self.assertTrue(allowed(active, active))
+        self.assertFalse(allowed(other, active))
+        self.assertTrue(allowed(None, active))
+        self.assertTrue(allowed(active, None))
+
+    def test_reset_clears_profile_maps_but_not_protection_policy(self):
+        helpers = read("Sources/tgapi/MxSettingsHelpers.m")
+        resettable = fn(helpers, "NSArray<NSString *> *mxResettableSettingKeys", "NSDictionary<NSString *, id> *mxExportSettingsDictionary")
+        for key in ("MxProfileChangesLog", "MxProfileChangesMode",
+                    "MxProfileChangesModeByAccount", "MxProfileChangesSelectedUsersByAccount"):
+            self.assertIn(key, resettable)
+        self.assertNotIn("MxAccountProtectionPolicy", helpers)
+        self.assertNotIn("MxKnownAccountIds", helpers)
+
+    def test_protection_policy_evaluated_under_lock(self):
+        pol = read("Sources/tgapi/MxProtectionPolicy.m")
+        for fn_name in ("BOOL MxProtectionShouldProtectDelete", "BOOL MxProtectionShouldProtectEdit"):
+            block = fn(pol, fn_name, "\n}\n")
+            self.assertLess(block.index("mxEvalRuleForFeature"), block.index("os_unfair_lock_unlock"))
+            self.assertLess(block.index("os_unfair_lock_unlock"), block.index("return result"))
+
+    def test_video_to_voice_timeout_and_temp_cleanup(self):
+        v2v = read("Sources/tgapi/VideoToVoice.xm")
+        self.assertIn("NSLock *stateLock", v2v)
+        self.assertIn("cancelImageRequest:requestId", v2v)
+        self.assertIn("mxCleanupStaleVoiceDirs()", v2v)
+        self.assertIn("mxRemoveVoiceOutput(output)", v2v)
+        self.assertIn("CMTIME_IS_NUMERIC(exportedDuration)", v2v)
+
+    def test_ui_reuse_and_theme_fixes(self):
+        ds = read("Sources/tgapi/UI/MxDesignSystem.m")
+        prepare = fn(ds, "- (void)prepareForReuse", "\n- (void)configureIconSymbol")
+        self.assertIn("self.accessoryType = UITableViewCellAccessoryNone", prepare)
+        self.assertIn("self.toggleSwitch.accessibilityLabel = self.titleLabel.text", ds)
+        ghost = read("Sources/tgapi/UI/MxGhostPanel.inc")
+        self.assertIn("activeAccessoryConstraints", ghost)
+        self.assertIn("- (void)prepareForReuse", ghost)
+        self.assertIn("activateAccessoryConstraints:cell.linkConstraints", ghost)
+        dbg = read("Sources/tgapi/UI/MxDebugLogViewController.m")
+        self.assertIn("lastErrorMs", dbg)
+        self.assertNotIn("isEqualToString:@\"none\"", dbg)
+        mp = read("Sources/tgapi/UI/MxMessageProtectionViewController.m")
+        self.assertIn("mxApplyClientThemeToViewController(nav, controller)", mp)
+        mx = read("Sources/tgapi/UI/Mx.m")
+        self.assertIn("mxApplyClientThemeToViewController(navVC, self)", mx)
+        self.assertIn("expanded:self.isGhostModeExpanded", mx)
+        self.assertIn("expanded:self.isMessagesExpanded", mx)
+        self.assertIn("expanded:self.isContentExpanded", mx)
+        self.assertIn("expanded:self.isMediaExpanded", mx)
+        self.assertIn("expanded:self.isToolsExpanded", mx)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@
 @interface TLParser : NSObject
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios;
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios didParse:(BOOL *)didParse;
++ (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios didParse:(BOOL *)didParse networkContext:(id)networkContext;
 + (void)addDeletedId:(int32_t)msgId peer:(int64_t)peer;
 + (void)loadPersistedIds;
 + (void)flushPendingWrites;
@@ -64,6 +65,7 @@
 + (BOOL)isDeleted:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSData *)stripAntiSelfDestruct:(NSData *)data;
 + (NSData *)stripAntiSelfDestruct:(NSData *)data didParse:(BOOL *)didParse;
++ (NSData *)stripAntiSelfDestruct:(NSData *)data didParse:(BOOL *)didParse networkContext:(id)networkContext;
 + (void)registerVoiceUploadWithFileName:(NSString *)fileName
                                duration:(NSInteger)duration
                                waveform:(NSData *)waveform;

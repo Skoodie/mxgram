@@ -24,6 +24,7 @@
 #import "Headers.h"
 #import "Logger/Logger.h"
 #import "UI/Headers.h"
+#include <math.h>
 #include <stdatomic.h>
 #include <string.h>
 
@@ -79,7 +80,32 @@ static NSString *mxVoiceCacheRoot(void) {
 // The file name carries a random suffix as well, because it is the only thing
 // that identifies this extraction once the request reaches the MTProto layer —
 // two clips called IMG_0740 would otherwise share one waveform.
+static void mxRemoveVoiceOutput(NSURL *output) {
+    if (!output) return;
+    NSString *root = mxVoiceCacheRoot();
+    NSString *dir = output.URLByDeletingLastPathComponent.path;
+    if (!dir.length || ![dir hasPrefix:root]) return;
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
+}
+
+static void mxCleanupStaleVoiceDirs(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *root = mxVoiceCacheRoot();
+    NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:root error:nil];
+    if (!names.count) return;
+    NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-3600.0];
+    for (NSString *name in names) {
+        NSString *path = [root stringByAppendingPathComponent:name];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        NSDate *modified = attrs[NSFileModificationDate];
+        if (!modified || [modified compare:cutoff] == NSOrderedAscending) {
+            [fm removeItemAtPath:path error:nil];
+        }
+    }
+}
+
 static NSURL *mxNewOutputURL(NSString *baseName) {
+    mxCleanupStaleVoiceDirs();
     NSString *dir = [mxVoiceCacheRoot()
         stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
     NSError *error = nil;
@@ -240,18 +266,35 @@ static AVAsset *mxResolveAVAsset(NSDictionary *dict) {
         options.deliveryMode = PHVideoRequestOptionsDeliveryModeHighQualityFormat;
         options.version = PHVideoRequestOptionsVersionCurrent;
 
+        NSLock *stateLock = [NSLock new];
+        __block BOOL timedOut = NO;
         __block AVAsset *resolved = nil;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        [[PHImageManager defaultManager]
+        PHImageRequestID requestId = [[PHImageManager defaultManager]
             requestAVAssetForVideo:backing
                            options:options
                      resultHandler:^(AVAsset *avAsset, AVAudioMix *mix, NSDictionary *info) {
+                         [stateLock lock];
+                         if (timedOut) {
+                             [stateLock unlock];
+                             return;
+                         }
                          resolved = avAsset;
+                         [stateLock unlock];
                          dispatch_semaphore_signal(done);
                      }];
-        dispatch_semaphore_wait(
-            done, dispatch_time(DISPATCH_TIME_NOW,
-                                (int64_t)(kMxExtractionTimeout * NSEC_PER_SEC)));
+        if (dispatch_semaphore_wait(
+                done, dispatch_time(DISPATCH_TIME_NOW,
+                                    (int64_t)(kMxExtractionTimeout * NSEC_PER_SEC))) != 0) {
+            [stateLock lock];
+            timedOut = YES;
+            [stateLock unlock];
+            if (requestId != PHInvalidImageRequestID) {
+                [[PHImageManager defaultManager] cancelImageRequest:requestId];
+            }
+            MX_LOG_WARN(MxLogCatMedia, "PHAsset fetch timed out", "timeout");
+            return nil;
+        }
         return resolved;
     }
 
@@ -320,6 +363,7 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
                                          presetName:AVAssetExportPresetAppleM4A];
     if (!session) {
         MX_LOG_ERROR(MxLogCatMedia, "Export preset unavailable", "preset_missing");
+        mxRemoveVoiceOutput(output);
         return nil;
     }
     session.outputURL = output;
@@ -338,12 +382,14 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
                                 (int64_t)(kMxExtractionTimeout * NSEC_PER_SEC))) != 0) {
         MX_LOG_ERROR(MxLogCatMedia, "Export timed out", "timeout");
         [session cancelExport];
+        mxRemoveVoiceOutput(output);
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_FAILED"]);
         return nil;
     }
 
     if (session.status != AVAssetExportSessionStatusCompleted) {
         MX_LOG_ERROR(MxLogCatMedia, "Export failed", "export_error");
+        mxRemoveVoiceOutput(output);
         MxShowToast([MxLocalization localizedStringForKey:@"VIDEO_TO_VOICE_FAILED"]);
         return nil;
     }
@@ -354,7 +400,18 @@ static NSURL *mxExtractAudio(AVAsset *asset, CMTimeRange range, NSString *baseNa
     // been applied by now, so this is the duration and the shape the recipient
     // will see.
     AVURLAsset *exported = [AVURLAsset URLAssetWithURL:output options:nil];
-    NSInteger duration = (NSInteger)llround(CMTimeGetSeconds(exported.duration));
+    double seconds = 0.0;
+    CMTime exportedDuration = exported.duration;
+    if (CMTIME_IS_VALID(exportedDuration) && CMTIME_IS_NUMERIC(exportedDuration)) {
+        seconds = CMTimeGetSeconds(exportedDuration);
+    }
+    if (!isfinite(seconds) || seconds < 1.0) {
+        if (CMTIME_IS_VALID(range.duration) && CMTIME_IS_NUMERIC(range.duration)) {
+            seconds = CMTimeGetSeconds(range.duration);
+        }
+    }
+    if (!isfinite(seconds) || seconds < 1.0) seconds = 1.0;
+    NSInteger duration = (NSInteger)llround(seconds);
     if (duration < 1) duration = 1;
     NSData *waveform = mxComputeWaveform(exported);
     [TLParser registerVoiceUploadWithFileName:output.lastPathComponent

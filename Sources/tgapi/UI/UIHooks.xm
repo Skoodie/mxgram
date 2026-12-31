@@ -54,8 +54,8 @@ enum {
     kMxNodeFlagPinnedPanel       = 1 << 5,
 };
 
-static _Thread_local uintptr_t sMxTLLastNodeClass = 0;
-static _Thread_local uint32_t sMxTLLastNodeFlags = 0;
+static __thread uintptr_t sMxTLLastNodeClass = 0;
+static __thread uint32_t sMxTLLastNodeFlags = 0;
 
 static uint32_t mxNodeFlagsForClass(Class cls) {
     uintptr_t clsBits = (uintptr_t)(__bridge void *)cls;
@@ -1520,7 +1520,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         banner.transform = CGAffineTransformMakeTranslation(0, -32);
     }
 
-    if (useIsland) {
+    if (banner) {
         banner.isAccessibilityElement = YES;
         banner.accessibilityTraits = UIAccessibilityTraitButton;
         banner.accessibilityLabel = titleLbl.text;
@@ -1647,6 +1647,9 @@ static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isExcept
     if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
     [button setImage:icon forState:UIControlStateNormal];
     button.tintColor = isException ? [UIColor systemGreenColor] : [UIColor systemGrayColor];
+    button.accessibilityLabel = MxHookTxt(@"Исключение невидимки", @"Ghost mode exception");
+    button.accessibilityValue = isException ? MxHookTxt(@"Включено", @"On") : MxHookTxt(@"Выключено", @"Off");
+    button.accessibilityHint = MxHookTxt(@"Нажмите, чтобы изменить исключение для этого пользователя", @"Tap to toggle the exception for this user");
 }
 
 @interface MxGhostExceptionButtonTarget : NSObject
@@ -2447,6 +2450,8 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 if (cfg && icon) icon = [icon imageByApplyingSymbolConfiguration:cfg];
                 [infoBtn setImage:icon forState:UIControlStateNormal];
                 infoBtn.tintColor = [UIColor systemBlueColor];
+                infoBtn.accessibilityLabel = MxHookTxt(@"Информация о пользователе", @"User information");
+                infoBtn.accessibilityHint = MxHookTxt(@"Показать ID и год регистрации", @"Show ID and registration year");
                 [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
                             action:@selector(handleTap:)
                   forControlEvents:UIControlEventTouchUpInside];

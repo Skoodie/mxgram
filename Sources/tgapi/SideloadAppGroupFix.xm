@@ -127,6 +127,8 @@ void mxSyncSettingsToSharedGroup(void) {
         if (!curMask || ![curMask isEqual:maskObj]) {
             [shared setObject:maskObj forKey:@"MxDiagSessionCategories"];
         }
+    } else if ([shared objectForKey:@"MxDiagSessionCategories"] != nil) {
+        [shared removeObjectForKey:@"MxDiagSessionCategories"];
     }
     id protPolicy = [std objectForKey:@"MxAccountProtectionPolicy"];
     if (protPolicy) {
@@ -134,6 +136,8 @@ void mxSyncSettingsToSharedGroup(void) {
         if (!curPol || ![curPol isEqual:protPolicy]) {
             [shared setObject:protPolicy forKey:@"MxAccountProtectionPolicy"];
         }
+    } else if ([shared objectForKey:@"MxAccountProtectionPolicy"] != nil) {
+        [shared removeObjectForKey:@"MxAccountProtectionPolicy"];
     }
     id accMap = [std objectForKey:@"MxAccountMappingTable"];
     if (accMap) {
@@ -141,6 +145,8 @@ void mxSyncSettingsToSharedGroup(void) {
         if (!curMap || ![curMap isEqual:accMap]) {
             [shared setObject:accMap forKey:@"MxAccountMappingTable"];
         }
+    } else if ([shared objectForKey:@"MxAccountMappingTable"] != nil) {
+        [shared removeObjectForKey:@"MxAccountMappingTable"];
     }
 }
 

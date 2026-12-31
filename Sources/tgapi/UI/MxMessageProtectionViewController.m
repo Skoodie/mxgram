@@ -238,7 +238,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
         target:detail action:@selector(closeChatProtection)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:detail];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    nav.overrideUserInterfaceStyle = controller.traitCollection.userInterfaceStyle;
+    mxApplyClientThemeToViewController(nav, controller);
     [controller presentViewController:nav animated:YES completion:nil];
 }
 

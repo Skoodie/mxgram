@@ -1,8 +1,12 @@
 #import "Headers.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
 #import <os/lock.h>
 #include <stdatomic.h>
 #include <zlib.h>
 #define kChannelsReadHistory -871347913
+
+static char kMxRequestNetworkContextKey;
 
 static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
@@ -324,12 +328,14 @@ static inline BOOL mxNeedsResponsePatching(void) {
   // and whenever no response-patching feature is enabled.
   BOOL isFileDownload = (functionID == kUploadGetFile || functionID == kUploadGetCdnFile);
   if (!isFileDownload && responseParser && mxNeedsResponsePatching()) {
+    __weak MTRequest *weakRequest = self;
     id (^hooked_block)(NSData *) = ^(NSData *inputData) {
       NSData *uncompressed = mxDecompressIfGzip(inputData) ?: inputData;
       NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
       BOOL didParse = NO;
+      id networkContext = weakRequest ? objc_getAssociatedObject(weakRequest, &kMxRequestNetworkContextKey) : nil;
       NSData *parsed =
-          [TLParser handleResponse:uncompressed functionID:functionIDNumber didParse:&didParse];
+          [TLParser handleResponse:uncompressed functionID:functionIDNumber didParse:&didParse networkContext:networkContext];
       atomic_fetch_add(&sMxParsedRespCount, 1);
       NSData *toUse = parsed ?: uncompressed;
       BOOL rawAttempted = NO;
@@ -395,6 +401,12 @@ static id mxContextForService(id service) {
         %hook MTRequestMessageService
 
     - (void)addRequest : (MTRequest *)request {
+  if (request) {
+    id networkContext = mxContextForService(self);
+    if (networkContext) {
+      objc_setAssociatedObject(request, &kMxRequestNetworkContextKey, networkContext, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+  }
   if (!request.fakeData && request.payload.length >= 4) {
     int32_t fid = 0;
     [request.payload getBytes:&fid length:4];
@@ -442,8 +454,10 @@ static id mxContextForService(id service) {
         MTRequestResponseInfo *info = [[%c(MTRequestResponseInfo)
             alloc] initWithNetworkType:1 timestamp:currentTime duration:0.045];
 
-        id result = request.responseParser(request.fakeData);
-        request.completed(result, info, nil);
+        id result = request.responseParser ? request.responseParser(request.fakeData) : nil;
+        if (request.responseParser) {
+          request.completed(result, info, nil);
+        }
       }
     } @catch (NSException *exception) {
       MX_LOG_ERROR(MxLogCatHooks, "Service hook exception", "ns_exception");
@@ -792,8 +806,15 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       NSData *uncompressed = mxDecompressIfGzip(data) ?: data;
       if (mxNeedsResponsePatching()) {
         BOOL didParse = NO;
+        id networkContext = nil;
+        @try {
+          SEL ctxSel = NSSelectorFromString(@"context");
+          if ([self respondsToSelector:ctxSel]) {
+            networkContext = ((id (*)(id, SEL))objc_msgSend)(self, ctxSel);
+          }
+        } @catch (NSException *ignored) {}
         NSData *strippedData =
-            [TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse];
+            [TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse networkContext:networkContext];
         parsed = didParse;
         if (strippedData) {
           parsedStripped = YES;

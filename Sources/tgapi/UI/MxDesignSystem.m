@@ -699,6 +699,7 @@ void mxApplyClientThemeToViewController(UIViewController *target, UIViewControll
     self.toggleSwitch.enabled = YES;
     [self hideAllAccessories];
     [self setCurrentAccountIndicatorVisible:NO];
+    self.accessoryType = UITableViewCellAccessoryNone;
     self.accessibilityValue = nil;
     self.separatorInset = [MXSettingsStyle separatorInset];
     self.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -740,6 +741,8 @@ void mxApplyClientThemeToViewController(UIViewController *target, UIViewControll
 - (void)showToggleAccessory {
     [self hideAllAccessories];
     self.toggleSwitch.hidden = NO;
+    self.toggleSwitch.accessibilityLabel = self.titleLabel.text;
+    self.toggleSwitch.accessibilityHint = self.subtitleLabel.hidden ? nil : self.subtitleLabel.text;
     [self activateAccessoryConstraints:self.toggleConstraints];
     self.selectionStyle = UITableViewCellSelectionStyleNone;
 }

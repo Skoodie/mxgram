@@ -31,6 +31,8 @@
     UIImage *closeImage = [UIImage systemImageNamed:@"xmark"];
     closeImage = [closeImage imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     [closeButton setImage:closeImage forState:UIControlStateNormal];
+    [closeButton sizeToFit];
+    closeButton.accessibilityLabel = MxTxt(@"Закрыть", @"Close");
     [closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:closeButton];
 

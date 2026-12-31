@@ -159,7 +159,6 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   cell.heading.text = row[3];
   cell.caption.text = row[4];
   cell.accessibilityLabel = row[3];
-  cell.accessibilityValue = row[4];
   cell.iconSymbol = row[1];
   cell.iconColor = row[2];
   cell.badge.image = mxBadgedIconStyled(row[1], row[2], 28.0, 7.0, 15.0, YES, cell.traitCollection);
@@ -176,6 +175,7 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   }
   cell.statusLabel.text = status;
   cell.statusLabel.hidden = (status.length == 0);
+  cell.accessibilityValue = status.length ? [NSString stringWithFormat:@"%@, %@", row[4], status] : row[4];
   BOOL last = path.row + 1 == (NSInteger)self.groups[path.section].count;
   cell.panel.layer.maskedCorners = (path.row == 0 ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 0)
                                  | (last ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0);

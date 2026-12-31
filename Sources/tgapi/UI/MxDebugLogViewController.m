@@ -301,13 +301,20 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
 - (void)enabledSwitchChanged:(UISwitch *)sender {
     NSInteger dur = MxDebugLogGetDurationMinutes();
     MxDebugLogSetEnabled(sender.isOn, dur);
-    [self reloadDataFromLogger];
+    // Do not reload synchronously while the switch animation is in flight.
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf reloadDataFromLogger];
+    });
 }
 
 - (void)pauseSwitchChanged:(UISwitch *)sender {
     self.isPaused = sender.isOn;
     if (!self.isPaused) {
-        [self reloadDataFromLogger];
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf reloadDataFromLogger];
+        });
     }
 }
 
@@ -474,7 +481,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
                 [self.cachedStats[@"suppressedSpam"] longLongValue]] minWidth:0.0];
         } else {
             NSString *err = [self lastErrorString];
-            BOOL hasErr = err.length && ![err isEqualToString:@"none"] && ![err isEqualToString:MxLTxt(@"нет", @"none")];
+            BOOL hasErr = [self.cachedStats[@"lastErrorMs"] longLongValue] > 0;
             [cell configureIconSymbol:@"exclamationmark.triangle.fill" color:(hasErr ? UIColor.systemRedColor : UIColor.systemGrayColor) size:26.0 cornerRadius:6.5 symbolSize:14.0];
             cell.titleLabel.text = MxLTxt(@"Последняя ошибка", @"Last Error");
             [cell showValueAccessoryWithText:err minWidth:0.0];

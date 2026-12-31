@@ -209,6 +209,12 @@ NSArray<NSString *> *mxResettableSettingKeys(void) {
         [arr addObject:kGhostExceptions];
         [arr addObject:@"MxGhostCustomSelection"];
         [arr addObject:kSkipDeletedPeers];
+        // Profile tracking is per-account; reset must clear the maps with the
+        // legacy global gate so the UI and recorder stay consistent.
+        [arr addObject:@"MxProfileChangesLog"];
+        [arr addObject:@"MxProfileChangesMode"];
+        [arr addObject:@"MxProfileChangesModeByAccount"];
+        [arr addObject:@"MxProfileChangesSelectedUsersByAccount"];
         keys = [arr copy];
     });
     return keys;

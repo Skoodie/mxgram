@@ -2114,6 +2114,64 @@ class TLParser: NSObject {
         }
     }
 
+    // MARK: - Per-account response context gate
+
+    private static let responseAccountGateKey = "MxTLParserResponseAccountAllowed"
+
+    /// Resolves the MTContext of the currently visible AccountContext so a
+    /// response arriving on another account's MTProto can be told apart from
+    /// the foreground account. Returns nil when the shape is unknown.
+    private static func findActiveNetworkContext(in value: Any, depth: Int) -> AnyObject? {
+        guard depth < 6 else { return nil }
+        let u = unwrapOptional(value)
+        if String(describing: type(of: u)) == "MTContext" {
+            return u as AnyObject
+        }
+        let mirror = Mirror(reflecting: u)
+        for child in mirror.children {
+            let lbl = child.label ?? ""
+            let followable = lbl == "network" || lbl == "context" || lbl == "_context"
+                || lbl == "some" || lbl.isEmpty || mirror.displayStyle == .optional
+            guard followable else { continue }
+            if let found = findActiveNetworkContext(in: child.value, depth: depth + 1) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func isForeignResponseContext(_ networkContext: Any?) -> Bool {
+        guard let response = networkContext else { return false }
+        guard let shared = sharedContext,
+              let active = findActiveNetworkContext(in: shared, depth: 0) else { return false }
+        return active !== (response as AnyObject)
+    }
+
+    private static func pushResponseAccountGate(_ networkContext: Any?) -> Any? {
+        let dict = Thread.current.threadDictionary
+        let prev = dict[responseAccountGateKey]
+        if isForeignResponseContext(networkContext) {
+            dict[responseAccountGateKey] = NSNumber(value: false)
+        }
+        return prev
+    }
+
+    private static func popResponseAccountGate(_ prev: Any?) {
+        let dict = Thread.current.threadDictionary
+        if let prev = prev {
+            dict[responseAccountGateKey] = prev
+        } else {
+            dict.removeObject(forKey: responseAccountGateKey)
+        }
+    }
+
+    private static func responseAccountContextAllowed() -> Bool {
+        if let v = Thread.current.threadDictionary[responseAccountGateKey] as? NSNumber {
+            return v.boolValue
+        }
+        return true
+    }
+
     private static func findAccountObject(_ value: Any, depth: Int) -> Any? {
         guard depth < 6 else { return nil }
         let u = unwrapOptional(value)
@@ -2990,7 +3048,7 @@ class TLParser: NSObject {
 
     private static var isStripForwardsEnabled: Bool {
         let f = featureFlags()
-        return f.disableForwardRestriction || f.antiSelfDestruct
+        return f.disableForwardRestriction
     }
 
     private static var isAntiEditEnabled: Bool {
@@ -3020,10 +3078,6 @@ class TLParser: NSObject {
 
     private static var isBlockedChatsEnabled: Bool {
         return featureFlags().showBlockedChats
-    }
-
-    private static var isProfileLogEnabled: Bool {
-        return featureFlags().profileChangesLog
     }
 
     /// Replaces the balance in a starsStatus, keeping every other field.
@@ -4647,6 +4701,9 @@ class TLParser: NSObject {
     /// name every container that carries one. Api types are enums wrapping a
     /// Cons_ object, so the array sits exactly two levels down.
     private static func noteUsersAnywhere(_ result: Any) {
+        // A response parsed on another account's network must not write names,
+        // avatars or profile changes into the foreground account's caches.
+        guard responseAccountContextAllowed() else { return }
         if let users = result as? [Api.User] {
             noteOwnUser(in: users)
             notePeerNames(in: users)
@@ -4858,9 +4915,9 @@ class TLParser: NSObject {
             guard !info.isEmpty else { continue }
             batch[data.id] = info
         }
-        if isProfileLogEnabled {
-            recordProfileChanges(in: users)
-        }
+        // Per-account mode is authoritative (off for unconfigured accounts); do
+        // not let a global legacy flag enable or disable another account.
+        recordProfileChanges(in: users)
         mergePeerBatch(batch)
         mergeAvatars(avatars, account: account)
     }
@@ -4934,14 +4991,17 @@ class TLParser: NSObject {
            let v = map["\(accountId)"]?.intValue, (0...3).contains(v) {
             return v
         }
-        if defaults.object(forKey: "MxProfileChangesLog") != nil && !defaults.bool(forKey: "MxProfileChangesLog") {
-            return 3
+        if defaults.object(forKey: "MxProfileChangesLog") != nil {
+            if !defaults.bool(forKey: "MxProfileChangesLog") { return 3 }
+            if defaults.object(forKey: "MxProfileChangesMode") != nil {
+                let legacy = defaults.integer(forKey: "MxProfileChangesMode")
+                if (0...3).contains(legacy) { return legacy }
+            }
+            return 0
         }
-        if defaults.object(forKey: "MxProfileChangesMode") != nil {
-            let legacy = defaults.integer(forKey: "MxProfileChangesMode")
-            if (0...3).contains(legacy) { return legacy }
-        }
-        return 0
+        // Unconfigured accounts are off by default (privacy); enabling one
+        // account must not turn tracking on for every other account.
+        return 3
     }
 
     @objc static func setProfileTrackingMode(_ mode: Int, forAccountId accountId: Int64) {
@@ -5360,36 +5420,46 @@ class TLParser: NSObject {
     // Guarded by selfDestructLock. Stored per account so logout/account removal can
     // release only that account's entries without any artificial size cap.
     private static let selfDestructLock = NSLock()
-    private static var selfDestructIdsByAccount = [Int64: Set<Int32>]()
+    private static var selfDestructIdsByAccount = [Int64: [Int64: Set<Int32>]]()
     private static let selfDestructUnknownAccountKey: Int64 = 0
 
-    private static func rememberSelfDestructingMessage(_ id: Int32) {
+    private static func rememberSelfDestructingMessage(_ id: Int32, peer: Int64 = 0) {
         guard id != 0 else { return }
         let account = currentAccountId()
         selfDestructLock.lock()
-        selfDestructIdsByAccount[account, default: []].insert(id)
+        selfDestructIdsByAccount[account, default: [:]][peer, default: []].insert(id)
         selfDestructLock.unlock()
     }
 
-    private static func isSelfDestructingMessageId(_ id: Int32) -> Bool {
+    private static func isSelfDestructingMessageId(_ id: Int32, peer: Int64? = nil) -> Bool {
         guard id != 0 else { return false }
         let account = currentAccountId()
         selfDestructLock.lock()
         defer { selfDestructLock.unlock() }
         if account > 0 {
-            return selfDestructIdsByAccount[account]?.contains(id) ?? false
+            guard let byPeer = selfDestructIdsByAccount[account] else { return false }
+            if let peer = peer, peer != 0 {
+                return byPeer[peer]?.contains(id) ?? false
+            }
+            return byPeer.values.contains { $0.contains(id) }
         }
-        return selfDestructIdsByAccount[selfDestructUnknownAccountKey]?.contains(id) ?? false
+        guard let byPeer = selfDestructIdsByAccount[selfDestructUnknownAccountKey] else { return false }
+        if let peer = peer, peer != 0 {
+            return byPeer[peer]?.contains(id) ?? false
+        }
+        return byPeer.values.contains { $0.contains(id) }
     }
 
     /// Ids parsed before the active account is confirmed are filed under the
     /// unknown-account key; adopt them once the account becomes known so they
-    /// keep behaving exactly like the previous process-wide set.
+    /// keep behaving like the previous process-wide set.
     private static func adoptUnscopedSelfDestructIds(for accountId: Int64) {
         guard accountId > 0 else { return }
         selfDestructLock.lock()
         if let pending = selfDestructIdsByAccount.removeValue(forKey: selfDestructUnknownAccountKey), !pending.isEmpty {
-            selfDestructIdsByAccount[accountId, default: []].formUnion(pending)
+            for (peer, ids) in pending {
+                selfDestructIdsByAccount[accountId, default: [:]][peer, default: []].formUnion(ids)
+            }
         }
         selfDestructLock.unlock()
     }
@@ -5443,14 +5513,14 @@ class TLParser: NSObject {
         return activity.mapValues { NSNumber(value: $0) }
     }
 
-    private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32) -> (Api.MessageMedia, Bool) {
+    private static func stripTTLMedia(_ media: Api.MessageMedia, messageId: Int32, peer: Int64 = 0) -> (Api.MessageMedia, Bool) {
         guard featureFlags().antiSelfDestruct else { return (media, false) }
         switch media {
         case let .messageMediaPhoto(data):
             diagTTLMedia("photo", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             guard data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 else { return (media, false) }
             recordActivity("photo")
-            rememberSelfDestructingMessage(messageId)
+            rememberSelfDestructingMessage(messageId, peer: peer)
             // Clear only ttlSeconds (bit 2); preserve photo/video flags and unrelated bits.
             let newFlags = data.flags & ~(1 << 2)
             return (.messageMediaPhoto(Api.MessageMedia.Cons_messageMediaPhoto(flags: newFlags, photo: data.photo, ttlSeconds: nil, video: data.video)), true)
@@ -5458,7 +5528,7 @@ class TLParser: NSObject {
             diagTTLMedia("document", id: messageId, ttlSeconds: data.ttlSeconds, flags: data.flags)
             guard data.ttlSeconds != nil || (Int(data.flags) & Int(1 << 2)) != 0 else { return (media, false) }
             recordActivity("document")
-            rememberSelfDestructingMessage(messageId)
+            rememberSelfDestructingMessage(messageId, peer: peer)
             // Clear only ttlSeconds (bit 2); preserve altDocuments (bit 5), videoCover (bit 9), videoTimestamp (bit 10).
             let newFlags = data.flags & ~(1 << 2)
             return (.messageMediaDocument(Api.MessageMedia.Cons_messageMediaDocument(flags: newFlags, document: data.document, altDocuments: data.altDocuments, videoCover: data.videoCover, videoTimestamp: data.videoTimestamp, ttlSeconds: nil)), true)
@@ -5469,7 +5539,7 @@ class TLParser: NSObject {
 
     private static func stripNoForwards(_ chat: Api.Chat) -> (Api.Chat, Bool) {
         let flags = featureFlags()
-        let stripForwards = flags.disableForwardRestriction || flags.antiSelfDestruct || flags.antiAutoDelete
+        let stripForwards = flags.disableForwardRestriction
         let stripBlocked = flags.showBlockedChats
         guard stripForwards || stripBlocked else { return (chat, false) }
               
@@ -5609,24 +5679,26 @@ class TLParser: NSObject {
 
     private static func stripTTLMessage(_ apiMsg: Api.Message) -> (Api.Message, Bool) {
         let flags = featureFlags()
-        let stripForwards = flags.disableForwardRestriction || flags.antiSelfDestruct
+        let stripNoForwards = flags.disableForwardRestriction
+        let stripTTL = flags.antiSelfDestruct
         let stripBlocked = flags.showBlockedChats
-        guard stripForwards || stripBlocked else { return (apiMsg, false) }
+        guard stripNoForwards || stripTTL || stripBlocked else { return (apiMsg, false) }
         guard case let .message(data) = apiMsg else {
             return (apiMsg, false)
         }
         
+        let messagePeer = peerKey(data.peerId)
         var isDestructing = false
-        if stripForwards && (data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0) {
+        if stripTTL && (data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0) {
             isDestructing = true
-            rememberSelfDestructingMessage(data.id)
+            rememberSelfDestructingMessage(data.id, peer: messagePeer)
         }
 
         var mediaChanged = false
         let newMedia: Api.MessageMedia?
-        if stripForwards {
+        if stripTTL {
             newMedia = data.media.map { media in
-                let (stripped, changed) = stripTTLMedia(media, messageId: data.id)
+                let (stripped, changed) = stripTTLMedia(media, messageId: data.id, peer: messagePeer)
                 if changed { mediaChanged = true }
                 return stripped
             }
@@ -5634,10 +5706,10 @@ class TLParser: NSObject {
             newMedia = data.media
         }
         
-        let isMediaDestructing = stripForwards && (mediaChanged || isSelfDestructingMessageId(data.id))
+        let isMediaDestructing = stripTTL && (mediaChanged || isSelfDestructingMessageId(data.id, peer: messagePeer))
         let shouldStripFlags = isDestructing || isMediaDestructing
         
-        let (newMessageText, newEntities) = stripForwards
+        let (newMessageText, newEntities) = stripTTL
             ? applyTTLIndicator(message: data.message, entities: data.entities, shouldApply: shouldStripFlags)
             : (data.message, data.entities)
 
@@ -5650,8 +5722,8 @@ class TLParser: NSObject {
         var newFlags = shouldStripFlags ? (data.flags & ~(1 << 25)) : data.flags
         let newFlags2 = data.flags2
         
-        // Strip noforwards if requested (message flags.26).
-        if stripForwards {
+        // Strip noforwards only when kDisableForwardRestriction is enabled (message flags.26).
+        if stripNoForwards {
             newFlags &= ~(1 << 26)
         }
 
@@ -5662,7 +5734,7 @@ class TLParser: NSObject {
         let newRestrictions = shouldClearRestriction ? nil : data.restrictionReason
         
         // Set entities flag (bit 7) if we have entities
-        if stripForwards && (newEntities?.count ?? 0) > 0 {
+        if stripTTL && (newEntities?.count ?? 0) > 0 {
             newFlags |= (1 << 7)
         }
         
@@ -5692,7 +5764,7 @@ class TLParser: NSObject {
         let modified = (newFlags != data.flags) || (newMessageText != data.message) || (newEntityCount != oldEntityCount) || (newFlags2 != data.flags2) || shouldClearRestriction || mediaChanged
         
         if shouldClearRestriction { recordActivity("restricted") }
-        if stripForwards && ((data.flags ^ newFlags) & (1 << 26)) != 0 {
+        if stripNoForwards && ((data.flags ^ newFlags) & (1 << 26)) != 0 {
             recordActivity("forward")
         }
         if shouldStripFlags && data.ttlPeriod != nil { recordActivity("ttlPeriod") }
@@ -5874,7 +5946,7 @@ class TLParser: NSObject {
                 decisions.append((id, policy, "removed"))
                 continue
             }
-            if antiSelfDestruct && isSelfDestructingMessageId(id) && allow {
+            if antiSelfDestruct && isSelfDestructingMessageId(id, peer: peer) && allow {
                 decisions.append((id, policy, "removed_ttl"))
                 continue
             }
@@ -5907,6 +5979,14 @@ class TLParser: NSObject {
     }
 
     @objc static func stripAntiSelfDestruct(_ data: NSData, didParse: UnsafeMutablePointer<ObjCBool>?) -> NSData? {
+        return stripAntiSelfDestruct(data, didParse: didParse, networkContext: nil)
+    }
+
+    @objc static func stripAntiSelfDestruct(_ data: NSData,
+                                            didParse: UnsafeMutablePointer<ObjCBool>?,
+                                            networkContext: Any?) -> NSData? {
+        let gate = pushResponseAccountGate(networkContext)
+        defer { popResponseAccountGate(gate) }
         var parsed = false
         let result = stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true, parsedFlag: &parsed)
         didParse?.pointee = ObjCBool(parsed)
@@ -6098,10 +6178,11 @@ class TLParser: NSObject {
                 // userId holds here and what peerUser carries in the full form.
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
                                         peer: data.userId)
+                let antiSelfDestruct = featureFlags().antiSelfDestruct
                 var isDestructing = false
-                if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
+                if antiSelfDestruct && (data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0) {
                     isDestructing = true
-                    rememberSelfDestructingMessage(data.id)
+                    rememberSelfDestructingMessage(data.id, peer: data.userId)
                 }
                 var newFlags = data.flags
                 if isDestructing {
@@ -6131,10 +6212,11 @@ class TLParser: NSObject {
                 rememberGroupAuthor(account: currentAccountId(), peer: -data.chatId, id: data.id, sender: data.fromId)
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
                                         peer: -data.chatId)
+                let antiSelfDestruct = featureFlags().antiSelfDestruct
                 var isDestructing = false
-                if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
+                if antiSelfDestruct && (data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0) {
                     isDestructing = true
-                    rememberSelfDestructingMessage(data.id)
+                    rememberSelfDestructingMessage(data.id, peer: -data.chatId)
                 }
                 var newFlags = data.flags
                 if isDestructing {
@@ -6159,13 +6241,14 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updateShortSentMessage(data):
+                let antiSelfDestruct = featureFlags().antiSelfDestruct
                 var mediaChanged = false
                 let newMedia = data.media.map { media -> Api.MessageMedia in
-                    let (stripped, changed) = stripTTLMedia(media, messageId: data.id)
+                    let (stripped, changed) = stripTTLMedia(media, messageId: data.id, peer: 0)
                     if changed { mediaChanged = true }
                     return stripped
                 }
-                let isMediaDestructing = mediaChanged || isSelfDestructingMessageId(data.id) || data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0
+                let isMediaDestructing = antiSelfDestruct && (mediaChanged || isSelfDestructingMessageId(data.id, peer: 0) || data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0)
                 let newFlags = isMediaDestructing ? (data.flags & ~(1 << 25)) : data.flags
                 
                 if newFlags != data.flags || isMediaDestructing || mediaChanged {
@@ -6492,13 +6575,25 @@ class TLParser: NSObject {
     }
 
     @objc static func handleResponse(_ data: NSData, functionID: NSNumber, didParse: UnsafeMutablePointer<ObjCBool>?) -> NSData? {
+        return handleResponse(data, functionID: functionID, didParse: didParse, networkContext: nil)
+    }
+
+    @objc static func handleResponse(_ data: NSData,
+                                     functionID: NSNumber,
+                                     didParse: UnsafeMutablePointer<ObjCBool>?,
+                                     networkContext: Any?) -> NSData? {
         var parsed = false
-        let result = handleResponseInternal(data, functionID: functionID, parsedFlag: &parsed)
+        let result = handleResponseInternal(data, functionID: functionID, parsedFlag: &parsed, networkContext: networkContext)
         didParse?.pointee = ObjCBool(parsed)
         return result
     }
 
-    private static func handleResponseInternal(_ data: NSData, functionID: NSNumber, parsedFlag: UnsafeMutablePointer<Bool>?) -> NSData? {
+    private static func handleResponseInternal(_ data: NSData,
+                                               functionID: NSNumber,
+                                               parsedFlag: UnsafeMutablePointer<Bool>?,
+                                               networkContext: Any? = nil) -> NSData? {
+        let gate = pushResponseAccountGate(networkContext)
+        defer { popResponseAccountGate(gate) }
         if diagEnabled, !reportedLayer {
             reportedLayer = true
             MxApiCompat.diagReportCurrentLayer()

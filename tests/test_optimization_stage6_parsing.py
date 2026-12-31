@@ -30,7 +30,10 @@ class FeatureFlagSnapshotInvariants(unittest.TestCase):
         self.assertIn("return featureFlags().antiEdit", self.src)
         self.assertIn("return featureFlags().showSensitiveContent", self.src)
         self.assertIn("return featureFlags().showBlockedChats", self.src)
-        self.assertIn("return featureFlags().profileChangesLog", self.src)
+        # Profile tracking is gated per account (off for unconfigured accounts);
+        # the snapshot still carries the legacy flag for parse-path selection.
+        self.assertIn("f.profileChangesLog = d.bool(forKey: \"MxProfileChangesLog\")", self.src)
+        self.assertIn("@objc static func profileTrackingMode(forAccountId accountId: Int64) -> Int", self.src)
         self.assertIn("return featureFlags().ownIdKnown", self.src)
         # stripTTLMessage / stripNoForwards / neutralizeDeletions use the snapshot.
         for marker in ("private static func stripTTLMessage(",
@@ -56,14 +59,14 @@ class ParsedPathGatingInvariants(unittest.TestCase):
         self.assertIn("didParse:(BOOL *)didParse", headers)
 
     def test_raw_scan_only_when_not_parsed(self):
-        self.assertIn("[TLParser handleResponse:uncompressed functionID:functionIDNumber didParse:&didParse]", self.hooks)
+        self.assertIn("[TLParser handleResponse:uncompressed functionID:functionIDNumber didParse:&didParse networkContext:networkContext]", self.hooks)
         self.assertIn("if (!didParse && !parsed && (antiRev || antiSD))", self.hooks)
         # parseMessage: single decompression and raw fallback only when parser did not handle it.
         start = self.hooks.index("- (id)parseMessage : (NSData *)data")
         end = self.hooks.index("%end", start)
         body = self.hooks[start:end]
         self.assertEqual(body.count("mxDecompressIfGzip("), 1)
-        self.assertIn("[TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse]", body)
+        self.assertIn("[TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse networkContext:networkContext]", body)
         self.assertIn("if (!parsed && (antiRevoke || antiSelfDestruct))", body)
         self.assertLess(body.index("stripAntiSelfDestruct:uncompressed didParse"), body.index("neutralizePayload("))
 

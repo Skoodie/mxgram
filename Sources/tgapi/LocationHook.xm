@@ -30,14 +30,23 @@ static void mxRefreshFakeLocationCache(void) {
     sMxFakeLon = hasValidCoord ? lon : 0.0;
     os_unfair_lock_unlock(&sMxFakeLocLock);
 
-    if (shouldClearFlag && !mxReadSavedFakeCoordinate(defaults, NULL, NULL)) {
-        // Perform defaults write outside sMxFakeLocLock to avoid re-entrant locking
-        // if NSUserDefaultsDidChangeNotification fires synchronously on this thread.
-        [defaults setBool:NO forKey:FAKE_LOCATION_ENABLED_KEY];
-        MX_LOG_WARN(MxLogCatLocation, "Fake location cleared", "missing_valid_coord");
+    if (shouldClearFlag) {
+        // Re-check through the helper so a coordinate saved between the read
+        // and this write is not overwritten with flag=NO.
+        if (mxSyncFakeLocationFlagWithSavedCoordinate(defaults)) {
+            MX_LOG_WARN(MxLogCatLocation, "Fake location cleared", "missing_valid_coord");
+        }
     }
     MX_LOG(MxLogLevelVerbose, MxLogCatLocation, "Fake location cache refreshed",
            hasValidCoord ? "coord_valid" : "coord_missing", NULL, -1.0, effectiveEnabled ? 1 : 0, NULL);
+}
+
+static CLLocation *mxMakeFakeCLLocation(double latitude, double longitude) {
+    return [[CLLocation alloc] initWithCoordinate:CLLocationCoordinate2DMake(latitude, longitude)
+                                          altitude:0.0
+                                horizontalAccuracy:10.0
+                                  verticalAccuracy:-1.0
+                                         timestamp:[NSDate date]];
 }
 
 static BOOL mxGetFakeCoordinate(double *outLat, double *outLon) {
@@ -194,7 +203,7 @@ bool shouldFakeLocation() {
     }
     if (managers.count == 0) return;
 
-    CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
+    CLLocation *fakeLocation = mxMakeFakeCLLocation(savedLatitude, savedLongitude);
     NSArray *fakeLocations = @[fakeLocation];
 
     for (CLLocationManager *manager in managers) {
@@ -230,7 +239,7 @@ bool shouldFakeLocation() {
 - (void)locationManager:(id)manager didUpdateLocations:(id)locations {
     double savedLatitude = 0.0, savedLongitude = 0.0;
     if (mxGetFakeCoordinate(&savedLatitude, &savedLongitude)) {
-        CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
+        CLLocation *fakeLocation = mxMakeFakeCLLocation(savedLatitude, savedLongitude);
         %orig(manager, @[fakeLocation]);
         return;
     }
@@ -244,7 +253,7 @@ bool shouldFakeLocation() {
 - (void)locationManager:(id)manager didUpdateLocations:(id)locations {
     double savedLatitude = 0.0, savedLongitude = 0.0;
     if (mxGetFakeCoordinate(&savedLatitude, &savedLongitude)) {
-        CLLocation *fakeLocation = [[CLLocation alloc] initWithLatitude:savedLatitude longitude:savedLongitude];
+        CLLocation *fakeLocation = mxMakeFakeCLLocation(savedLatitude, savedLongitude);
         %orig(manager, @[fakeLocation]);
         return;
     }

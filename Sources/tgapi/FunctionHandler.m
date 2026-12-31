@@ -646,7 +646,7 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountCon
 			return;
 		}
 
-		if (isGhostException(peerUserId)) {
+		if (hideRead && isGhostException(peerUserId)) {
 			atomic_fetch_add(&sReadExceptions, 1);
 			objc_setAssociatedObject(request, kMxReadReceiptDecisionKey, @(kMxReadDecisionAllow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 			MX_LOG_DEBUG(MxLogCatGhost, "Read receipt exception allow");
@@ -687,7 +687,7 @@ void handleChannelsReadReceipt(MTRequest *request, NSData *payload) {
 
 void handleSendScreenshotNotification(MTRequest *request, NSData *payload) {
 	if ([[NSUserDefaults standardUserDefaults] boolForKey:kDisableScreenshotNotification]) {
-		request.fakeData = boolTrue();
+		request.fakeData = [TLParser fakeUpdatesResponse];
 	}
 }
 

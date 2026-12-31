@@ -127,6 +127,14 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.message.text = !entry ? placeholder : edits ? entry[@"newText"] : entry[@"subtitle"];
   self.message.textColor = entry ? UIColor.labelColor : UIColor.secondaryLabelColor;
   self.accessibilityTraits = entry ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+  self.isAccessibilityElement = entry != nil;
+  if (entry) {
+    NSString *peerText = [entry[@"peerName"] isKindOfClass:NSString.class] ? entry[@"peerName"] : @"";
+    NSString *bodyText = self.message.text ?: @"";
+    self.accessibilityLabel = peerText.length ? [NSString stringWithFormat:@"%@, %@", peerText, bodyText] : bodyText;
+  } else {
+    self.accessibilityLabel = placeholder;
+  }
 }
 - (void)prepareForReuse {
   [super prepareForReuse];

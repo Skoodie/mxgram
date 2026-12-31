@@ -54,15 +54,16 @@ bool shouldFixFilePicker() {
     }
     
     NSString *fileName = [url lastPathComponent];
+    if (!fileName.length) fileName = @"file";
     NSString *destinationPath = [ourPath stringByAppendingPathComponent:fileName];
+    if ([manager fileExistsAtPath:destinationPath]) {
+        destinationPath = [ourPath stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%@-%@", [[NSUUID UUID] UUIDString], fileName]];
+    }
     NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
     
     BOOL accessed = [url startAccessingSecurityScopedResource];
-    NSError *copyErr = nil;
-    BOOL ok = [manager copyItemAtURL:url toURL:destinationURL error:&copyErr];
-    if (!ok) {
-        ok = [manager moveItemAtURL:url toURL:destinationURL error:nil];
-    }
+    BOOL ok = [manager copyItemAtURL:url toURL:destinationURL error:nil];
     if (accessed) {
         [url stopAccessingSecurityScopedResource];
     }
@@ -93,14 +94,16 @@ bool shouldFixFilePicker() {
 
         for (NSURL *url in urls) {
             NSString *fileName = [url lastPathComponent];
+            if (!fileName.length) fileName = @"file";
             NSString *destinationPath = [ourPath stringByAppendingPathComponent:fileName];
+            if ([manager fileExistsAtPath:destinationPath]) {
+                destinationPath = [ourPath stringByAppendingPathComponent:
+                    [NSString stringWithFormat:@"%@-%@", [[NSUUID UUID] UUIDString], fileName]];
+            }
             NSURL *destinationURL = [NSURL fileURLWithPath:destinationPath];
 			
             BOOL accessed = [url startAccessingSecurityScopedResource];
             BOOL ok = [manager copyItemAtURL:url toURL:destinationURL error:nil];
-            if (!ok) {
-                ok = [manager moveItemAtURL:url toURL:destinationURL error:nil];
-            }
             if (accessed) {
                 [url stopAccessingSecurityScopedResource];
             }
@@ -141,9 +144,8 @@ static void initFileHooks() {
 	if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
 		return;
 	}
-	if (![[NSUserDefaults standardUserDefaults] boolForKey:FILE_PICKER_FIX_KEY]) {
-		return;
-	}
+	// Install hooks unconditionally; each hook checks shouldFixFilePicker() at call
+	// time so enabling the toggle later works without restarting Swiftgram.
 
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		int numClasses = objc_getClassList(NULL, 0);

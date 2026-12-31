@@ -293,8 +293,11 @@ BOOL MxProtectionShouldProtectDelete(int64_t accountId, int64_t peerId) {
     MxAccountProtectionMode mode = sCachedMode;
     BOOL glob = sGlobalAntiDelete;
     MxCachedAccountRule *rule = (accountId > 0) ? sCachedAccounts[@(accountId)] : nil;
+    // Evaluate while holding the lock: rule fields/peers are mutated by UI
+    // updates and must not be read after unlocking.
+    BOOL result = mxEvalRuleForFeature(mode, glob, rule, accountId, peerId, YES, NO);
     os_unfair_lock_unlock(&sPolicyLock);
-    return mxEvalRuleForFeature(mode, glob, rule, accountId, peerId, YES, NO);
+    return result;
 }
 
 BOOL MxProtectionShouldProtectEdit(int64_t accountId, int64_t peerId) {
@@ -303,8 +306,9 @@ BOOL MxProtectionShouldProtectEdit(int64_t accountId, int64_t peerId) {
     MxAccountProtectionMode mode = sCachedMode;
     BOOL glob = sGlobalAntiEdit;
     MxCachedAccountRule *rule = (accountId > 0) ? sCachedAccounts[@(accountId)] : nil;
+    BOOL result = mxEvalRuleForFeature(mode, glob, rule, accountId, peerId, NO, NO);
     os_unfair_lock_unlock(&sPolicyLock);
-    return mxEvalRuleForFeature(mode, glob, rule, accountId, peerId, NO, NO);
+    return result;
 }
 
 BOOL MxProtectionShouldCacheMessage(int64_t accountId, int64_t peerId) {

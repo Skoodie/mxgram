@@ -16,8 +16,8 @@ class UiHooksInvariants(unittest.TestCase):
         self.ui = UIHOOKS.read_text(encoding="utf-8")
 
     def test_node_flags_thread_local_fast_path(self):
-        self.assertIn("static _Thread_local uintptr_t sMxTLLastNodeClass", self.ui)
-        self.assertIn("static _Thread_local uint32_t sMxTLLastNodeFlags", self.ui)
+        self.assertIn("static __thread uintptr_t sMxTLLastNodeClass", self.ui)
+        self.assertIn("static __thread uint32_t sMxTLLastNodeFlags", self.ui)
         fn = self.ui[self.ui.index("static uint32_t mxNodeFlagsForClass(Class cls)"):]
         fn = fn[:fn.index("static const void *kMxNodeHasOverlayKey")]
         self.assertIn("if (sMxTLLastNodeClass == clsBits)", fn)

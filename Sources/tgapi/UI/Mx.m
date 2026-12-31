@@ -811,7 +811,8 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
           [owner.tableView setContentOffset:CGPointMake(0, -owner.tableView.adjustedContentInset.top) animated:NO];
         }]];
       }
-      if (peer != 0) {
+      BOOL profilesTab = self.unifiedMode && self.sourceControl.selectedSegmentIndex == 2;
+      if (peer != 0 && !profilesTab) {
         BOOL skipped = [TLParser isPeerSkippedForDeleted:peer];
         NSString *title = skipped
           ? MxTxt(@"Сохранять удалённые из этого чата", @"Keep deleted from this chat")
@@ -2029,7 +2030,7 @@ static uint64_t mxCheckAccountVersion;
       cell.titleLabel.text = TGLoc(@"GHOST_MODE_DETAILS_TITLE");
       cell.subtitleLabel.text = TGLoc(@"GHOST_MODE_DETAILS_SUBTITLE");
       [cell configureIconSymbol:@"slider.horizontal.3" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
-      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      [cell showLinkAccessoryWithText:nil expanded:self.isGhostModeExpanded showChevron:YES];
             cell.titleLabel.numberOfLines = 0;
       cell.subtitleLabel.numberOfLines = 0;
       return cell;
@@ -2152,7 +2153,7 @@ static uint64_t mxCheckAccountVersion;
       cell.subtitleLabel.text = self.isMessagesExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Анти-удаление, фон. кеш, фильтры, баннер, корзина и журнал (13)", @"Anti-revoke, bg cache, filters, banner, trash button & log (13)");
-      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      [cell showLinkAccessoryWithText:nil expanded:self.isMessagesExpanded showChevron:YES];
             return cell;
     }
     NSInteger mIdx = indexPath.row - 1;
@@ -2298,7 +2299,7 @@ static uint64_t mxCheckAccountVersion;
       cell.subtitleLabel.text = self.isContentExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Реклама, 18+, скрытые чаты, ID и профили (8)", @"Ads, 18+, restricted chats, ID & profiles (8)");
-      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      [cell showLinkAccessoryWithText:nil expanded:self.isContentExpanded showChevron:YES];
             return cell;
     }
     NSInteger cRow = indexPath.row - 1;
@@ -2388,7 +2389,7 @@ static uint64_t mxCheckAccountVersion;
       cell.subtitleLabel.text = self.isMediaExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Ускорение скачивания, голосовые, звонки и звёзды (5)", @"Download boost, voice notes, calls & stars (5)");
-      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      [cell showLinkAccessoryWithText:nil expanded:self.isMediaExpanded showChevron:YES];
             return cell;
     }
     NSInteger mRow = indexPath.row - 1;
@@ -2455,7 +2456,7 @@ static uint64_t mxCheckAccountVersion;
       cell.subtitleLabel.text = self.isToolsExpanded
           ? MxTxt(@"Скрыть параметры раздела", @"Hide section options")
           : MxTxt(@"Файлы, локация, устройство, бэкап, иконки, логи и сброс (10)", @"Files, location, device, backup, icons, logs & reset (10)");
-      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      [cell showLinkAccessoryWithText:nil expanded:self.isToolsExpanded showChevron:YES];
       return cell;
     }
 
@@ -2992,6 +2993,7 @@ static uint64_t mxCheckAccountVersion;
                target:self
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    mxApplyClientThemeToViewController(nav, self);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -3342,6 +3344,7 @@ static uint64_t mxCheckAccountVersion;
                target:self
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    mxApplyClientThemeToViewController(nav, self);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -3626,6 +3629,8 @@ static uint64_t mxCheckAccountVersion;
                                handler:^(UIAlertAction *action) {
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  mxResetUserSettings(defaults);
+                                 MxProtectionReloadCache();
+                                 mxSyncSettingsToSharedGroup();
                                  [MxGhostExceptions resetAll];
                                  [[NSNotificationCenter defaultCenter]
                                      postNotificationName:@"MxLocationChanged"
@@ -3692,6 +3697,8 @@ static uint64_t mxCheckAccountVersion;
                                  NSUInteger rejected = 0;
                                  BOOL fakeLocBlocked = NO;
                                  NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                 MxProtectionReloadCache();
+                                 mxSyncSettingsToSharedGroup();
                                  MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Settings imported",
                                         fakeLocBlocked ? "fake_loc_blocked" : NULL,
                                         NULL, -1.0, (int64_t)imported, NULL);
@@ -3793,6 +3800,7 @@ static uint64_t mxCheckAccountVersion;
                                    style:UIAlertActionStyleDestructive
                                  handler:^(UIAlertAction *action) {
                                    [defaults setBool:NO forKey:kCustomStarsEnabled];
+                                   [weakSelf markPendingChanges];
                                    reload();
                                  }]];
   }
@@ -3875,12 +3883,14 @@ static uint64_t mxCheckAccountVersion;
     if (sender.isOn && [[Mx ghostSubFeatureKeys] containsObject:switchKey]) {
       if (![[NSUserDefaults standardUserDefaults] boolForKey:kGhostModeEnabled]) {
         [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kGhostModeEnabled];
-        [self.tableView reloadData];
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
       }
     }
 
     if ([switchKey isEqualToString:kMonochromeIcons]) {
-      [self.tableView reloadData];
+      __weak typeof(self) weakSelf = self;
+      dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
     }
   }
 }
@@ -4047,6 +4057,7 @@ static uint64_t mxCheckAccountVersion;
                target:self
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    mxApplyClientThemeToViewController(nav, self);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -4055,6 +4066,7 @@ static uint64_t mxCheckAccountVersion;
   LanguageSelector *ui = [LanguageSelector new];
   UINavigationController *navVC =
       [[UINavigationController alloc] initWithRootViewController:ui];
+  mxApplyClientThemeToViewController(navVC, self);
   [self presentViewController:navVC animated:YES completion:nil];
 }
 
@@ -4086,6 +4098,7 @@ static uint64_t mxCheckAccountVersion;
   }
   UINavigationController *navVC =
       [[UINavigationController alloc] initWithRootViewController:ui];
+  mxApplyClientThemeToViewController(navVC, self);
   [self presentViewController:navVC animated:YES completion:nil];
 }
 

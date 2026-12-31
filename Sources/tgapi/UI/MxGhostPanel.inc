@@ -21,12 +21,16 @@
 @property(nonatomic, assign) CGFloat currentIconSize;
 @property(nonatomic, assign) CGFloat currentCornerRadius;
 @property(nonatomic, assign) CGFloat currentSymbolSize;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *toggleConstraints;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *linkConstraints;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *activeAccessoryConstraints;
 - (void)configureIconSymbol:(NSString *)symbol
                       color:(UIColor *)color
                        size:(CGFloat)size
                cornerRadius:(CGFloat)cornerRadius
                  symbolSize:(CGFloat)symbolSize;
 - (void)setChevronExpanded:(BOOL)expanded animated:(BOOL)animated;
+- (void)activateAccessoryConstraints:(NSArray<NSLayoutConstraint *> *)constraints;
 @end
 
 @implementation MXGhostRowCell
@@ -124,19 +128,49 @@
 
     [_trailingContainer.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
     [_trailingContainer.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+  ]];
 
+  _toggleConstraints = @[
     [_toggleSwitch.leadingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor],
     [_toggleSwitch.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
     [_toggleSwitch.topAnchor constraintEqualToAnchor:_trailingContainer.topAnchor],
     [_toggleSwitch.bottomAnchor constraintEqualToAnchor:_trailingContainer.bottomAnchor],
-
+  ];
+  _linkConstraints = @[
     [_linkStack.leadingAnchor constraintEqualToAnchor:_trailingContainer.leadingAnchor],
     [_linkStack.trailingAnchor constraintEqualToAnchor:_trailingContainer.trailingAnchor],
     [_linkStack.topAnchor constraintEqualToAnchor:_trailingContainer.topAnchor],
     [_linkStack.bottomAnchor constraintEqualToAnchor:_trailingContainer.bottomAnchor],
-  ]];
+  ];
+  [self activateAccessoryConstraints:_toggleConstraints];
 
   return self;
+}
+
+- (void)activateAccessoryConstraints:(NSArray<NSLayoutConstraint *> *)constraints {
+  if (self.activeAccessoryConstraints == constraints) return;
+  if (self.activeAccessoryConstraints) {
+    [NSLayoutConstraint deactivateConstraints:self.activeAccessoryConstraints];
+  }
+  self.activeAccessoryConstraints = constraints;
+  [NSLayoutConstraint activateConstraints:constraints];
+}
+
+- (void)prepareForReuse {
+  [super prepareForReuse];
+  [self.toggleSwitch.layer removeAllAnimations];
+  [self.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
+  [self.toggleSwitch setOn:NO animated:NO];
+  self.toggleSwitch.hidden = NO;
+  self.toggleSwitch.accessibilityLabel = nil;
+  self.linkStack.hidden = YES;
+  self.counterLabel.text = nil;
+  self.chevronView.transform = CGAffineTransformIdentity;
+  self.accessibilityValue = nil;
+  self.selectionStyle = UITableViewCellSelectionStyleDefault;
+  self.currentSymbol = nil;
+  self.currentColor = nil;
+  [self activateAccessoryConstraints:self.toggleConstraints];
 }
 
 - (void)configureIconSymbol:(NSString *)symbol
@@ -735,6 +769,7 @@
   if (link) {
     cell.toggleSwitch.hidden = YES;
     cell.linkStack.hidden = NO;
+    [cell activateAccessoryConstraints:cell.linkConstraints];
     BOOL open = group && ([self.expanded containsIndex:[key unsignedIntegerValue]] || self.search.text.length > 0);
     cell.counterLabel.text = [self counterTextForRow:row];
     cell.accessibilityValue = cell.counterLabel.text;
@@ -742,6 +777,9 @@
   } else {
     cell.linkStack.hidden = YES;
     cell.toggleSwitch.hidden = NO;
+    [cell activateAccessoryConstraints:cell.toggleConstraints];
+    cell.counterLabel.text = nil;
+    cell.accessibilityValue = nil;
     cell.toggleSwitch.accessibilityLabel = row[1];
     // Ensure target is attached only once across cell reuse.
     if (![cell.toggleSwitch allTargets].count) {

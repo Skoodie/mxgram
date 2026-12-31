@@ -20,6 +20,7 @@
 
 - (void)setupMapView {
   self.mapView = [[MKMapView alloc] initWithFrame:self.view.bounds];
+  self.mapView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   self.mapView.delegate = self;
   [self.view addSubview:self.mapView];
 
@@ -34,6 +35,8 @@
   [closeButton setImage:[UIImage systemImageNamed:@"xmark.square.fill"]
                forState:UIControlStateNormal];
   closeButton.tintColor = [UIColor redColor];
+  [closeButton sizeToFit];
+  closeButton.accessibilityLabel = MxTxt(@"Закрыть", @"Close");
   [closeButton addTarget:self
                   action:@selector(closeButtonTapped)
         forControlEvents:UIControlEventTouchUpInside];
