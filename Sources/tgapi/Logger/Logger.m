@@ -2972,14 +2972,14 @@ NSString *MxTestRecorderBuildReport(void) {
             NSUInteger evTotal = 0, incoming = 0, nseCount = 0, previewCount = 0;
             NSUInteger deleteCount = 0, journalCount = 0, chatCount = 0;
             NSMutableArray<NSString *> *deletePaths = [NSMutableArray array];
-            NSDictionary *lastIncoming = nil, *lastNSE = nil, *lastPreview = nil;
+            NSDictionary *lastNSE = nil, *lastPreview = nil;
             NSDictionary *lastJournal = nil, *lastChat = nil, *lastMarker = nil, *lastDelete = nil;
             for (NSDictionary *e in snapshot) {
                 if (![e[@"op"] isEqualToString:op]) continue;
                 evTotal++;
                 NSString *stage = e[@"stage"] ?: @"";
                 NSDictionary *f = e[@"fields"] ?: @{};
-                if ([stage isEqualToString:@"incoming"]) { incoming++; lastIncoming = f; }
+                if ([stage isEqualToString:@"incoming"]) { incoming++; }
                 else if ([stage isEqualToString:@"nse_probe"]) { nseCount++; lastNSE = f; }
                 else if ([stage isEqualToString:@"preview"]) { previewCount++; lastPreview = f; }
                 else if ([stage isEqualToString:@"delete_decision"]) {
