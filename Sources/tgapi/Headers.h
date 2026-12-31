@@ -11,6 +11,8 @@
 + (NSNumber *)getMessageId:(id)item;
 + (NSNumber *)getCurrentUserId;
 + (int64_t)confirmedActiveAccountId;
++ (NSString *)cachedAvatarForId:(int64_t)peerId accountId:(int64_t)accountId;
++ (void)clearPhotoPreviews;
 + (uint64_t)accountStateVersion;
 + (NSDictionary<NSString *, NSNumber *> *)journalActivityForAccountId:(int64_t)accountId;
 + (NSDictionary<NSString *, NSNumber *> *)parserActivity;

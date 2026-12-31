@@ -628,6 +628,63 @@ class TLParser: NSObject {
     // Only the sender reference is cached. Resolve the name when creating a journal entry.
     private static var groupAuthors = mxLoadJSON("msg_authors.json", udKey: "", as: [String: NSNumber].self, fallback: [:])
     private static var groupAuthorsDirty = false
+    // Pending previews stay in memory. Only the deleted journal entry owns a persistent copy.
+    private static var pendingPhotoPreviews = [String: String]()
+    private static let photoPreviewsKey = "MxSavePhotoPreviews"
+
+    // Telegram TinyThumbnail JPEG tables, Swiftgram/Telegram-iOS@25c6e3b6.
+    private static let tinyJPEGHeader = Data(base64Encoded:
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDACgcHiMeGSgjISMtKygwPGRBPDc3PHtYXUlkkYCZlo+AjIqgtObDoKra" +
+        "rYqMyP/L2u71////m8H////6/+b9//j/2wBDASstLTw1PHZBQXb4pYyl+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4" +
+        "+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj/wAARCAAAAAADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAA" +
+        "AAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAk" +
+        "M2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKT" +
+        "lJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QA" +
+        "HwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdh" +
+        "cRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hp" +
+        "anN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk" +
+        "5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwA=")
+
+    private static func tinyPreview(_ buffer: Buffer?) -> String? {
+        guard let buffer = buffer, buffer.size > 3, buffer.size <= 2048,
+              var jpeg = tinyJPEGHeader, jpeg.count > 166 else { return nil }
+        let bytes = buffer.makeData()
+        guard bytes[0] == 1, bytes[1] > 0, bytes[2] > 0 else { return nil }
+        jpeg[164] = bytes[1]
+        jpeg[166] = bytes[2]
+        jpeg.append(contentsOf: bytes.dropFirst(3))
+        jpeg.append(contentsOf: [0xff, 0xd9])
+        return jpeg.base64EncodedString()
+    }
+
+    private static func photoPreview(_ media: Api.MessageMedia?) -> String? {
+        guard case let .messageMediaPhoto(item)? = media, item.ttlSeconds == nil, item.video == nil,
+              (item.flags & (1 << 3)) == 0, case let .photo(photo)? = item.photo else { return nil }
+        var tiny: String?
+        for size in photo.sizes {
+            switch size {
+            case let .photoCachedSize(cached) where cached.bytes.size <= 12 * 1024 &&
+                cached.w > 0 && cached.w <= 256 && cached.h > 0 && cached.h <= 256:
+                let bytes = cached.bytes.makeData()
+                if bytes.starts(with: [0xff, 0xd8]) { return bytes.base64EncodedString() }
+            case let .photoStrippedSize(stripped):
+                tiny = tinyPreview(stripped.bytes)
+            default: break
+            }
+        }
+        return tiny
+    }
+
+    @objc static func clearPhotoPreviews() {
+        deletedQueue.async(flags: .barrier) {
+            pendingPhotoPreviews.removeAll()
+            var changed = false
+            for index in _deletedLogCache.indices {
+                if _deletedLogCache[index].removeValue(forKey: "photoPreview") != nil { changed = true }
+            }
+            if changed { mxSaveJSON(_deletedLogCache, name: "deleted_log.json") }
+        }
+    }
 
     private static func rememberGroupAuthor(account: Int64, peer: Int64, id: Int32, sender: Int64) {
         guard account > 0, peer < 0, id != 0, sender > 0 else { return }
@@ -647,15 +704,15 @@ class TLParser: NSObject {
         }
     }
 
-    private static func groupAuthorName(account: Int64, peer: Int64, id: Int32) -> String {
-        guard account > 0, peer < 0, account == confirmedActiveAccountId() else { return "" }
+    private static func groupAuthor(account: Int64, peer: Int64, id: Int32) -> (name: String, id: Int64) {
+        guard account > 0, peer < 0, account == confirmedActiveAccountId() else { return ("", 0) }
         let key = EditKey(accountId: account, peer: peer, id: id).storageKey
         guard let sender = deletedQueue.sync(execute: { groupAuthors[key] }),
-              let info = cachedPeerInfo(forId: sender) else { return "" }
+              let info = cachedPeerInfo(forId: sender) else { return ("", 0) }
         let name = (info["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty { return name }
-        if let username = info["username"], !username.isEmpty { return "@\(username)" }
-        return ""
+        if !name.isEmpty { return (name, sender.int64Value) }
+        if let username = info["username"], !username.isEmpty { return ("@\(username)", sender.int64Value) }
+        return ("", 0)
     }
 
     private static func bannerTitle(_ author: String, _ chat: String) -> String {
@@ -665,7 +722,12 @@ class TLParser: NSObject {
         return mxLoadJSON("msg_snapshots.json", udKey: kMsgSnapshotsKey, as: [String: [String: Any]].self, fallback: [:])
     }()
     private static var _deletedLogCache: [[String: Any]] = {
-        return mxLoadJSON("deleted_log.json", udKey: kDeletedLogKey, as: [[String: Any]].self, fallback: [])
+        var records = mxLoadJSON("deleted_log.json", udKey: kDeletedLogKey, as: [[String: Any]].self, fallback: [])
+        if !UserDefaults.standard.bool(forKey: photoPreviewsKey) && records.contains(where: { $0["photoPreview"] != nil }) {
+            for index in records.indices { records[index].removeValue(forKey: "photoPreview") }
+            mxSaveJSON(records, name: "deleted_log.json")
+        }
+        return records
     }()
     private static var _editedLogCache: [[String: Any]] = {
         return mxLoadJSON("edited_log.json", udKey: kEditedLogKey, as: [[String: Any]].self, fallback: [])
@@ -886,15 +948,16 @@ class TLParser: NSObject {
         } else {
             textValue = isRu ? "(медиа или текст не успел кэшироваться)" : "(media or text was not cached)"
         }
-        let author = groupAuthorName(account: ownId, peer: resolvedPeer, id: id)
+        let author = groupAuthor(account: ownId, peer: resolvedPeer, id: id)
         let now = deletedAt ?? Date().timeIntervalSince1970
-        let entry: [String: Any] = [
+        var entry: [String: Any] = [
             "accountId": ownId,
             "id": id,
             "peer": resolvedPeer,
             "peerType": peerType,
             "peerName": peerName,
-            "authorName": author,
+            "authorName": author.name,
+            "authorId": author.id,
             "username": uname,
             "text": textValue,
             "textSource": textSource,
@@ -907,6 +970,11 @@ class TLParser: NSObject {
         var inserted = false
         var dupReason: String?
         deletedQueue.sync(flags: .barrier) {
+            let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
+            if let preview = pendingPhotoPreviews.removeValue(forKey: photoKey),
+               UserDefaults.standard.bool(forKey: photoPreviewsKey) {
+                entry["photoPreview"] = preview
+            }
             let isCloudScope = (resolvedPeer > -1_000_000_000_000)
             for idx in _deletedLogCache.indices {
                 let existing = _deletedLogCache[idx]
@@ -921,6 +989,7 @@ class TLParser: NSObject {
                 if exPeer == resolvedPeer {
                     if !isPending && exStatus == "pending" {
                         var upgraded = entry
+                        if upgraded["photoPreview"] == nil { upgraded["photoPreview"] = existing["photoPreview"] }
                         upgraded["ts"] = exTs
                         upgraded["deletionTimestamp"] = exTs
                         _deletedLogCache[idx] = upgraded
@@ -992,7 +1061,7 @@ class TLParser: NSObject {
             }
         }
         if inserted && deletedAt == nil && UserDefaults.standard.bool(forKey: "MxDeleteBanner") {
-            let bName = bannerTitle(author, baseName)
+            let bName = bannerTitle(author.name, baseName)
             let bText = textValue
             let bPeer = resolvedPeer
             let bUser = uname
@@ -1567,9 +1636,16 @@ class TLParser: NSObject {
     @objc static func clearAccountMapping(forUserId userId: Int64) {
         guard userId > 0 else { return }
         MxProtectionRemoveKnownAccountId(userId)
+        peerNameQueue.async(flags: .barrier) {
+            let prefix = "\(userId):"
+            peerAvatars = peerAvatars.filter { !$0.key.hasPrefix(prefix) }
+            avatarsDirty = true
+            schedulePeerNamesPersistLocked()
+        }
         deletedQueue.async(flags: .barrier) {
             let prefix = "\(userId):"
             groupAuthors = groupAuthors.filter { !$0.key.hasPrefix(prefix) }
+            pendingPhotoPreviews = pendingPhotoPreviews.filter { !$0.key.hasPrefix(prefix) }
             groupAuthorsDirty = true
             scheduleSnapshotPersistLocked()
         }
@@ -2530,13 +2606,15 @@ class TLParser: NSObject {
         } else {
             peerType = "private"
         }
+        let author = groupAuthor(account: acc, peer: peer, id: id)
         let entry: [String: Any] = [
             "accountId": acc,
             "id": id,
             "peer": peer,
             "peerType": peerType,
             "peerName": peerName,
-            "authorName": groupAuthorName(account: acc, peer: peer, id: id),
+            "authorName": author.name,
+            "authorId": author.id,
             "username": uname,
             "oldText": oldText,
             "newText": newText,
@@ -2651,10 +2729,25 @@ class TLParser: NSObject {
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
         guard case let .message(data) = apiMsg, data.id != 0 else { return }
         let peer = peerKey(data.peerId)
+        let account = confirmedActiveAccountId()
         if !data.message.isEmpty {
-            cacheMessageSnapshot(id: data.id, peer: peer, text: data.message)
+            cacheMessageSnapshot(id: data.id, peer: peer, text: data.message, accountId: account)
         } else if let label = mediaLabel(for: data.media) {
-            cacheMessageSnapshot(id: data.id, peer: peer, text: label)
+            cacheMessageSnapshot(id: data.id, peer: peer, text: label, accountId: account)
+        }
+        guard account > 0, peer != 0, UserDefaults.standard.bool(forKey: photoPreviewsKey),
+              case .messageMediaPhoto(_)? = data.media, isDeletedScopeAllowed(peer: peer),
+              !isPeerSkippedForDeleted(peer), MxProtectionShouldProtectDelete(account, peer),
+              let preview = photoPreview(data.media) else { return }
+        let key = EditKey(accountId: account, peer: peer, id: data.id).storageKey
+        deletedQueue.async(flags: .barrier) {
+            guard UserDefaults.standard.bool(forKey: photoPreviewsKey) else { return }
+            pendingPhotoPreviews[key] = preview
+            if pendingPhotoPreviews.count > 200 {
+                for old in pendingPhotoPreviews.keys.prefix(40) where old != key {
+                    pendingPhotoPreviews.removeValue(forKey: old)
+                }
+            }
         }
     }
 
@@ -3698,6 +3791,41 @@ class TLParser: NSObject {
     private static let peerNameQueue = DispatchQueue(label: "com.mx.peerNames",
                                                      attributes: .concurrent)
     private static var _peerNamesPersistScheduled = false
+    private static var peerAvatars = mxLoadJSON("peer_avatars.json", udKey: "", as: [String: [String: String]].self, fallback: [:])
+    private static var avatarsDirty = false
+
+    @objc static func cachedAvatar(forId id: Int64, accountId: Int64) -> String? {
+        guard accountId > 0, id != 0 else { return nil }
+        return peerNameQueue.sync { peerAvatars["\(accountId):\(id)"]?["preview"] }
+    }
+
+    private static func updateAvatar(_ batch: inout [Int64: [String: String]], peer: Int64, photoId: Int64, thumbnail: Buffer?) {
+        guard peer != 0 else { return }
+        var info = ["id": String(photoId)]
+        if let preview = tinyPreview(thumbnail) { info["preview"] = preview }
+        batch[peer] = info
+    }
+
+    private static func mergeAvatars(_ batch: [Int64: [String: String]], account: Int64) {
+        guard account > 0, !batch.isEmpty else { return }
+        peerNameQueue.async(flags: .barrier) {
+            var changed = false
+            for (peer, info) in batch {
+                let key = "\(account):\(peer)"
+                if info["preview"] != nil {
+                    if peerAvatars[key] != info { peerAvatars[key] = info; changed = true }
+                } else if peerAvatars[key]?["id"] != info["id"] {
+                    if peerAvatars.removeValue(forKey: key) != nil { changed = true }
+                }
+            }
+            guard changed else { return }
+            if peerAvatars.count > 500 {
+                for key in peerAvatars.keys.prefix(peerAvatars.count - 500) { peerAvatars.removeValue(forKey: key) }
+            }
+            avatarsDirty = true
+            schedulePeerNamesPersistLocked()
+        }
+    }
     private static var _peerNames: [Int64: [String: String]] = {
         let raw = mxLoadJSON("peer_names.json", udKey: "MxPeerNamesCache", as: [String: [String: String]].self, fallback: [:])
         var out = [Int64: [String: String]]()
@@ -3717,6 +3845,10 @@ class TLParser: NSObject {
                 out["\(k)"] = v
             }
             mxSaveJSON(out, name: "peer_names.json")
+            if avatarsDirty {
+                mxSaveJSON(peerAvatars, name: "peer_avatars.json")
+                avatarsDirty = false
+            }
         }
     }
 
@@ -3738,6 +3870,8 @@ class TLParser: NSObject {
     }
 
     private static func noteChatNames(in chats: [Api.Chat]) {
+        let account = confirmedActiveAccountId()
+        var avatars = [Int64: [String: String]]()
         var batch = [Int64: [String: String]]()
         for chat in chats {
             switch chat {
@@ -3754,6 +3888,11 @@ class TLParser: NSObject {
                         break
                     }
                 }
+                if case let .chatPhoto(photoData) = data.photo {
+                    updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                } else {
+                    updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: 0, thumbnail: nil)
+                }
                 if case let .chatPhoto(photoData) = data.photo, photoData.dcId > 0 {
                     info["dcId"] = "\(photoData.dcId)"
                 }
@@ -3763,6 +3902,11 @@ class TLParser: NSObject {
             case let .chat(data):
                 var info = [String: String]()
                 if !data.title.isEmpty { info["name"] = data.title }
+                if case let .chatPhoto(photoData) = data.photo {
+                    updateAvatar(&avatars, peer: -data.id, photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                } else {
+                    updateAvatar(&avatars, peer: -data.id, photoId: 0, thumbnail: nil)
+                }
                 if case let .chatPhoto(photoData) = data.photo, photoData.dcId > 0 {
                     info["dcId"] = "\(photoData.dcId)"
                 }
@@ -3774,9 +3918,12 @@ class TLParser: NSObject {
             }
         }
         mergePeerBatch(batch)
+        mergeAvatars(avatars, account: account)
     }
 
     private static func notePeerNames(in users: [Api.User]) {
+        let account = confirmedActiveAccountId()
+        var avatars = [Int64: [String: String]]()
         var batch = [Int64: [String: String]]()
         for user in users {
             guard case let .user(data) = user else { continue }
@@ -3796,6 +3943,11 @@ class TLParser: NSObject {
                     break
                 }
             }
+            if case let .userProfilePhoto(photoData)? = data.photo, (data.flags & (1 << 20)) == 0 {
+                updateAvatar(&avatars, peer: data.id, photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+            } else if case .userProfilePhotoEmpty? = data.photo, (data.flags & (1 << 20)) == 0 {
+                updateAvatar(&avatars, peer: data.id, photoId: 0, thumbnail: nil)
+            }
             if case let .userProfilePhoto(photoData) = data.photo, photoData.dcId > 0 {
                 info["dcId"] = "\(photoData.dcId)"
             }
@@ -3806,6 +3958,7 @@ class TLParser: NSObject {
             recordProfileChanges(in: users)
         }
         mergePeerBatch(batch)
+        mergeAvatars(avatars, account: account)
     }
 
     // MARK: - Registration Estimate & Profile Change Log

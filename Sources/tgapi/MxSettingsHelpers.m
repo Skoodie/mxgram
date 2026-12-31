@@ -145,6 +145,7 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             kDisableScreenshotNotification: @(MxSettingTypeBool),
             kDeleteBanner: @(MxSettingTypeBool),
             kShowDeletedPill: @(MxSettingTypeBool),
+            kSavePhotoPreviews: @(MxSettingTypeBool),
 
             // Content & profiles
             kDisableAllAds: @(MxSettingTypeBool),

@@ -11,7 +11,7 @@ MX_GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -ISources/tgapiC/include -ISources/compat -Wno-deprecated-declarations -Os -DMX_BUILD_COMMIT=\"$(MX_GIT_COMMIT)\"
 $(TWEAK_NAME)_CCFLAGS = -Wno-#warnings
 $(TWEAK_NAME)_LDFLAGS = -Wl,-dead_strip
-$(TWEAK_NAME)_FRAMEWORKS = CoreServices CoreLocation UserNotifications
+$(TWEAK_NAME)_FRAMEWORKS = CoreServices CoreLocation UserNotifications ImageIO
 $(TWEAK_NAME)_LIBRARIES = z
 $(TWEAK_NAME)_LOGOS_DEFAULT_GENERATOR = internal
 $(TWEAK_NAME)_RESOURCE_FILES = Sources/tgapi/Resources

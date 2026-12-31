@@ -1,6 +1,61 @@
 #import "MxDesignSystem.h"
+#import <ImageIO/ImageIO.h>
 #import "../Constants.h"
 #import "../Logger/Logger.h"
+
+// Decode only bounded thumbnails. Never fetch media or retain full-sized images.
+UIImage *mxJournalThumbnail(NSString *encoded) {
+    if (![encoded isKindOfClass:NSString.class] || !encoded.length || encoded.length > 16384) return nil;
+    static NSCache<NSString *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 96;
+        cache.totalCostLimit = 4 * 1024 * 1024;
+    });
+    UIImage *cached = [cache objectForKey:encoded];
+    if (cached) return cached;
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+    if (!data.length) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) return nil;
+    NSDictionary *options = @{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @256,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!image) return nil;
+    UIImage *result = [UIImage imageWithCGImage:image];
+    [cache setObject:result forKey:encoded cost:CGImageGetBytesPerRow(image) * CGImageGetHeight(image)];
+    CGImageRelease(image);
+    return result;
+}
+
+UIImage *mxJournalAvatar(NSString *encoded, NSString *name, int64_t peer) {
+    UIImage *image = mxJournalThumbnail(encoded);
+    if (image) return image;
+    NSArray *colors = @[UIColor.systemBlueColor, UIColor.systemIndigoColor, UIColor.systemTealColor,
+                        UIColor.systemPurpleColor, UIColor.systemOrangeColor, UIColor.systemGreenColor];
+    UIColor *color = colors[(uint64_t)peer % colors.count];
+    NSMutableString *initials = [NSMutableString string];
+    for (NSString *word in [name componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+        if (!word.length) continue;
+        [initials appendString:[word substringWithRange:[word rangeOfComposedCharacterSequenceAtIndex:0]]];
+        if (initials.length >= 2) break;
+    }
+    NSString *text = initials.length ? initials.uppercaseString : @"?";
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(34, 34)];
+    return [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+        [color setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 34, 34)] fill];
+        NSDictionary *attributes = @{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold],
+                                     NSForegroundColorAttributeName: UIColor.whiteColor};
+        CGSize size = [text sizeWithAttributes:attributes];
+        [text drawAtPoint:CGPointMake((34 - size.width) / 2, (34 - size.height) / 2) withAttributes:attributes];
+    }];
+}
 
 @implementation MXSettingsStyle
 
@@ -598,6 +653,9 @@ void mxApplyClientThemeToViewController(UIViewController *target, UIViewControll
     self.currentCornerRadius = 6.5;
     self.currentSymbolSize = 14.0;
     self.iconView.image = nil;
+    self.iconView.contentMode = UIViewContentModeScaleAspectFit;
+    self.iconView.clipsToBounds = NO;
+    self.iconView.layer.cornerRadius = 0;
     self.iconView.hidden = NO;
     self.iconSlotWidth.constant = [MXSettingsStyle iconSlotWidth];
     self.iconWidth.constant = [MXSettingsStyle iconSizeRegular];

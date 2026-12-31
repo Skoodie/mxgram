@@ -39,6 +39,8 @@ UIImage *mxBadgedIconStyled(NSString *symbolName,
 UIImage *mxBadgedIcon(NSString *symbolName, UIColor *bgColor);
 UIImage *mxBadgedIconWithTraits(NSString *symbolName, UIColor *bgColor, UITraitCollection * _Nullable traits);
 NSString *mxSymbolFallbackName(NSString *symbolName);
+UIImage * _Nullable mxJournalThumbnail(NSString * _Nullable encoded);
+UIImage *mxJournalAvatar(NSString * _Nullable encoded, NSString * _Nullable name, int64_t peer);
 
 // Resolves Swiftgram/Telegram's active light/dark style from the presenting controller/window.
 UIUserInterfaceStyle mxResolveClientInterfaceStyle(UIViewController * _Nullable presenter);

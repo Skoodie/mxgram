@@ -298,6 +298,9 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   if (self.searchBar) {
     self.searchBar.text = @"";
   }
+  if ([self.presentedViewController.viewIfLoaded.accessibilityIdentifier isEqualToString:@"MxJournalPhotoPreview"]) {
+    [self.presentedViewController dismissViewControllerAnimated:NO completion:nil];
+  }
   self.navigationItem.rightBarButtonItem = nil;
   [self.tableView reloadData];
   MX_LOG_INFO(MxLogCatUI, "Log cache invalidated");
@@ -704,7 +707,35 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     }];
     return;
   }
+  UIImage *preview = mxJournalThumbnail(entry[@"photoPreview"]);
+  if (preview && [NSUserDefaults.standardUserDefaults boolForKey:kSavePhotoPreviews]) {
+    UIViewController *viewer = [UIViewController new];
+    viewer.title = MxTxt(@"Превью фотографии", @"Photo preview");
+    viewer.view.backgroundColor = UIColor.systemBackgroundColor;
+    UIImageView *image = [[UIImageView alloc] initWithImage:preview];
+    image.contentMode = UIViewContentModeScaleAspectFit;
+    image.translatesAutoresizingMaskIntoConstraints = NO;
+    [viewer.view addSubview:image];
+    UILayoutGuide *safe = viewer.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+      [image.topAnchor constraintEqualToAnchor:safe.topAnchor],
+      [image.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+      [image.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+      [image.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor]
+    ]];
+    viewer.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+      target:self action:@selector(closePhotoPreview)];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
+    nav.view.accessibilityIdentifier = @"MxJournalPhotoPreview";
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+    return;
+  }
   [self openChatForEntry:entry];
+}
+
+- (void)closePhotoPreview {
+  [self.presentedViewController dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (BOOL)canUseJournalMenuForAccount:(int64_t)account {
@@ -1354,6 +1385,7 @@ static uint64_t mxCheckAccountVersion;
     @{@"title": MxTxt(@"Режим невидимки", @"Ghost Mode"), @"sub": MxTxt(@"Главный тумблер режима невидимки", @"Master toggle for Ghost Mode"), @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed"), @"sub": MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played."), @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
+    @{@"title": MxTxt(@"Сохранять превью фото", @"Save photo previews"), @"sub": MxTxt(@"Миниатюры удалённых фото в журнале", @"Thumbnails of deleted photos in the journal"), @"key": kSavePhotoPreviews, @"icon": @"photo.fill", @"color": UIColor.systemBlueColor},
     @{@"title": TGLoc(@"ANTI_REVOKE_TITLE"), @"sub": TGLoc(@"ANTI_REVOKE_SUBTITLE"), @"key": kAntiRevoke, @"icon": @"trash.slash.fill", @"color": [UIColor systemPinkColor]},
     @{@"title": MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache"), @"sub": MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden)."), @"key": kBackgroundNotificationCache, @"icon": @"bell.and.waves.left.and.right.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": TGLoc(@"ANTI_EDIT_TITLE"), @"sub": TGLoc(@"ANTI_EDIT_SUBTITLE"), @"key": kAntiEdit, @"icon": @"pencil.slash", @"color": [UIColor systemOrangeColor]},
@@ -1848,7 +1880,7 @@ static uint64_t mxCheckAccountVersion;
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 16 : 0);
+    return 1 + (self.isMessagesExpanded ? 17 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
@@ -2228,6 +2260,11 @@ static uint64_t mxCheckAccountVersion;
       [cell configureIconSymbol:@"bell.and.waves.left.and.right.fill" color:[UIColor systemIndigoColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Фоновое кеширование уведомлений", @"Background Notification Cache");
       cell.subtitleLabel.text = MxTxt(@"Сохранять текст уведомлений, пока приложение закрыто (если превью не скрыто).", @"Cache notification text while the app is closed (when previews are not hidden).");
+    } else if (mIdx == 16) {
+      [cell configureIconSymbol:@"photo.fill" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Сохранять превью фото", @"Save photo previews");
+      cell.subtitleLabel.text = MxTxt(@"Миниатюры удалённых фото в журнале. При выключении все превью удаляются.",
+                                       @"Thumbnails of deleted photos in the journal. Turning this off removes all previews.");
     } else if (mIdx == 12) {
       [cell configureIconSymbol:@"trash.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
@@ -3336,14 +3373,20 @@ static uint64_t mxCheckAccountVersion;
       NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
       NSString *author = entry[@"authorName"];
       NSString *displayName = author.length ? [NSString stringWithFormat:@"%@ · %@", author, pName] : pName;
+      int64_t avatarPeer = [entry[@"authorId"] longLongValue];
+      if (!avatarPeer) avatarPeer = [entry[@"peer"] longLongValue];
       NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, displayName, timeStr];
       [deletedMapped addObject:@{
         @"title": title,
         @"peerName": pName,
         @"displayName": displayName,
+        @"avatarPeer": @(avatarPeer),
+        @"avatarName": author.length ? author : pName,
+        @"avatar": [TLParser cachedAvatarForId:avatarPeer accountId:accId] ?: @"",
         @"timeStr": [clock stringFromDate:dt],
         @"journalDate": dt,
         @"subtitle": entry[@"text"] ?: @"",
+        @"photoPreview": [NSUserDefaults.standardUserDefaults boolForKey:kSavePhotoPreviews] ? (entry[@"photoPreview"] ?: @"") : @"",
         @"type": ptype,
         @"peer": entry[@"peer"] ?: @0,
         @"msgId": entry[@"id"] ?: @0,
@@ -3363,6 +3406,8 @@ static uint64_t mxCheckAccountVersion;
       NSString *pName = entry[@"peerName"] ?: MxTxt(@"Чат", @"Chat");
       NSString *author = entry[@"authorName"];
       NSString *displayName = author.length ? [NSString stringWithFormat:@"%@ · %@", author, pName] : pName;
+      int64_t avatarPeer = [entry[@"authorId"] longLongValue];
+      if (!avatarPeer) avatarPeer = [entry[@"peer"] longLongValue];
       NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, displayName, timeStr];
       NSString *oldT = entry[@"oldText"] ?: @"";
       NSString *newT = entry[@"newText"] ?: @"";
@@ -3371,6 +3416,9 @@ static uint64_t mxCheckAccountVersion;
         @"title": title,
         @"peerName": pName,
         @"displayName": displayName,
+        @"avatarPeer": @(avatarPeer),
+        @"avatarName": author.length ? author : pName,
+        @"avatar": [TLParser cachedAvatarForId:avatarPeer accountId:accId] ?: @"",
         @"timeStr": [clock stringFromDate:dt],
         @"journalDate": dt,
         @"oldText": oldT,
@@ -3395,6 +3443,9 @@ static uint64_t mxCheckAccountVersion;
         @"peerName": pName,
         @"timeStr": [clock stringFromDate:dt],
         @"journalDate": dt,
+        @"avatarPeer": entry[@"id"] ?: @0,
+        @"avatarName": pName,
+        @"avatar": [TLParser cachedAvatarForId:[entry[@"id"] longLongValue] accountId:accId] ?: @"",
         @"subtitle": entry[@"detail"] ?: @"",
         @"peer": entry[@"id"] ?: @0,
         @"username": entry[@"username"] ?: @""
@@ -3802,6 +3853,7 @@ static uint64_t mxCheckAccountVersion;
 
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
+    if ([switchKey isEqualToString:kSavePhotoPreviews] && !sender.isOn) [TLParser clearPhotoPreviews];
     if ([switchKey isEqualToString:kAntiRevoke] ||
         [switchKey isEqualToString:kAntiAutoDelete] ||
         [switchKey isEqualToString:kAntiEdit]) {
@@ -3877,6 +3929,7 @@ static uint64_t mxCheckAccountVersion;
     case 8: return kDeleteBanner;
     case 9: return kBackgroundNotificationCache;
     case 12: return kShowDeletedPill;
+    case 16: return kSavePhotoPreviews;
     default: return nil;
     }
   case CONTENT:

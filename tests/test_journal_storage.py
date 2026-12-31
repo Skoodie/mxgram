@@ -28,6 +28,21 @@ class JournalStorageTests(unittest.TestCase):
         self.assertIn('if ([weakSelf isActiveAccount]) action();', storage)
         self.assertIn('clearMessageJournalForPeer:peer accountId:account', storage)
 
+    def test_photo_previews_follow_the_journal_record(self):
+        parser = (root / "TLParser.swift").read_text(encoding="utf-8")
+        card = (root / "UI/MxJournalCard.inc").read_text(encoding="utf-8")
+        mx = (root / "UI/Mx.m").read_text(encoding="utf-8")
+        self.assertIn("item.ttlSeconds == nil, item.video == nil", parser)
+        self.assertIn("pendingPhotoPreviews.removeValue(forKey: photoKey)", parser)
+        self.assertIn('entry["photoPreview"] = preview', parser)
+        self.assertIn('removeValue(forKey: "photoPreview")', parser)
+        self.assertIn("case 16: return kSavePhotoPreviews;", mx)
+        self.assertIn("if (!avatarPeer) avatarPeer", mx)
+        self.assertIn("cachedAvatarForId:avatarPeer accountId:accId", mx)
+        self.assertIn('self.photoPreview.image = mxJournalThumbnail(entry[@"photoPreview"])', card)
+        self.assertIn("self.photoPreview.image = nil", card)
+        self.assertIn('self.photoPreview.hidden = self.photoPreview.image == nil', card)
+
     def test_chat_has_one_summary_row_and_stable_feature_switches(self):
         protection = (root / "UI/MxMessageProtectionViewController.m").read_text(encoding="utf-8")
         self.assertIn('return 1 + (NSInteger)self.peerEntries.count;', protection)

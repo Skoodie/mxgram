@@ -3,6 +3,8 @@
 @interface MXJournalCard : UITableViewCell
 @property(nonatomic,strong) UIView *panel;
 @property(nonatomic,strong) UIImageView *icon;
+@property(nonatomic,strong) UIImageView *eventBadge;
+@property(nonatomic,strong) UIImageView *photoPreview;
 @property(nonatomic,strong) UILabel *peer;
 @property(nonatomic,strong) UILabel *metadata;
 @property(nonatomic,strong) UILabel *beforeLabel;
@@ -33,7 +35,19 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   _panel.translatesAutoresizingMaskIntoConstraints = NO;
   [self.contentView addSubview:_panel];
   _icon = [UIImageView new];
-  _icon.contentMode = UIViewContentModeScaleAspectFit;
+  _icon.contentMode = UIViewContentModeScaleAspectFill;
+  _icon.clipsToBounds = YES;
+  _eventBadge = [UIImageView new];
+  _eventBadge.translatesAutoresizingMaskIntoConstraints = NO;
+  [_panel addSubview:_eventBadge];
+  _photoPreview = [UIImageView new];
+  _photoPreview.contentMode = UIViewContentModeScaleAspectFit;
+  _photoPreview.clipsToBounds = YES;
+  _photoPreview.layer.cornerRadius = 12;
+  _photoPreview.backgroundColor = UIColor.tertiarySystemFill;
+  NSLayoutConstraint *previewHeight = [_photoPreview.heightAnchor constraintEqualToConstant:108];
+  previewHeight.priority = UILayoutPriorityRequired - 1;
+  previewHeight.active = YES;
   _peer = MXJournalLabel(15, UIFontWeightSemibold, UIColor.labelColor);
   _metadata = MXJournalLabel(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
   _beforeLabel = MXJournalLabel(12, UIFontWeightSemibold, UIColor.secondaryLabelColor);
@@ -51,7 +65,7 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   _resetFiltersButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
   _resetFiltersButton.hidden = YES;
   UIStackView *body = [[UIStackView alloc] initWithArrangedSubviews:@[
-    top, _nowLabel, _message, _beforeLabel, _beforeText, _resetFiltersButton
+    top, _photoPreview, _nowLabel, _message, _beforeLabel, _beforeText, _resetFiltersButton
   ]];
   body.axis = UILayoutConstraintAxisVertical;
   body.spacing = 4;
@@ -59,10 +73,15 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   [body setCustomSpacing:8 afterView:_message];
   body.translatesAutoresizingMaskIntoConstraints = NO;
   [_panel addSubview:body];
+  [_panel bringSubviewToFront:_eventBadge];
   UIView *v = self.contentView;
   [NSLayoutConstraint activateConstraints:@[
     [_icon.widthAnchor constraintEqualToConstant:34],
     [_icon.heightAnchor constraintEqualToConstant:34],
+    [_eventBadge.widthAnchor constraintEqualToConstant:16],
+    [_eventBadge.heightAnchor constraintEqualToConstant:16],
+    [_eventBadge.trailingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:3],
+    [_eventBadge.bottomAnchor constraintEqualToAnchor:_icon.bottomAnchor constant:3],
     [_panel.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:16],
     [_panel.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-16],
     [_panel.topAnchor constraintEqualToAnchor:v.topAnchor constant:5],
@@ -79,7 +98,13 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   UIColor *accent = !entry ? UIColor.systemIndigoColor : tab == 2 ? UIColor.systemGreenColor :
       edits ? UIColor.systemTealColor : UIColor.systemPinkColor;
   NSString *symbol = !entry ? @"tray" : tab == 2 ? @"person.fill" : edits ? @"pencil" : @"trash.fill";
-  self.icon.image = mxBadgedIconStyled(symbol, accent, 34.0, 9.0, 16.5, YES, self.traitCollection);
+  self.icon.layer.cornerRadius = entry ? 17 : 9;
+  self.icon.image = entry ? mxJournalAvatar(entry[@"avatar"], entry[@"avatarName"], [entry[@"avatarPeer"] longLongValue])
+                          : mxBadgedIconStyled(symbol, accent, 34.0, 9.0, 16.5, YES, self.traitCollection);
+  self.eventBadge.hidden = !entry;
+  self.eventBadge.image = entry ? mxBadgedIconStyled(symbol, accent, 16, 8, 8, NO, self.traitCollection) : nil;
+  self.photoPreview.image = mxJournalThumbnail(entry[@"photoPreview"]);
+  self.photoPreview.hidden = self.photoPreview.image == nil;
   self.icon.backgroundColor = UIColor.clearColor;
   self.peer.text = entry ? (entry[@"displayName"] ?: entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
   NSString *type = entry[@"type"];
@@ -95,12 +120,20 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.beforeText.hidden = !edits || !expanded;
   self.nowLabel.hidden = !edits;
   self.accessibilityHint = edits ? MxTxt(@"Нажмите, чтобы показать или скрыть прежний текст", @"Tap to show or hide previous text") : nil;
+  if (self.photoPreview.image) self.accessibilityHint = MxTxt(@"Нажмите, чтобы открыть превью фото", @"Tap to open photo preview");
   self.beforeLabel.text = expanded ? MxTxt(@"Было  ▴", @"Before  ▴") : MxTxt(@"Показать прежний текст  ▾", @"Show previous text  ▾");
   self.beforeText.text = entry[@"oldText"];
   self.nowLabel.text = MxTxt(@"Стало", @"After");
   self.message.text = !entry ? placeholder : edits ? entry[@"newText"] : entry[@"subtitle"];
   self.message.textColor = entry ? UIColor.labelColor : UIColor.secondaryLabelColor;
   self.accessibilityTraits = entry ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+}
+- (void)prepareForReuse {
+  [super prepareForReuse];
+  self.icon.image = nil;
+  self.eventBadge.image = nil;
+  self.photoPreview.image = nil;
+  self.photoPreview.hidden = YES;
 }
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
   [super setHighlighted:highlighted animated:animated];

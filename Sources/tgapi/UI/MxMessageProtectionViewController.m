@@ -185,12 +185,13 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     }
     MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"mxPeerPick" forIndexPath:indexPath];
     NSDictionary *p = self.filteredPeers[indexPath.row];
-    NSString *ptype = p[@"type"];
-    BOOL channel = [ptype isEqualToString:@"channel"];
-    BOOL group = [ptype isEqualToString:@"group"];
-    [cell configureIconSymbol:channel ? @"megaphone.fill" : group ? @"person.3.fill" : @"person.fill"
-                        color:channel ? UIColor.systemOrangeColor : group ? UIColor.systemGreenColor : UIColor.systemBlueColor
-                         size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    int64_t peer = [p[@"peerId"] longLongValue];
+    [cell configureIconSymbol:nil color:nil size:30.0 cornerRadius:15.0 symbolSize:14.0];
+    cell.iconView.hidden = NO;
+    cell.iconView.clipsToBounds = YES;
+    cell.iconView.layer.cornerRadius = 15;
+    cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
+    cell.iconView.image = mxJournalAvatar([TLParser cachedAvatarForId:peer accountId:self.accountId], p[@"name"], peer);
     cell.titleLabel.text = p[@"name"] ?: MxPTxt(@"Чат", @"Chat");
     NSString *uname = p[@"username"];
     cell.subtitleLabel.text = uname.length ? [@"@" stringByAppendingString:uname] : nil;
@@ -650,9 +651,13 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
         : deleted ? MxPTxt(@"Удалённые сообщения", @"Deleted messages")
         : edited ? MxPTxt(@"История правок", @"Edit history") : MxPTxt(@"Выключено", @"Off");
     MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
-    NSString *symbol = [type isEqualToString:@"channel"] ? @"megaphone.fill"
-        : [type isEqualToString:@"group"] ? @"person.3.fill" : @"person.fill";
-    [cell configureIconSymbol:symbol color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    [cell configureIconSymbol:nil color:nil size:26.0 cornerRadius:13.0 symbolSize:14.0];
+    cell.iconView.hidden = NO;
+    int64_t peer = [entry[@"peerId"] longLongValue];
+    cell.iconView.clipsToBounds = YES;
+    cell.iconView.layer.cornerRadius = 13;
+    cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
+    cell.iconView.image = mxJournalAvatar([TLParser cachedAvatarForId:peer accountId:self.accountId], entry[@"name"], peer);
     cell.titleLabel.text = entry[@"name"];
     cell.subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(type), status];
     cell.subtitleLabel.hidden = NO;

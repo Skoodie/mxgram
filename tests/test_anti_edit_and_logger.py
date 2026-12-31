@@ -445,7 +445,7 @@ class TestAntiEditAndLogger(unittest.TestCase):
         self.assertIn("guard account > 0, peer < 0, id != 0, sender > 0", parser)
         self.assertEqual(parser.count("EditKey(accountId: account, peer: peer, id: id).storageKey"), 2)
         self.assertIn('row["authorName"] as? String ?? ""', parser)
-        self.assertIn("bannerTitle(author, baseName)", parser)
+        self.assertIn("bannerTitle(author.name, baseName)", parser)
         self.assertIn("bannerTitle(author, chat)", parser)
         self.assertEqual(mx.count('@"displayName": displayName'), 2)
         self.assertIn('entry[@"displayName"] ?: entry[@"peerName"]', card)
