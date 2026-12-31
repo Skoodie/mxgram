@@ -14,7 +14,7 @@ static inline BOOL mxProtIsRu(void) {
 #define MxPTxt(ru, en) (mxProtIsRu() ? (ru) : (en))
 
 static NSString *mxProtDisplayNameForAccount(int64_t accountId) {
-    NSDictionary *info = [TLParser cachedPeerInfoForId:@(accountId)];
+    NSDictionary *info = [TLParser cachedPeerInfoForId:@(accountId) accountId:accountId];
     NSString *name = info[@"name"];
     NSString *handle = info[@"username"];
     if (![name isKindOfClass:NSString.class]) name = nil;
@@ -108,7 +108,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     self.title = MxPTxt(@"Добавить чат", @"Add Chat");
     NSDictionary *rules = MxProtectionGetAccountRule(self.accountId)[@"peers"];
     NSMutableArray *available = [NSMutableArray array];
-    for (NSDictionary *peer in [TLParser cachedPeersList]) {
+    for (NSDictionary *peer in [TLParser cachedPeersListForAccountId:self.accountId]) {
         int64_t pid = [peer[@"peerId"] longLongValue];
         if (!pid || rules[MxProtectionPeerNamespaceKey(pid)]) continue;
         [available addObject:peer];
@@ -233,7 +233,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     detail.accountId = account;
     detail.openedFromChat = YES;
     detail.editingPeer = peer;
-    detail.accountDisplayName = [TLParser cachedPeerInfoForId:@(peer)][@"name"] ?: MxPTxt(@"Защита сообщений", @"Message protection");
+    detail.accountDisplayName = [TLParser cachedPeerInfoForId:@(peer) accountId:account][@"name"] ?: MxPTxt(@"Защита сообщений", @"Message protection");
     detail.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
         target:detail action:@selector(closeChatProtection)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:detail];
@@ -383,7 +383,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
         if (![pr isKindOfClass:[NSDictionary class]]) continue;
         int64_t pid = [pr[@"peerId"] longLongValue];
         if (pid == 0) continue;
-        NSDictionary *info = [TLParser cachedPeerInfoForId:@(pid)];
+        NSDictionary *info = [TLParser cachedPeerInfoForId:@(pid) accountId:self.accountId];
         NSString *name = info[@"name"];
         name = [[name stringByReplacingOccurrencesOfString:@"&nbsp;" withString:@" "]
                       stringByReplacingOccurrencesOfString:@"&ndsp;" withString:@" "];

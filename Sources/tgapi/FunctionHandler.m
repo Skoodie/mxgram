@@ -188,18 +188,19 @@ void read_Input_Peer(NSData *data, int *offset, int64_t *outUserId) {
 
 // YES when this peer is on the Ghost Exceptions list and must therefore see
 // your real activity.
-static BOOL isGhostException(int64_t userId) {
-	BOOL hit = userId != 0 && [MxGhostExceptions containsPeerId:userId];
+static BOOL isGhostException(int64_t accountId, int64_t userId) {
+	BOOL hit = accountId > 0 && userId != 0 && [MxGhostExceptions containsPeerId:userId accountId:accountId];
 	if (hit) {
 		MX_LOG_DEBUG(MxLogCatGhost, "Ghost exception matched");
 	}
 	return hit;
 }
 
-void handleSetTyping(MTRequest *request, NSData *payload) {
+void handleSetTyping(MTRequest *request, NSData *payload, id accountContext) {
 	if (!payload || payload.length < 12) return;
 	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
 	if (![defaults boolForKey:kGhostModeEnabled]) return;
+	int64_t accountId = [TLParser accountIdForNetworkContext:accountContext];
 
 	int offset = 0;
 	offset += 4; // Skip First 4 Bytes of constructor id;
@@ -214,7 +215,7 @@ void handleSetTyping(MTRequest *request, NSData *payload) {
 	MX_LOG_VERBOSE(MxLogCatGhost, "Typing action evaluated");
 
 	// Ghost Exception: this peer keeps seeing your real typing indicators.
-	if (isGhostException(peerUserId)) return;
+	if (isGhostException(accountId, peerUserId)) return;
 
 	if ((flags & (1 << 0)) != 0) {
 		offset += 4; // Topic id
@@ -648,7 +649,8 @@ void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountCon
 			return;
 		}
 
-		if (isGhostException(peerUserId)) {
+		int64_t accountId = [TLParser accountIdForNetworkContext:accountContext];
+		if (isGhostException(accountId, peerUserId)) {
 			atomic_fetch_add(&sReadExceptions, 1);
 			objc_setAssociatedObject(request, kMxReadReceiptDecisionKey, @(kMxReadDecisionAllow), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 			MX_LOG_DEBUG(MxLogCatGhost, "Read receipt exception allow");

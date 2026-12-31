@@ -24,6 +24,85 @@ class TLParser: NSObject {
         }
     }
 
+    // Maps an account's MTContext (learned from AccountContext -> Account.network.context)
+    // to its Telegram user id. Hooks passes the MTContext through the network pipeline;
+    // an unmapped context resolves to 0 and is never attributed to the active account.
+    private final class MxNetworkContextBinding {
+        weak var context: AnyObject?
+        let userId: Int64
+        init(context: AnyObject, userId: Int64) {
+            self.context = context
+            self.userId = userId
+        }
+    }
+
+    private static let networkContextLock = NSLock()
+    private static var networkContextBindings: [ObjectIdentifier: MxNetworkContextBinding] = [:]
+
+    private static func findNetworkContextObject(in value: Any, depth: Int = 0) -> AnyObject? {
+        guard depth <= 5 else { return nil }
+        let u = unwrapOptional(value)
+        let mirror = Mirror(reflecting: u)
+        let typeName = String(describing: type(of: u))
+        for child in mirror.children {
+            let lbl = child.label ?? ""
+            if lbl == "context" && typeName.contains("Network") {
+                let ctx = unwrapOptional(child.value)
+                if Mirror(reflecting: ctx).displayStyle == .class {
+                    return ctx as AnyObject
+                }
+            }
+            if lbl == "network" {
+                let net = unwrapOptional(child.value)
+                for netChild in Mirror(reflecting: net).children where netChild.label == "context" {
+                    let ctx = unwrapOptional(netChild.value)
+                    if Mirror(reflecting: ctx).displayStyle == .class {
+                        return ctx as AnyObject
+                    }
+                }
+                if let found = findNetworkContextObject(in: net, depth: depth + 1) { return found }
+            }
+            if lbl == "account" || lbl == "some" || lbl.isEmpty || mirror.displayStyle == .optional {
+                if let found = findNetworkContextObject(in: child.value, depth: depth + 1) { return found }
+            }
+        }
+        return nil
+    }
+
+    private static func bindNetworkContext(_ context: AnyObject, userId: Int64) {
+        guard userId > 0 else { return }
+        let key = ObjectIdentifier(context)
+        networkContextLock.lock()
+        networkContextBindings[key] = MxNetworkContextBinding(context: context, userId: userId)
+        networkContextLock.unlock()
+    }
+
+    private static func unbindNetworkContexts(forUserId userId: Int64) {
+        guard userId > 0 else { return }
+        networkContextLock.lock()
+        let keys = networkContextBindings.filter { $0.value.userId == userId }.map { $0.key }
+        for key in keys { networkContextBindings.removeValue(forKey: key) }
+        networkContextLock.unlock()
+    }
+
+    @objc static func accountIdForNetworkContext(_ context: Any?) -> Int64 {
+        guard let context = context else { return 0 }
+        let obj = context as AnyObject
+        let key = ObjectIdentifier(obj)
+        networkContextLock.lock()
+        guard let binding = networkContextBindings[key] else {
+            networkContextLock.unlock()
+            return 0
+        }
+        let valid = binding.context === obj
+        let userId = valid ? binding.userId : 0
+        if !valid {
+            networkContextBindings.removeValue(forKey: key)
+        }
+        networkContextLock.unlock()
+        return userId
+    }
+
     // Message ids saved from deletion, each with the conversation it was
     // deleted from.
     //
@@ -158,6 +237,7 @@ class TLParser: NSObject {
         if reason == "logout" || reason == "account_removed" {
             clearPendingDeletions(forAccountId: prev)
             clearSelfDestructingMessages(forAccountId: prev)
+            unbindNetworkContexts(forUserId: prev)
         }
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: NSNotification.Name("MxAccountDidChange"),
@@ -179,11 +259,11 @@ class TLParser: NSObject {
         return entry
     }
 
-    private static func resolveDeletedPeer(id: Int32, peer: Int64) -> Int64 {
+    private static func resolveDeletedPeer(id: Int32, peer: Int64, accountId: Int64) -> Int64 {
         if peer != 0 { return peer }
-        let ownId = currentAccountId()
+        guard accountId > 0 else { return 0 }
         return deletedQueue.sync {
-            if let entry = cloudSnapshotLocked(ownId, id) {
+            if let entry = cloudSnapshotLocked(accountId, id) {
                 if let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
                     return p
                 }
@@ -432,29 +512,35 @@ class TLParser: NSObject {
     }
 
     @objc static func shouldKeepDeletedId(_ id: Int32, peer: Int64) -> Bool {
-        guard id != 0 else { return false }
-        let ownId = currentAccountId()
-        guard ownId > 0 else {
-            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "account_unconfirmed")
-            enqueuePendingDeletion(id: id, peer: peer, accountId: 0, source: "sync_or_update")
+        return shouldKeepDeletedId(id, peer: peer, accountId: confirmedActiveAccountId())
+    }
+
+    @objc(shouldKeepDeletedId:peer:accountId:)
+    static func shouldKeepDeletedId(_ id: Int32, peer: Int64, accountId: Int64) -> Bool {
+        guard id != 0, accountId > 0 else {
+            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: accountId > 0 ? "invalid_id" : "account_unconfirmed")
             return false
         }
-        let resolved = resolveDeletedPeer(id: id, peer: peer)
-        guard MxProtectionShouldProtectDelete(ownId, resolved) else { return false }
+        let resolved = resolveDeletedPeer(id: id, peer: peer, accountId: accountId)
+        guard MxProtectionShouldProtectDelete(accountId, resolved) else { return false }
         if !isDeletedScopeAllowed(peer: resolved) { return false }
         if resolved != 0 && isPeerSkippedForDeleted(resolved) { return false }
         return true
     }
 
     @objc static func addDeletedId(_ id: Int32, peer: Int64) {
-        guard id != 0 else { return }
-        let ownId = currentAccountId()
-        let resolved = resolveDeletedPeer(id: id, peer: peer)
-        guard MxProtectionShouldProtectDelete(ownId, resolved) else { return }
+        addDeletedId(id, peer: peer, accountId: confirmedActiveAccountId())
+    }
+
+    @objc(addDeletedId:peer:accountId:)
+    static func addDeletedId(_ id: Int32, peer: Int64, accountId: Int64) {
+        guard id != 0, accountId > 0 else { return }
+        let resolved = resolveDeletedPeer(id: id, peer: peer, accountId: accountId)
+        guard MxProtectionShouldProtectDelete(accountId, resolved) else { return }
         if !isDeletedScopeAllowed(peer: resolved) { return }
         if resolved != 0 && isPeerSkippedForDeleted(resolved) { return }
-        rememberDeletion(accountId: ownId, peer: resolved, id: id)
-        recordDeletedLogEntry(id: id, peer: resolved, owner: ownId)
+        rememberDeletion(accountId: accountId, peer: resolved, id: id)
+        recordDeletedLogEntry(id: id, peer: resolved, owner: accountId)
     }
 
     private static func rememberDeletion(accountId: Int64, peer: Int64, id: Int32) {
@@ -853,10 +939,10 @@ class TLParser: NSObject {
     }
 
     private static func groupAuthor(account: Int64, peer: Int64, id: Int32) -> (name: String, id: Int64) {
-        guard account > 0, peer < 0, account == confirmedActiveAccountId() else { return ("", 0) }
+        guard account > 0, peer < 0 else { return ("", 0) }
         let key = EditKey(accountId: account, peer: peer, id: id).storageKey
         guard let sender = deletedQueue.sync(execute: { groupAuthors[key] }),
-              let info = cachedPeerInfo(forId: sender) else { return ("", 0) }
+              let info = cachedPeerInfo(forId: sender, accountId: account) else { return ("", 0) }
         let name = (info["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !name.isEmpty { return (name, sender.int64Value) }
         if let username = info["username"], !username.isEmpty { return ("@\(username)", sender.int64Value) }
@@ -914,17 +1000,13 @@ class TLParser: NSObject {
         }
     }
 
-    private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String, source: String = "network", accountId: Int64 = 0) {
-        guard id != 0, !text.isEmpty else { return }
-        let resolvedAcc = accountId > 0 ? accountId : currentAccountId()
+    private static func cacheMessageSnapshot(id: Int32, peer: Int64, text: String, source: String = "network", accountId: Int64) {
+        guard id != 0, !text.isEmpty, accountId > 0 else { return }
+        let resolvedAcc = accountId
         guard MxProtectionShouldCacheMessage(resolvedAcc, peer) else { return }
         deletedQueue.async(flags: .barrier) {
             _msgTextSnapshots["\(resolvedAcc):\(peer):\(id)"] = text
             _msgTextSources["\(resolvedAcc):\(peer):\(id)"] = source
-            if resolvedAcc == 0 {
-                _msgTextSnapshots["\(peer):\(id)"] = text
-                _msgTextSources["\(peer):\(id)"] = source
-            }
             if _msgTextSnapshots.count > 3000 {
                 for k in _msgTextSnapshots.keys.prefix(600) {
                     _msgTextSnapshots.removeValue(forKey: k)
@@ -971,7 +1053,7 @@ class TLParser: NSObject {
               let row = deletedMessagesLog(forPeer: key.peer).first(where: {
                   ($0["id"] as? NSNumber)?.int32Value == key.id && ($0["status"] as? String) == "resolved"
               }), let text = row["text"] as? String, currentAccountId() == owner else { return }
-        let info = cachedPeerInfo(forId: NSNumber(value: key.peer))
+        let info = cachedPeerInfo(forId: NSNumber(value: key.peer), accountId: owner)
         let chat = info?["name"] ?? (isRu ? "Удалённое сообщение" : "Deleted message")
         let author = row["authorName"] as? String ?? ""
         NotificationCenter.default.post(name: NSNotification.Name("MxShowDeleteBanner"), object: nil,
@@ -1018,7 +1100,7 @@ class TLParser: NSObject {
                 textSource = "edit_history"
             }
         }
-        let info = ownId == currentAccountId() ? cachedPeerInfo(forId: NSNumber(value: resolvedPeer)) : nil
+        let info = ownId > 0 ? cachedPeerInfo(forId: NSNumber(value: resolvedPeer), accountId: ownId) : nil
         if !isDeletedScopeAllowed(peer: resolvedPeer) {
             mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "scope_disabled")
             return .rejectedPolicy
@@ -1736,6 +1818,11 @@ class TLParser: NSObject {
         let userId = userIdNum.int64Value
         MxDebugLogRecordNSEStat(nseStatAccountUserIdResolved, 1)
         mxLog(logDebug, catNSE, "User ID extraction succeeded")
+        if let networkContext = findNetworkContextObject(in: account, depth: 0) {
+            bindNetworkContext(networkContext, userId: userId)
+        } else if let networkContext = findNetworkContextObject(in: ctx, depth: 0) {
+            bindNetworkContext(networkContext, userId: userId)
+        }
 
         let prevOwn = confirmedActiveAccountId()
         if prevOwn != userId {
@@ -1801,9 +1888,11 @@ class TLParser: NSObject {
         guard userId > 0 else { return }
         MxProtectionRemoveKnownAccountId(userId)
         clearSelfDestructingMessages(forAccountId: userId)
+        unbindNetworkContexts(forUserId: userId)
         peerNameQueue.async(flags: .barrier) {
             let prefix = "\(userId):"
             peerAvatars = peerAvatars.filter { !$0.key.hasPrefix(prefix) }
+            _peerNames = _peerNames.filter { !$0.key.hasPrefix(prefix) }
             avatarsDirty = true
             schedulePeerNamesPersistLocked()
         }
@@ -1922,9 +2011,9 @@ class TLParser: NSObject {
         }
     }
 
-    private static func cacheMessageSnapshotIfMissing(id: Int32, peer: Int64, text: String, source: String = "notification", accountId: Int64 = 0) -> Bool {
-        guard id != 0, peer != 0, !text.isEmpty else { return false }
-        let resolvedAcc = accountId > 0 ? accountId : currentAccountId()
+    private static func cacheMessageSnapshotIfMissing(id: Int32, peer: Int64, text: String, source: String = "notification", accountId: Int64) -> Bool {
+        guard id != 0, peer != 0, !text.isEmpty, accountId > 0 else { return false }
+        let resolvedAcc = accountId
         guard MxProtectionShouldProtectDelete(resolvedAcc, peer) else { return false }
         var stored = false
         deletedQueue.sync(flags: .barrier) {
@@ -2715,9 +2804,9 @@ class TLParser: NSObject {
     /// Nothing is tracked without a peer. An entry that cannot say which chat it
     /// belongs to cannot be checked against the next message of the same number,
     /// which is the whole point.
-    private static func recordOriginalText(_ text: String, forId id: Int32, peer: Int64, accountId: Int64 = 0) {
-        guard id != 0, peer != 0, !text.isEmpty else { return }
-        let acc = accountId > 0 ? accountId : currentAccountId()
+    private static func recordOriginalText(_ text: String, forId id: Int32, peer: Int64, accountId: Int64) {
+        guard id != 0, peer != 0, !text.isEmpty, accountId > 0 else { return }
+        let acc = accountId
         guard MxProtectionShouldProtectEdit(acc, peer) else {
             mxLog(logDebug, catAntiEdit, "Edit skipped by chat policy", reason: "record_original")
             return
@@ -2764,13 +2853,14 @@ class TLParser: NSObject {
         }
     }
 
-    private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String, accountId: Int64 = 0) {
-        let acc = accountId > 0 ? accountId : currentAccountId()
+    private static func recordEditedLogEntry(id: Int32, peer: Int64, oldText: String, newText: String, accountId: Int64) {
+        let acc = accountId
+        guard acc > 0 else { return }
         guard MxProtectionShouldProtectEdit(acc, peer) else {
             mxLog(logDebug, catAntiEdit, "Edit skipped by chat policy", reason: "record_edit_log")
             return
         }
-        let info = cachedPeerInfo(forId: NSNumber(value: peer))
+        let info = cachedPeerInfo(forId: NSNumber(value: peer), accountId: acc)
         let baseName = info?["name"] ?? "ID \(peer)"
         let uname = info?["username"] ?? ""
         let peerName = uname.isEmpty ? baseName : "\(baseName) (@\(uname))"
@@ -2895,17 +2985,19 @@ class TLParser: NSObject {
         }
     }
 
-    private static func rememberGroupAuthor(for apiMsg: Api.Message) {
+    private static func rememberGroupAuthor(for apiMsg: Api.Message, accountId: Int64) {
+        guard accountId > 0 else { return }
         guard case let .message(data) = apiMsg, case let .peerUser(user)? = data.fromId else { return }
-        rememberGroupAuthor(account: currentAccountId(), peer: peerKey(data.peerId), id: data.id, sender: user.userId)
+        rememberGroupAuthor(account: accountId, peer: peerKey(data.peerId), id: data.id, sender: user.userId)
     }
 
-    private static func cacheSnapshotIfNeeded(for apiMsg: Api.Message) {
+    private static func cacheSnapshotIfNeeded(for apiMsg: Api.Message, accountId: Int64) {
+        guard accountId > 0 else { return }
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
         guard case let .message(data) = apiMsg, data.id != 0 else { return }
         let peer = peerKey(data.peerId)
-        let account = confirmedActiveAccountId()
+        let account = accountId
         if !data.message.isEmpty {
             cacheMessageSnapshot(id: data.id, peer: peer, text: data.message, accountId: account)
         } else if let label = mediaLabel(for: data.media) {
@@ -2940,12 +3032,12 @@ class TLParser: NSObject {
         }
     }
 
-    private static func recordIncomingOriginal(_ apiMsg: Api.Message) {
-        rememberGroupAuthor(for: apiMsg)
-        cacheSnapshotIfNeeded(for: apiMsg)
+    private static func recordIncomingOriginal(_ apiMsg: Api.Message, accountId: Int64) {
+        rememberGroupAuthor(for: apiMsg, accountId: accountId)
+        cacheSnapshotIfNeeded(for: apiMsg, accountId: accountId)
         guard case let .message(data) = apiMsg else { return }
         recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
-                                peer: peerKey(data.peerId))
+                                peer: peerKey(data.peerId), accountId: accountId)
     }
 
     /// Same job for the compact update forms. Telegram does not wrap a plain
@@ -2954,8 +3046,9 @@ class TLParser: NSObject {
     /// Those are the ones an ordinary conversation actually arrives as, so
     /// missing them meant Anti-Edit never recorded anything in the very case it
     /// exists for. `out` sits at flags bit 1 in every one of these forms.
-    private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64) {
-        let acc = currentAccountId()
+    private static func recordShortFormOriginal(id: Int32, flags: Int32, text: String, peer: Int64, accountId: Int64) {
+        let acc = accountId
+        guard acc > 0 else { return }
         let allowCache = MxProtectionShouldCacheMessage(acc, peer)
         if allowCache &&
            (UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
@@ -2983,7 +3076,8 @@ class TLParser: NSObject {
     /// reachable through the pencil badge. Substituting the original into the
     /// bubble instead, as this used to, meant the reader could see that an edit
     /// had happened but never what it said.
-    private static func trackMessageVersions(_ apiMsg: Api.Message) {
+    private static func trackMessageVersions(_ apiMsg: Api.Message, accountId: Int64) {
+        guard accountId > 0 else { return }
         guard isAntiEditEnabled else { return }
         guard case let .message(data) = apiMsg else { return }
         guard data.id != 0, !data.message.isEmpty else { return }
@@ -2993,7 +3087,7 @@ class TLParser: NSObject {
         guard (Int(data.flags) & Int(1 << 1)) == 0 else { return }
 
         let peer = peerKey(data.peerId)
-        let acc = currentAccountId()
+        let acc = accountId
         guard MxProtectionShouldProtectEdit(acc, peer) else { return }
         let key = EditKey(accountId: acc, peer: peer, id: data.id)
 
@@ -3083,20 +3177,22 @@ class TLParser: NSObject {
 
     /// Applied to every batch of loaded messages. Records only; the batch is
     /// handed back untouched, so this never marks the response as modified.
-    private static func cacheSnapshots(in msgs: [Api.Message]) {
+    private static func cacheSnapshots(in msgs: [Api.Message], accountId: Int64) {
+        guard accountId > 0 else { return }
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else { return }
-        msgs.forEach(cacheSnapshotIfNeeded)
+        msgs.forEach { cacheSnapshotIfNeeded(for: $0, accountId: accountId) }
     }
 
-    private static func trackVersions(in msgs: [Api.Message]) {
+    private static func trackVersions(in msgs: [Api.Message], accountId: Int64) {
+        guard accountId > 0 else { return }
         if isAntiEditEnabled || UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
             UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") {
-            msgs.forEach(rememberGroupAuthor)
+            msgs.forEach { rememberGroupAuthor(for: $0, accountId: accountId) }
         }
-        cacheSnapshots(in: msgs)
+        cacheSnapshots(in: msgs, accountId: accountId)
         guard isAntiEditEnabled else { return }
-        msgs.forEach(trackMessageVersions)
+        msgs.forEach { trackMessageVersions($0, accountId: accountId) }
     }
 
     /// Applies every message-level rewrite to a batch arriving from the network,
@@ -3106,15 +3202,15 @@ class TLParser: NSObject {
     /// a batch was rebuilt only when Anti-Edit, the deleted indicator or the
     /// chat rewrite had fired, so a history load whose *only* change was TTL
     /// stripping was computed and then thrown away.
-    private static func patchMessageBatch(_ msgs: [Api.Message], chats: [Api.Chat])
+    private static func patchMessageBatch(_ msgs: [Api.Message], chats: [Api.Chat], accountId: Int64)
             -> (messages: [Api.Message], chats: [Api.Chat], changed: Bool) {
-        trackVersions(in: msgs)
+        trackVersions(in: msgs, accountId: accountId)
 
         let (newChats, changedChats) = stripNoForwardsFromChats(chats)
 
         var changedTTL = false
         let final = msgs.map { msg -> Api.Message in
-            let (stripped, didStrip) = stripTTLMessage(msg)
+            let (stripped, didStrip) = stripTTLMessage(msg, accountId: accountId)
             if didStrip { changedTTL = true }
             return stripped
         }
@@ -3725,11 +3821,11 @@ class TLParser: NSObject {
     @objc static func findDcId(inObject obj: Any, forPeerId peerId: NSNumber) -> NSNumber? {
         var visited = Set<ObjectIdentifier>()
         if let dc = findDcIdDeep(obj, depth: 0, visited: &visited, targetPeerId: peerId.int64Value) {
-            mergePeerBatch([peerId.int64Value: ["dcId": "\(dc)"]])
+            mergePeerBatch([peerId.int64Value: ["dcId": "\(dc)"]], accountId: confirmedActiveAccountId())
             return NSNumber(value: dc)
         }
         if let desc = (obj as? NSObject)?.description, let dc = extractDcIdFromText(desc) {
-            mergePeerBatch([peerId.int64Value: ["dcId": "\(dc)"]])
+            mergePeerBatch([peerId.int64Value: ["dcId": "\(dc)"]], accountId: confirmedActiveAccountId())
             return NSNumber(value: dc)
         }
         return nil
@@ -3909,12 +4005,18 @@ class TLParser: NSObject {
     /// Learns your own user id from the wire ONLY when no active AccountContext
     /// has been confirmed yet and no saved ID is present. Background responses
     /// from another account must NEVER overwrite the active UI account.
-    private static func noteOwnUser(in users: [Api.User]) {
+    private static func noteOwnUser(in users: [Api.User], accountId: Int64 = 0) {
         let confirmed = confirmedActiveAccountId()
-        let saved = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
         for user in users {
             guard case let .user(data) = user else { continue }
             guard (Int(data.flags) & Int(1 << 10)) != 0 else { continue }
+            if accountId > 0 {
+                if data.id != accountId {
+                    mxLog(logDebug, catCore, "Stale account rejected", reason: "background_response_mismatch")
+                    mxLog(logDebug, catCore, "Cross-account entry blocked", reason: "note_own_user_rejected")
+                }
+                return
+            }
             if confirmed > 0 {
                 if data.id != confirmed {
                     mxLog(logDebug, catCore, "Stale account rejected", reason: "background_response_mismatch")
@@ -3922,13 +4024,10 @@ class TLParser: NSObject {
                 }
                 return
             }
-            if saved == 0 {
-                UserDefaults.standard.set(data.id, forKey: "MxLastKnownUserId")
-                mxLog(logInfo, catNSE, "Account identity resolved", reason: "wire_initial")
-                importBackgroundNotificationCache()
-            } else if data.id != saved {
-                mxLog(logDebug, catCore, "Stale account rejected", reason: "unconfirmed_overwrite_blocked")
-            }
+            // Never learn an owner from an unattributed network response: that
+            // could be a background account's batch. The confirmed UI account
+            // context is the only source of truth.
+            mxLog(logDebug, catCore, "Own account not learned without context")
             return
         }
     }
@@ -3942,14 +4041,14 @@ class TLParser: NSObject {
     /// Pulls the users vector out of whatever just parsed, without having to
     /// name every container that carries one. Api types are enums wrapping a
     /// Cons_ object, so the array sits exactly two levels down.
-    private static func noteUsersAnywhere(_ result: Any) {
+    private static func noteUsersAnywhere(_ result: Any, accountId: Int64) {
         if let users = result as? [Api.User] {
-            noteOwnUser(in: users)
-            notePeerNames(in: users)
+            noteOwnUser(in: users, accountId: accountId)
+            notePeerNames(in: users, accountId: accountId)
             return
         }
         if let chats = result as? [Api.Chat] {
-            noteChatNames(in: chats)
+            noteChatNames(in: chats, accountId: accountId)
             return
         }
         if let uf = result as? Api.users.UserFull,
@@ -3957,28 +4056,28 @@ class TLParser: NSObject {
            case let .userFull(full) = outer.fullUser {
             for candidate in [full.profilePhoto, full.personalPhoto, full.fallbackPhoto] {
                 if case let .photo(p)? = candidate, p.dcId > 0 {
-                    mergePeerBatch([full.id: ["dcId": "\(p.dcId)"]])
+                    mergePeerBatch([full.id: ["dcId": "\(p.dcId)"]], accountId: accountId)
                     break
                 }
             }
-            noteOwnUser(in: outer.users)
-            notePeerNames(in: outer.users)
-            noteChatNames(in: outer.chats)
+            noteOwnUser(in: outer.users, accountId: accountId)
+            notePeerNames(in: outer.users, accountId: accountId)
+            noteChatNames(in: outer.chats, accountId: accountId)
             return
         }
         for child in Mirror(reflecting: result).children {
             if let users = child.value as? [Api.User] {
-                noteOwnUser(in: users)
-                notePeerNames(in: users)
+                noteOwnUser(in: users, accountId: accountId)
+                notePeerNames(in: users, accountId: accountId)
             } else if let chats = child.value as? [Api.Chat] {
-                noteChatNames(in: chats)
+                noteChatNames(in: chats, accountId: accountId)
             }
             for sub in Mirror(reflecting: child.value).children {
                 if let users = sub.value as? [Api.User] {
-                    noteOwnUser(in: users)
-                    notePeerNames(in: users)
+                    noteOwnUser(in: users, accountId: accountId)
+                    notePeerNames(in: users, accountId: accountId)
                 } else if let chats = sub.value as? [Api.Chat] {
-                    noteChatNames(in: chats)
+                    noteChatNames(in: chats, accountId: accountId)
                 }
             }
         }
@@ -4026,11 +4125,16 @@ class TLParser: NSObject {
             schedulePeerNamesPersistLocked()
         }
     }
-    private static var _peerNames: [Int64: [String: String]] = {
+    private static var _peerNames: [String: [String: String]] = {
         let raw = mxLoadJSON("peer_names.json", udKey: "MxPeerNamesCache", as: [String: [String: String]].self, fallback: [:])
-        var out = [Int64: [String: String]]()
+        var out = [String: [String: String]]()
         for (k, v) in raw {
-            if let id = Int64(k) { out[id] = v }
+            if k.contains(":") {
+                out[k] = v
+            } else if let id = Int64(k) {
+                // Legacy unscoped cache: keep it out of every account's view.
+                out["0:\(id)"] = v
+            }
         }
         return out
     }()
@@ -4041,8 +4145,8 @@ class TLParser: NSObject {
         peerNameQueue.asyncAfter(deadline: .now() + 5.0, flags: .barrier) {
             _peerNamesPersistScheduled = false
             var out = [String: [String: String]]()
-            for (k, v) in _peerNames.prefix(500) {
-                out["\(k)"] = v
+            for (k, v) in _peerNames.prefix(1000) {
+                out[k] = v
             }
             mxSaveJSON(out, name: "peer_names.json")
             if avatarsDirty {
@@ -4052,16 +4156,17 @@ class TLParser: NSObject {
         }
     }
 
-    private static func mergePeerBatch(_ batch: [Int64: [String: String]]) {
-        guard !batch.isEmpty else { return }
+    private static func mergePeerBatch(_ batch: [Int64: [String: String]], accountId: Int64) {
+        guard accountId > 0, !batch.isEmpty else { return }
         peerNameQueue.async(flags: .barrier) {
             for (id, info) in batch {
-                var merged = _peerNames[id] ?? [String: String]()
+                let key = "\(accountId):\(id)"
+                var merged = _peerNames[key] ?? [String: String]()
                 for (k, v) in info { merged[k] = v }
-                _peerNames[id] = merged
+                _peerNames[key] = merged
             }
-            if _peerNames.count > 2000 {
-                for k in _peerNames.keys.prefix(500) {
+            if _peerNames.count > 4000 {
+                for k in _peerNames.keys.prefix(1000) {
                     _peerNames.removeValue(forKey: k)
                 }
             }
@@ -4069,8 +4174,8 @@ class TLParser: NSObject {
         }
     }
 
-    private static func noteChatNames(in chats: [Api.Chat]) {
-        let account = confirmedActiveAccountId()
+    private static func noteChatNames(in chats: [Api.Chat], accountId: Int64) {
+        guard accountId > 0 else { return }
         var avatars = [Int64: [String: String]]()
         var batch = [Int64: [String: String]]()
         for chat in chats {
@@ -4117,12 +4222,12 @@ class TLParser: NSObject {
                 break
             }
         }
-        mergePeerBatch(batch)
-        mergeAvatars(avatars, account: account)
+        mergePeerBatch(batch, accountId: accountId)
+        mergeAvatars(avatars, account: accountId)
     }
 
-    private static func notePeerNames(in users: [Api.User]) {
-        let account = confirmedActiveAccountId()
+    private static func notePeerNames(in users: [Api.User], accountId: Int64) {
+        guard accountId > 0 else { return }
         var avatars = [Int64: [String: String]]()
         var batch = [Int64: [String: String]]()
         for user in users {
@@ -4155,10 +4260,10 @@ class TLParser: NSObject {
             batch[data.id] = info
         }
         if isProfileLogEnabled {
-            recordProfileChanges(in: users)
+            recordProfileChanges(in: users, accountId: accountId)
         }
-        mergePeerBatch(batch)
-        mergeAvatars(avatars, account: account)
+        mergePeerBatch(batch, accountId: accountId)
+        mergeAvatars(avatars, account: accountId)
     }
 
     // MARK: - Registration Estimate & Profile Change Log
@@ -4316,8 +4421,8 @@ class TLParser: NSObject {
         }
     }
 
-    private static func recordProfileChanges(in users: [Api.User]) {
-        let ownAcc = confirmedActiveAccountId()
+    private static func recordProfileChanges(in users: [Api.User], accountId: Int64) {
+        let ownAcc = accountId
         guard ownAcc > 0 else { return }
 
         struct ParsedProfile {
@@ -4582,17 +4687,33 @@ class TLParser: NSObject {
         }
     }
 
-    @objc static func cachedPeerInfo(forId id: NSNumber) -> [String: String]? {
+    @objc(cachedPeerInfoForId:)
+    static func cachedPeerInfo(forId id: NSNumber) -> [String: String]? {
+        return cachedPeerInfo(forId: id, accountId: confirmedActiveAccountId())
+    }
+
+    @objc(cachedPeerInfoForId:accountId:)
+    static func cachedPeerInfo(forId id: NSNumber, accountId: Int64) -> [String: String]? {
+        guard accountId > 0 else { return nil }
+        let key = "\(accountId):\(id.int64Value)"
         var result: [String: String]?
-        peerNameQueue.sync { result = _peerNames[id.int64Value] }
+        peerNameQueue.sync { result = _peerNames[key] }
         return result
     }
 
     @objc static func cachedPeersList() -> [[String: Any]] {
+        return cachedPeersListForAccountId(confirmedActiveAccountId())
+    }
+
+    @objc(cachedPeersListForAccountId:)
+    static func cachedPeersListForAccountId(_ accountId: Int64) -> [[String: Any]] {
+        guard accountId > 0 else { return [] }
+        let prefix = "\(accountId):"
         var out = [[String: Any]]()
         peerNameQueue.sync {
             out.reserveCapacity(_peerNames.count)
-            for (pid, info) in _peerNames where pid != 0 {
+            for (key, info) in _peerNames where key.hasPrefix(prefix) {
+                guard let pid = Int64(key.dropFirst(prefix.count)), pid != 0 else { continue }
                 let ptype: String
                 if pid < -1_000_000_000_000 { ptype = info["chatType"] ?? "channel" }
                 else if pid < 0 { ptype = "group" }
@@ -5016,11 +5137,11 @@ class TLParser: NSObject {
         return result
     }
 
-    private static func stripTTLUpdates(_ updates: [Api.Update], users: [Api.User]) -> ([Api.Update], Bool) {
+    private static func stripTTLUpdates(_ updates: [Api.Update], users: [Api.User], accountId: Int64 = 0) -> ([Api.Update], Bool) {
         let owner = deletionOwner(in: users)
         var modified = false
         let result = updates.map { update -> Api.Update in
-            let (stripped, changed) = stripTTLUpdate(update, owner: owner)
+            let (stripped, changed) = stripTTLUpdate(update, owner: owner, accountId: accountId)
             if changed {
                 modified = true
             }
@@ -5034,18 +5155,26 @@ class TLParser: NSObject {
         return 0
     }
 
-    private static func stripTTLUpdate(_ update: Api.Update, owner: BatchOwner = .missing) -> (Api.Update, Bool) {
-        let accountId = ownerAccountId(owner)
+    private static func resolvedAccountId(owner: BatchOwner, explicit: Int64) -> Int64 {
+        if explicit > 0 {
+            if case let .identified(uid) = owner, uid != explicit { return 0 }
+            return explicit
+        }
+        return ownerAccountId(owner)
+    }
+
+    private static func stripTTLUpdate(_ update: Api.Update, owner: BatchOwner = .missing, accountId explicitAccountId: Int64 = 0) -> (Api.Update, Bool) {
+        let accountId = resolvedAccountId(owner: owner, explicit: explicitAccountId)
         switch update {
         case let .updateNewMessage(data):
-            recordIncomingOriginal(data.message)
+            recordIncomingOriginal(data.message, accountId: accountId)
             let (strippedMsg, changed) = stripTTLMessage(data.message, accountId: accountId)
             if !changed {
                 return (update, false)
             }
             return (.updateNewMessage(Api.Update.Cons_updateNewMessage(message: strippedMsg, pts: data.pts, ptsCount: data.ptsCount)), true)
         case let .updateNewChannelMessage(data):
-            recordIncomingOriginal(data.message)
+            recordIncomingOriginal(data.message, accountId: accountId)
             let (strippedMsg, changed) = stripTTLMessage(data.message, accountId: accountId)
             if !changed {
                 return (update, false)
@@ -5056,21 +5185,21 @@ class TLParser: NSObject {
         // versions that came before it.
         case let .updateEditMessage(data):
             mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "enabled" : "disabled")
-            if isAntiEditEnabled { rememberGroupAuthor(for: data.message) }
-            trackMessageVersions(data.message)
+            if isAntiEditEnabled { rememberGroupAuthor(for: data.message, accountId: accountId) }
+            trackMessageVersions(data.message, accountId: accountId)
             return (update, false)
         case let .updateEditChannelMessage(data):
             mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "channel_enabled" : "channel_disabled")
-            if isAntiEditEnabled { rememberGroupAuthor(for: data.message) }
-            trackMessageVersions(data.message)
+            if isAntiEditEnabled { rememberGroupAuthor(for: data.message, accountId: accountId) }
+            trackMessageVersions(data.message, accountId: accountId)
             return (update, false)
         case let .updateDeleteMessages(data):
-            guard let kept = neutralizeDeletions(data.messages, peer: cloudScope, owner: owner) else { return (update, false) }
+            guard let kept = neutralizeDeletions(data.messages, peer: cloudScope, owner: owner, accountId: explicitAccountId) else { return (update, false) }
             return (.updateDeleteMessages(Api.Update.Cons_updateDeleteMessages(
                 messages: kept, pts: data.pts, ptsCount: data.ptsCount)), true)
         case let .updateDeleteChannelMessages(data):
             let channelPeer = -(1_000_000_000_000 + data.channelId)
-            guard let kept = neutralizeDeletions(data.messages, peer: channelPeer, owner: owner) else { return (update, false) }
+            guard let kept = neutralizeDeletions(data.messages, peer: channelPeer, owner: owner, accountId: explicitAccountId) else { return (update, false) }
             return (.updateDeleteChannelMessages(Api.Update.Cons_updateDeleteChannelMessages(
                 channelId: data.channelId, messages: kept,
                 pts: data.pts, ptsCount: data.ptsCount)), true)
@@ -5093,7 +5222,7 @@ class TLParser: NSObject {
     /// Ids are zeroed rather than dropped, exactly as the byte path does: the
     /// count, pts and pts_count stay as the server sent them, and message 0
     /// exists nowhere, so Telegram applies the deletion to nothing.
-    private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner) -> [Int32]? {
+    private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner, accountId explicitAccountId: Int64) -> [Int32]? {
         let defaults = UserDefaults.standard
         let antiRevoke = defaults.bool(forKey: "MxAntiRevoke") || defaults.bool(forKey: "MxAntiAutoDelete")
         let antiSelfDestruct = defaults.bool(forKey: "MxAntiSelfDestruct")
@@ -5101,37 +5230,42 @@ class TLParser: NSObject {
 
         let live = ids.filter { $0 != 0 }
         guard !live.isEmpty else { return nil }
+
+        let resolvedAccountId: Int64
         switch owner {
         case .conflicting:
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "conflicting_self")
             return nil
         case .missing:
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "no_self_in_batch")
-        case let .identified(uid):
-            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "explicit_self")
-            if uid != confirmedActiveAccountId() {
-                guard antiRevoke else { return nil }
-                for id in live {
-                    enqueuePendingDeletion(id: id, peer: peer, accountId: uid, source: "batch_self")
-                }
-                // Also covers confirmation racing with enqueue. The standard
-                // flush path applies protection policy and journal isolation.
-                flushPendingDeletions(reason: "batch_self")
+            guard explicitAccountId > 0 else {
+                mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "no_account_context")
                 return nil
             }
+            resolvedAccountId = explicitAccountId
+        case let .identified(uid):
+            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "explicit_self")
+            guard uid > 0 else { return nil }
+            if explicitAccountId > 0 && explicitAccountId != uid {
+                mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "conflicting_context")
+                return nil
+            }
+            resolvedAccountId = explicitAccountId > 0 ? explicitAccountId : uid
         }
+        guard resolvedAccountId > 0 else { return nil }
+
         var keptIds = [Int32]()
         let kept = ids.map { id -> Int32 in
             if id == 0 { return 0 }
-            let allow = shouldKeepDeletedId(id, peer: peer)
+            let allow = shouldKeepDeletedId(id, peer: peer, accountId: resolvedAccountId)
             if allow {
-                addDeletedId(id, peer: peer)
+                addDeletedId(id, peer: peer, accountId: resolvedAccountId)
             }
             if antiRevoke && allow {
                 keptIds.append(id)
                 return 0
             }
-            if antiSelfDestruct && isSelfDestructingMessage(accountId: ownerAccountId(owner), id: id) && allow {
+            if antiSelfDestruct && isSelfDestructingMessage(accountId: resolvedAccountId, id: id) && allow {
                 return 0
             }
             return id
@@ -5140,11 +5274,14 @@ class TLParser: NSObject {
 
         if antiRevoke && !keptIds.isEmpty {
             mxLog(logInfo, catAntiDelete, "Deletion neutralized", count: Int64(keptIds.count))
-            let saved = keptIds.map { NSNumber(value: $0) }
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(
-                    name: NSNotification.Name("MxMessageDeletedRealtime"),
-                    object: nil, userInfo: ["ids": saved])
+            // Only the visible account's UI should react to a realtime badge.
+            if resolvedAccountId == confirmedActiveAccountId() {
+                let saved = keptIds.map { NSNumber(value: $0) }
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(
+                        name: NSNotification.Name("MxMessageDeletedRealtime"),
+                        object: nil, userInfo: ["ids": saved])
+                }
             }
         }
         diag("anti-revoke: neutralised \(live.count) deletion(s) in the parsed path")
@@ -5152,10 +5289,15 @@ class TLParser: NSObject {
     }
 
     @objc static func stripAntiSelfDestruct(_ data: NSData) -> NSData? {
-        return stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true)
+        return stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true, accountId: 0, parseFailed: nil)
     }
 
-    private static func stripAntiSelfDestruct(_ data: NSData, source: String, depth: Int, recordTLStats: Bool = true, accountId: Int64 = 0) -> NSData? {
+    @objc(stripAntiSelfDestruct:accountId:)
+    static func stripAntiSelfDestruct(_ data: NSData, accountId: Int64) -> NSData? {
+        return stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true, accountId: accountId, parseFailed: nil)
+    }
+
+    private static func stripAntiSelfDestruct(_ data: NSData, source: String, depth: Int, recordTLStats: Bool = true, accountId: Int64 = 0, parseFailed: UnsafeMutablePointer<Bool>? = nil) -> NSData? {
         let isAntiSelfDestruct = UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct")
         let isNoForwardsBypass = UserDefaults.standard.bool(forKey: "disableForwardRestriction")
         
@@ -5173,6 +5315,7 @@ class TLParser: NSObject {
             if recordTLStats {
                 recordTLIssue(ctor: 0, typeName: nil, reason: "invalid_object_format", source: source, outcome: tlOutcomeMalformed, level: logWarn)
             }
+            parseFailed?.pointee = true
             return nil
         }
         let buffer = Buffer(data: data as Data)
@@ -5181,6 +5324,7 @@ class TLParser: NSObject {
             if recordTLStats && data.length > 0 {
                 recordTLIssue(ctor: 0, typeName: nil, reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
             }
+            parseFailed?.pointee = true
             return nil
         }
 
@@ -5212,6 +5356,7 @@ class TLParser: NSObject {
                 if recordTLStats {
                     recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "invalid_object_format", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                 }
+                parseFailed?.pointee = true
                 return nil
             }
             let outBuf = Buffer()
@@ -5227,6 +5372,7 @@ class TLParser: NSObject {
                     if recordTLStats {
                         recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                     }
+                    parseFailed?.pointee = true
                     return nil
                 }
                 
@@ -5234,12 +5380,13 @@ class TLParser: NSObject {
                     if recordTLStats {
                         recordTLIssue(ctor: sigU32, typeName: "msg_container", reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                     }
+                    parseFailed?.pointee = true
                     return nil
                 }
                 let bodyData = bodyBuffer.makeData() as NSData
                 
                 var newBodyData = bodyData
-                if let stripped = stripAntiSelfDestruct(newBodyData, source: "msg_container", depth: depth + 1, recordTLStats: true, accountId: accountId) {
+                if let stripped = stripAntiSelfDestruct(newBodyData, source: "msg_container", depth: depth + 1, recordTLStats: true, accountId: accountId, parseFailed: parseFailed) {
                     newBodyData = stripped
                     modifiedContainer = true
                 }
@@ -5261,18 +5408,20 @@ class TLParser: NSObject {
                 if recordTLStats {
                     recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "truncated_data", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                 }
+                parseFailed?.pointee = true
                 return nil
             }
             guard let decompressed = decompressGzip(ptr, packed.size) else {
                 if recordTLStats {
                     recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "decompression_failed", source: source, outcome: tlOutcomeMalformed, level: logWarn)
                 }
+                parseFailed?.pointee = true
                 return nil
             }
             if recordTLStats && MxDebugLogIsEnabled() {
                 recordTLIssue(ctor: sigU32, typeName: "gzip_packed", reason: "unsupported_transport_object", source: source, outcome: tlOutcomeTransportSkipped, level: logVerbose)
             }
-            return stripAntiSelfDestruct(decompressed as NSData, source: "gzip_packed", depth: depth + 1, recordTLStats: true, accountId: accountId)
+            return stripAntiSelfDestruct(decompressed as NSData, source: "gzip_packed", depth: depth + 1, recordTLStats: true, accountId: accountId, parseFailed: parseFailed)
         }
 
         // Skip MTProto transport/service frames, standard untyped containers, and
@@ -5290,6 +5439,7 @@ class TLParser: NSObject {
             if recordTLStats {
                 classifyAndRecordUnparsed(signature, source: source)
             }
+            parseFailed?.pointee = true
             return nil
         }
 
@@ -5298,13 +5448,14 @@ class TLParser: NSObject {
             if recordTLStats {
                 recordTLIssue(ctor: sigU32, typeName: nil, reason: "parse_failed", source: source, outcome: tlOutcomeParseError, level: logWarn)
             }
+            parseFailed?.pointee = true
             return nil
         }
         if recordTLStats && MxDebugLogIsEnabled() {
             callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: source)
         }
         
-        noteUsersAnywhere(result)
+        noteUsersAnywhere(result, accountId: accountId)
 
         var modified = false
         var newResult: Any = result
@@ -5320,14 +5471,14 @@ class TLParser: NSObject {
         if let updates = result as? Api.Updates {
             switch updates {
             case let .updates(data):
-                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users)
+                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users, accountId: accountId)
                 let (newChats, anyChatsChanged) = stripNoForwardsFromChats(data.chats)
                 if anyStripped || anyChatsChanged {
                     newResult = Api.Updates.updates(Api.Updates.Cons_updates(updates: stripped, users: data.users, chats: newChats, date: data.date, seq: data.seq))
                     modified = true
                 }
             case let .updateShort(data):
-                let (stripped, changed) = stripTTLUpdate(data.update)
+                let (stripped, changed) = stripTTLUpdate(data.update, accountId: accountId)
                 if changed {
                     newResult = Api.Updates.updateShort(Api.Updates.Cons_updateShort(update: stripped, date: data.date))
                     modified = true
@@ -5336,7 +5487,7 @@ class TLParser: NSObject {
                 // A private chat is identified by the other user, which is what
                 // userId holds here and what peerUser carries in the full form.
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
-                                        peer: data.userId)
+                                        peer: data.userId, accountId: accountId)
                 var isDestructing = false
                 if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
                     isDestructing = true
@@ -5370,9 +5521,9 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updateShortChatMessage(data):
-                rememberGroupAuthor(account: currentAccountId(), peer: -data.chatId, id: data.id, sender: data.fromId)
+                rememberGroupAuthor(account: accountId, peer: -data.chatId, id: data.id, sender: data.fromId)
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
-                                        peer: -data.chatId)
+                                        peer: -data.chatId, accountId: accountId)
                 var isDestructing = false
                 if data.ttlPeriod != nil || (Int(data.flags) & Int(1 << 25)) != 0 {
                     isDestructing = true
@@ -5413,7 +5564,7 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updatesCombined(data):
-                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users)
+                let (stripped, anyStripped) = stripTTLUpdates(data.updates, users: data.users, accountId: accountId)
                 let (newChats, anyChatsChanged) = stripNoForwardsFromChats(data.chats)
                 if anyStripped || anyChatsChanged {
                     newResult = Api.Updates.updatesCombined(Api.Updates.Cons_updatesCombined(updates: stripped, users: data.users, chats: newChats, date: data.date, seqStart: data.seqStart, seq: data.seq))
@@ -5425,19 +5576,19 @@ class TLParser: NSObject {
         } else if let msgs = result as? Api.messages.Messages {
             switch msgs {
             case let .messages(data):
-                let p = patchMessageBatch(data.messages, chats: data.chats)
+                let p = patchMessageBatch(data.messages, chats: data.chats, accountId: accountId)
                 if p.changed {
                     newResult = Api.messages.Messages.messages(Api.messages.Messages.Cons_messages(messages: p.messages, topics: data.topics, chats: p.chats, users: data.users))
                     modified = true
                 }
             case let .messagesSlice(data):
-                let p = patchMessageBatch(data.messages, chats: data.chats)
+                let p = patchMessageBatch(data.messages, chats: data.chats, accountId: accountId)
                 if p.changed {
                     newResult = Api.messages.Messages.messagesSlice(Api.messages.Messages.Cons_messagesSlice(flags: data.flags, count: data.count, nextRate: data.nextRate, offsetIdOffset: data.offsetIdOffset, searchFlood: data.searchFlood, messages: p.messages, topics: data.topics, chats: p.chats, users: data.users))
                     modified = true
                 }
             case let .channelMessages(data):
-                let p = patchMessageBatch(data.messages, chats: data.chats)
+                let p = patchMessageBatch(data.messages, chats: data.chats, accountId: accountId)
                 if p.changed {
                     newResult = Api.messages.Messages.channelMessages(Api.messages.Messages.Cons_channelMessages(flags: data.flags, pts: data.pts, count: data.count, offsetIdOffset: data.offsetIdOffset, messages: p.messages, topics: data.topics, chats: p.chats, users: data.users))
                     modified = true
@@ -5454,15 +5605,15 @@ class TLParser: NSObject {
             // one-time media only survived until the app was reopened.
             switch difference {
             case let .difference(data):
-                let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
+                let p = patchMessageBatch(data.newMessages, chats: data.chats, accountId: accountId)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users, accountId: accountId)
                 if p.changed || changedUpdates {
                     newResult = Api.updates.Difference.difference(Api.updates.Difference.Cons_difference(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, state: data.state))
                     modified = true
                 }
             case let .differenceSlice(data):
-                let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
+                let p = patchMessageBatch(data.newMessages, chats: data.chats, accountId: accountId)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users, accountId: accountId)
                 if p.changed || changedUpdates {
                     newResult = Api.updates.Difference.differenceSlice(Api.updates.Difference.Cons_differenceSlice(flags: data.flags, topics: data.topics, newMessages: p.messages, newEncryptedMessages: data.newEncryptedMessages, otherUpdates: otherUpdates, chats: p.chats, users: data.users, intermediateState: data.intermediateState))
                     modified = true
@@ -5480,8 +5631,8 @@ class TLParser: NSObject {
             // looked like it only worked in private chats.
             switch difference {
             case let .channelDifference(data):
-                let p = patchMessageBatch(data.newMessages, chats: data.chats)
-                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users)
+                let p = patchMessageBatch(data.newMessages, chats: data.chats, accountId: accountId)
+                let (otherUpdates, changedUpdates) = stripTTLUpdates(data.otherUpdates, users: data.users, accountId: accountId)
                 if p.changed || changedUpdates {
                     mxLog(logDebug, catAntiDelete, "Channel difference patched", count: Int64(p.messages.count))
                     newResult = Api.updates.ChannelDifference.channelDifference(Api.updates.ChannelDifference.Cons_channelDifference(flags: data.flags, pts: data.pts, timeout: data.timeout, topics: data.topics, newMessages: p.messages, otherUpdates: otherUpdates, chats: p.chats, users: data.users))
@@ -5490,7 +5641,7 @@ class TLParser: NSObject {
             case let .channelDifferenceTooLong(data):
                 // Sent when the client has fallen too far behind to be caught up
                 // update by update; it carries the tail of the history instead.
-                let p = patchMessageBatch(data.messages, chats: data.chats)
+                let p = patchMessageBatch(data.messages, chats: data.chats, accountId: accountId)
                 if p.changed {
                     mxLog(logDebug, catAntiDelete, "Channel difference long patched", count: Int64(p.messages.count))
                     newResult = Api.updates.ChannelDifference.channelDifferenceTooLong(Api.updates.ChannelDifference.Cons_channelDifferenceTooLong(flags: data.flags, timeout: data.timeout, topics: data.topics, dialog: data.dialog, messages: p.messages, chats: p.chats, users: data.users))
@@ -5525,7 +5676,7 @@ class TLParser: NSObject {
                 }
             }
         } else if let update = result as? Api.Update {
-            let (stripped, changed) = stripTTLUpdate(update)
+            let (stripped, changed) = stripTTLUpdate(update, accountId: accountId)
             if changed {
                 newResult = stripped
                 modified = true
@@ -5554,7 +5705,7 @@ class TLParser: NSObject {
         } else if let peerDialogs = result as? Api.messages.PeerDialogs {
             switch peerDialogs {
             case let .peerDialogs(data):
-                cacheSnapshots(in: data.messages)
+                cacheSnapshots(in: data.messages, accountId: accountId)
                 let (newChats, changedChats) = stripNoForwardsFromChats(data.chats)
                 var changedMsgs = false
                 let newMessages = data.messages.map { msg -> Api.Message in
@@ -5588,13 +5739,13 @@ class TLParser: NSObject {
         } else if let dialogs = result as? Api.messages.Dialogs {
             switch dialogs {
             case let .dialogs(data):
-                let p = patchMessageBatch(data.messages, chats: data.chats)
+                let p = patchMessageBatch(data.messages, chats: data.chats, accountId: accountId)
                 if p.changed {
                     newResult = Api.messages.Dialogs.dialogs(Api.messages.Dialogs.Cons_dialogs(flags: data.flags, topics: data.topics, dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users))
                     modified = true
                 }
             case let .dialogsSlice(data):
-                let p = patchMessageBatch(data.messages, chats: data.chats)
+                let p = patchMessageBatch(data.messages, chats: data.chats, accountId: accountId)
                 if p.changed {
                     newResult = Api.messages.Dialogs.dialogsSlice(Api.messages.Dialogs.Cons_dialogsSlice(flags: data.flags, count: data.count, topics: data.topics, dialogs: data.dialogs, messages: p.messages, chats: p.chats, users: data.users))
                     modified = true
@@ -5662,7 +5813,7 @@ class TLParser: NSObject {
     ///
     /// Returns how the top-level TL object was handled so `handleResponse`
     /// never double-counts or double-classifies it in `stripAntiSelfDestruct`.
-    private static func harvestPeerNames(_ data: NSData) -> PeerHarvestResult {
+    private static func harvestPeerNames(_ data: NSData, accountId: Int64) -> PeerHarvestResult {
         let reader = BufferReader(Buffer(data: data as Data))
         guard let signature = reader.readInt32() else {
             if data.length > 0 {
@@ -5687,8 +5838,8 @@ class TLParser: NSObject {
             if MxDebugLogIsEnabled() {
                 callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: "peer_lookup")
             }
-            noteOwnUser(in: users)
-            notePeerNames(in: users)
+            noteOwnUser(in: users, accountId: accountId)
+            notePeerNames(in: users, accountId: accountId)
             return .handledWithoutStrip
         }
 
@@ -5708,7 +5859,7 @@ class TLParser: NSObject {
         if MxDebugLogIsEnabled() {
             callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: "peer_lookup")
         }
-        noteUsersAnywhere(result)
+        noteUsersAnywhere(result, accountId: accountId)
         return .parsedObject
     }
 
@@ -5717,13 +5868,25 @@ class TLParser: NSObject {
     private static var reportedLayer = false
 
     @objc static func handleResponse(_ data: NSData, functionID: NSNumber) -> NSData? {
+        return handleResponseInternal(data, functionID: functionID, accountId: 0, parseFailed: nil)
+    }
+
+    @objc(handleResponse:functionID:accountId:parseFailed:)
+    static func handleResponse(_ data: NSData, functionID: NSNumber, accountId: Int64, parseFailed: UnsafeMutablePointer<ObjCBool>?) -> NSData? {
+        var failed = false
+        let result = handleResponseInternal(data, functionID: functionID, accountId: accountId, parseFailed: &failed)
+        parseFailed?.pointee = ObjCBool(failed)
+        return result
+    }
+
+    private static func handleResponseInternal(_ data: NSData, functionID: NSNumber, accountId: Int64, parseFailed: UnsafeMutablePointer<Bool>?) -> NSData? {
         if diagEnabled, !reportedLayer {
             reportedLayer = true
             MxApiCompat.diagReportCurrentLayer()
         }
         var recordTopLevelTLStats = true
         if peerLookupFunctions.contains(functionID.int32Value) {
-            switch harvestPeerNames(data) {
+            switch harvestPeerNames(data, accountId: accountId) {
             case .handledWithoutStrip:
                 return nil
             case .parsedObject:
@@ -5735,8 +5898,8 @@ class TLParser: NSObject {
             }
         }
         // Returns patched data only if something was actually modified.
-        // Returning nil means "no change" — caller uses original data as-is.
-        return stripAntiSelfDestruct(data, source: "api_response", depth: 0, recordTLStats: recordTopLevelTLStats)
+        // Returning nil with parseFailed == false means "unchanged".
+        return stripAntiSelfDestruct(data, source: "api_response", depth: 0, recordTLStats: recordTopLevelTLStats, accountId: accountId, parseFailed: parseFailed)
     }
     // MARK: - Forward Cloning (Universal Forwarding)
 

@@ -1,9 +1,9 @@
 #import <Foundation/Foundation.h>
 
-// Per-peer opt-out from Ghost Mode.
+// Per-peer opt-out from Ghost Mode, scoped by account.
 //
 // A peer on this list keeps seeing your real typing indicators and read
-// receipts, while Ghost Mode stays in force for everyone else.
+// receipts for that account, while Ghost Mode stays in force for everyone else.
 //
 // Scope is deliberately limited to *user* peers. Two reasons:
 //   1. account.updateStatus (online status) carries no peer at the protocol
@@ -14,13 +14,13 @@
 //      MTProto user_id. Channels pack a namespace into the high bits and would
 //      need normalisation to match.
 //
-// Thread safety: containsPeerId: is called from -[MTRequest setPayload:...],
-// which runs on the MTProto queue rather than the main thread. The backing set
-// is cached in memory and every access goes through one lock, so the hot path
-// never touches NSUserDefaults.
+// Thread safety: containsPeerId:accountId: is called from the network queue.
+// The backing set is cached in memory and every access goes through one lock,
+// so the hot path never touches NSUserDefaults.
 
 // Entry dictionary keys.
 extern NSString *const kMxGhostExceptionId;       // NSNumber (int64_t)
+extern NSString *const kMxGhostExceptionAccountId; // NSNumber (int64_t user id)
 extern NSString *const kMxGhostExceptionName;     // NSString, from the profile
 extern NSString *const kMxGhostExceptionUsername; // NSString, without "@"
 extern NSString *const kMxGhostExceptionCustom;   // NSString, user-supplied rename
@@ -30,19 +30,28 @@ extern NSString *const kMxGhostExceptionsChangedNotification;
 
 @interface MxGhostExceptions : NSObject
 
+// Legacy UI convenience wrappers: resolve the confirmed active account and
+// return NO / no-op when no account is confirmed.
 + (BOOL)containsPeerId:(int64_t)peerId;
-
 + (void)addPeerId:(int64_t)peerId
              name:(NSString *)name
          username:(NSString *)username;
-
 + (void)removePeerId:(int64_t)peerId;
-
-// Passing nil or an empty string clears the rename and falls back to the
-// profile name.
 + (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId;
-
 + (NSArray<NSDictionary *> *)all;
+
+// Account-scoped API. Never falls back to the active account.
++ (BOOL)containsPeerId:(int64_t)peerId accountId:(int64_t)accountId;
++ (void)addPeerId:(int64_t)peerId
+        accountId:(int64_t)accountId
+             name:(NSString *)name
+         username:(NSString *)username;
++ (void)removePeerId:(int64_t)peerId accountId:(int64_t)accountId;
++ (void)setCustomName:(NSString *)customName
+           forPeerId:(int64_t)peerId
+           accountId:(int64_t)accountId;
++ (NSArray<NSDictionary *> *)allForAccountId:(int64_t)accountId;
++ (void)resetAllForAccountId:(int64_t)accountId;
 
 // Clears both the in-memory cache and persisted NSUserDefaults entry.
 + (void)resetAll;

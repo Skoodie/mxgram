@@ -5,7 +5,10 @@
 
 @interface TLParser : NSObject
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios;
++ (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)functionID accountId:(int64_t)accountId parseFailed:(BOOL *)parseFailed;
 + (void)addDeletedId:(int32_t)msgId peer:(int64_t)peer;
++ (void)addDeletedId:(int32_t)msgId peer:(int64_t)peer accountId:(int64_t)accountId;
++ (int64_t)accountIdForNetworkContext:(id)context;
 + (void)loadPersistedIds;
 + (void)importBackgroundNotificationCache;
 + (NSNumber *)getMessageId:(id)item;
@@ -19,7 +22,9 @@
 + (void)invalidateConfirmedActiveAccountWithReason:(NSString *)reason;
 + (NSDictionary<NSString *, NSString *> *)getPeerDisplayInfoFromNode:(id)node;
 + (NSDictionary<NSString *, NSString *> *)cachedPeerInfoForId:(NSNumber *)peerId;
++ (NSDictionary<NSString *, NSString *> *)cachedPeerInfoForId:(NSNumber *)peerId accountId:(int64_t)accountId;
 + (NSArray<NSDictionary *> *)cachedPeersList;
++ (NSArray<NSDictionary *> *)cachedPeersListForAccountId:(int64_t)accountId;
 + (NSDictionary<NSString *, NSString *> *)peerInfoSummaryForId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)profileChangesForPeerId:(NSNumber *)peerId;
 + (NSArray<NSDictionary *> *)allProfileChanges;
@@ -54,17 +59,20 @@
 + (BOOL)isPeerSkippedForDeleted:(int64_t)peer;
 + (void)toggleSkipPeerForDeleted:(int64_t)peer;
 + (BOOL)shouldKeepDeletedId:(int32_t)msgId peer:(int64_t)peer;
++ (BOOL)shouldKeepDeletedId:(int32_t)msgId peer:(int64_t)peer accountId:(int64_t)accountId;
 + (NSNumber *)findDcIdInObject:(id)obj forPeerId:(NSNumber *)peerId;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;
 + (NSString *)getDebugDumpFromNode:(id)node;
 + (BOOL)isDeleted:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSData *)stripAntiSelfDestruct:(NSData *)data;
++ (NSData *)stripAntiSelfDestruct:(NSData *)data accountId:(int64_t)accountId;
 + (void)registerVoiceUploadWithFileName:(NSString *)fileName
                                duration:(NSInteger)duration
                                waveform:(NSData *)waveform;
 + (NSData *)rewriteVoiceUpload:(NSData *)data;
 + (BOOL)isMessageSelfDestructing:(NSNumber *)msgId;
++ (BOOL)isMessageSelfDestructing:(NSNumber *)msgId accountId:(int64_t)accountId;
 + (BOOL)hasEditHistoryForId:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSArray<NSString *> *)editHistoryForId:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSNumber *)getMessagePeerKeyFromNode:(id)node;
@@ -103,7 +111,7 @@
 extern "C" {
 #endif
 void handleOnlineStatus(MTRequest *request, NSData *payload);
-void handleSetTyping(MTRequest *request, NSData *payload);
+void handleSetTyping(MTRequest *request, NSData *payload, id accountContext);
 void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountContext, MTRequestMessageService *service);
 void mxAllowReadReceiptRequest(MTRequest *request);
 void mxResetReadReceiptDecision(MTRequest *request);

@@ -45,7 +45,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPrTxt(@"Добавить пользователя", @"Add User");
-    NSArray<NSDictionary *> *peers = [TLParser cachedPeersList] ?: @[];
+    NSArray<NSDictionary *> *peers = [TLParser cachedPeersListForAccountId:self.accountId] ?: @[];
     NSMutableArray<NSDictionary *> *users = [NSMutableArray array];
     for (NSDictionary *p in peers) {
         if ([p[@"peerId"] longLongValue] > 0) {
@@ -267,7 +267,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
             return empty;
         }
         NSNumber *uidNum = self.selectedUsers[indexPath.row - 1];
-        NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum];
+        NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum accountId:self.activeAccountId];
         MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
         [cell configureIconSymbol:@"person.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
         NSString *name = info[@"name"];

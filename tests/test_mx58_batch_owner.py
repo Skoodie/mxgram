@@ -63,10 +63,12 @@ Test.run()
 
 class OwnerTests(unittest.TestCase):
     def test_batch_wiring(self):
-        self.assertEqual(source.count("stripTTLUpdates(data.updates, users: data.users)"), 2)
-        self.assertEqual(source.count("stripTTLUpdates(data.otherUpdates, users: data.users)"), 3)
-        self.assertIn('accountId: uid, source: "batch_self"', source)
+        self.assertEqual(source.count("stripTTLUpdates(data.updates, users: data.users, accountId: accountId)"), 2)
+        self.assertEqual(source.count("stripTTLUpdates(data.otherUpdates, users: data.users, accountId: accountId)"), 3)
+        self.assertIn("accountId: resolvedAccountId", source)
         self.assertIn('reason: "no_self_in_batch"', source)
+        self.assertIn('reason: "no_account_context"', source)
+        self.assertIn('reason: "conflicting_context"', source)
 
     def test_no_owner_guess(self):
         resolver = declaration("static func resolveConfirmedOwnerLocked(")

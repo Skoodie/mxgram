@@ -4,6 +4,9 @@
 #include <zlib.h>
 #define kChannelsReadHistory -871347913
 
+static char kMxRequestAccountContextKey;
+static id mxContextForService(id service);
+
 static atomic_int_fast64_t sMxNetReqCount = 0;
 static atomic_int_fast64_t sMxOutBlockedCount = 0;
 static atomic_int_fast64_t sMxVoiceBlockedCount = 0;
@@ -279,7 +282,8 @@ static inline BOOL mxNeedsResponsePatching(void) {
     handleOnlineStatus(self, payload);
     break;
   case kMessagesSetTypingAction:
-    handleSetTyping(self, payload);
+    // Handled in MTRequestMessageService -addRequest: where the per-account
+    // MTContext is known (Ghost Exceptions are account-scoped).
     break;
   case kMessagesReadHistory:
     // Handled in MTRequestMessageService -addRequest: where the per-account
@@ -307,18 +311,8 @@ static inline BOOL mxNeedsResponsePatching(void) {
     handleChannelsReadMessageContents(self, payload);
     break;
   case 1047706137: // auth.logOut#3e72ba19
-    {
-      int64_t uid = [TLParser confirmedActiveAccountId];
-      if (uid > 0) {
-        [TLParser clearAccountMappingForUserId:uid];
-        [TLParser invalidateConfirmedActiveAccountWithReason:@"logout"];
-      } else {
-        NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"MxLastKnownUserId"];
-        if (saved > 0) {
-          [TLParser clearAccountMappingForUserId:(int64_t)saved];
-        }
-      }
-    }
+    // Handled in MTRequestMessageService -addRequest: where the request's
+    // MTContext identifies the logging-out account (never the active account).
     break;
   default:
     break;
@@ -331,17 +325,20 @@ static inline BOOL mxNeedsResponsePatching(void) {
     id (^hooked_block)(NSData *) = ^(NSData *inputData) {
       NSData *uncompressed = mxDecompressIfGzip(inputData) ?: inputData;
       NSNumber *functionIDNumber = [NSNumber numberWithUnsignedInt:functionID];
+      id accountCtx = objc_getAssociatedObject(self, &kMxRequestAccountContextKey);
+      int64_t accountId = [TLParser accountIdForNetworkContext:accountCtx];
+      BOOL parseFailed = NO;
       NSData *parsed =
-          [TLParser handleResponse:uncompressed functionID:functionIDNumber];
+          [TLParser handleResponse:uncompressed functionID:functionIDNumber accountId:accountId parseFailed:&parseFailed];
       atomic_fetch_add(&sMxParsedRespCount, 1);
       NSData *toUse = parsed ?: uncompressed;
 
-      // Fallback raw-TL anti-revoke when TLParser could not decode or rewrite
-      // a newer-layer response (e.g. updates.getDifference / getChannelDifference).
+      // Raw-TL fallback is allowed ONLY when TLParser explicitly failed to
+      // parse the response, and only with a known account context.
       BOOL antiRev = atomic_load(&sMxAntiRevokeAny);
       BOOL antiSD = atomic_load(&sMxAntiSelfDestruct);
-      if (!parsed && (antiRev || antiSD)) {
-        NSData *cleared = neutralizePayload(toUse, antiRev, antiSD);
+      if (parseFailed && accountId > 0 && (antiRev || antiSD)) {
+        NSData *cleared = neutralizePayload(toUse, antiRev, antiSD, accountId);
         if (cleared)
           toUse = cleared;
       }
@@ -359,8 +356,13 @@ static inline BOOL mxNeedsResponsePatching(void) {
 static id mxContextForService(id service) {
   if (!service) return nil;
   Ivar ivar = class_getInstanceVariable([service class], "_context");
-  if (!ivar) return nil;
-  return object_getIvar(service, ivar);
+  if (ivar) return object_getIvar(service, ivar);
+  if ([service respondsToSelector:@selector(context)]) {
+    @try {
+      return [service performSelector:@selector(context)];
+    } @catch (NSException *e) {}
+  }
+  return nil;
 }
 
         // Manager which handles requests
@@ -373,7 +375,13 @@ static id mxContextForService(id service) {
     mxRecordFunctionID(fid);
     if (!request.functionID) request.functionID = @(fid);
     id accountCtx = mxContextForService(self);
+    if (accountCtx) {
+      objc_setAssociatedObject(request, &kMxRequestAccountContextKey, accountCtx, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     switch (fid) {
+    case kMessagesSetTypingAction:
+      handleSetTyping(request, request.payload, accountCtx);
+      break;
     case kMessagesSendMessage:
     case kMessagesSendMedia:
     case kMessagesSendMultiMedia:
@@ -397,6 +405,18 @@ static id mxContextForService(id service) {
     case kMessagesGetSponsoredMessages:
       handleGetSponsoredMessages(request, request.payload);
       break;
+    case 1047706137: { // auth.logOut#3e72ba19
+      int64_t uid = [TLParser accountIdForNetworkContext:accountCtx];
+      if (uid > 0) {
+        [TLParser clearAccountMappingForUserId:uid];
+        if (uid == [TLParser confirmedActiveAccountId]) {
+          [TLParser invalidateConfirmedActiveAccountWithReason:@"logout"];
+        }
+      } else {
+        MX_LOG_DEBUG(MxLogCatHooks, "Logout account unresolved");
+      }
+      break;
+    }
     default:
       break;
     }
@@ -544,8 +564,8 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // ============================================================
 
     static NSData *neutralizePayloadAtDepth(NSData *data, BOOL antiRevoke,
-                                            BOOL antiSelfDestruct, int depth) {
-  if (!data || data.length < 8 || depth > 4)
+                                            BOOL antiSelfDestruct, int64_t accountId, int depth) {
+  if (!data || data.length < 8 || depth > 4 || accountId <= 0)
     return nil;
 
   // Handle gzip_packed: Telegram compresses large updates to save bandwidth.
@@ -571,7 +591,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       if (gzipLen > 0 && offset + gzipLen <= data.length) {
         NSData *inner = decompressGzip(b + offset, gzipLen);
         NSData *patched = neutralizePayloadAtDepth(inner, antiRevoke,
-                                                   antiSelfDestruct, depth + 1);
+                                                   antiSelfDestruct, accountId, depth + 1);
         // Return the raw decompressed+patched TL — MtProtoKit handles it fine
         return patched ? patched : nil;
       }
@@ -623,9 +643,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
               memcpy(&origId, roBytes + i + 12 + k * 4, 4);
-              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:0];
+              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:0 accountId:accountId];
               if (!keep) continue;
-              [tlParser addDeletedId:origId peer:0];
+              [tlParser addDeletedId:origId peer:0 accountId:accountId];
               if (antiRevoke) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
@@ -638,7 +658,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 modified = YES;
                 MX_LOG_DEBUG(MxLogCatAntiDelete, "Raw deletion neutralized");
               } else if (antiSelfDestruct &&
-                         [tlParser isMessageSelfDestructing:@(origId)]) {
+                         [tlParser isMessageSelfDestructing:@(origId) accountId:accountId]) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
                   bytes = (uint8_t *)mData.mutableBytes;
@@ -680,9 +700,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
               memcpy(&origId, roBytes + i + 20 + k * 4, 4);
-              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:channelPeer];
+              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:channelPeer accountId:accountId];
               if (!keep) continue;
-              [tlParser addDeletedId:origId peer:channelPeer];
+              [tlParser addDeletedId:origId peer:channelPeer accountId:accountId];
               if (antiRevoke) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
@@ -695,7 +715,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 modified = YES;
                 MX_LOG_DEBUG(MxLogCatAntiDelete, "Raw channel deletion neutralized");
               } else if (antiSelfDestruct &&
-                         [tlParser isMessageSelfDestructing:@(origId)]) {
+                         [tlParser isMessageSelfDestructing:@(origId) accountId:accountId]) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
                   bytes = (uint8_t *)mData.mutableBytes;
@@ -723,8 +743,8 @@ static NSData *mxDecompressIfGzip(NSData *data) {
 }
 
 static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
-                                 BOOL antiSelfDestruct) {
-  return neutralizePayloadAtDepth(data, antiRevoke, antiSelfDestruct, 0);
+                                 BOOL antiSelfDestruct, int64_t accountId) {
+  return neutralizePayloadAtDepth(data, antiRevoke, antiSelfDestruct, accountId, 0);
 }
 
 // ============================================================
@@ -749,10 +769,12 @@ static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
     BOOL antiRevoke = atomic_load(&sMxAntiRevokeAny);
     BOOL antiSelfDestruct = atomic_load(&sMxAntiSelfDestruct);
     BOOL modified = NO;
+    id accountCtx = mxContextForService(self);
+    int64_t accountId = [TLParser accountIdForNetworkContext:accountCtx];
 
-    if (antiRevoke || antiSelfDestruct) {
+    if (accountId > 0 && (antiRevoke || antiSelfDestruct)) {
       NSData *modifiedData = neutralizePayload(
-          data, antiRevoke, antiSelfDestruct);
+          data, antiRevoke, antiSelfDestruct, accountId);
       if (modifiedData) {
         MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage neutralized");
         data = modifiedData;
@@ -766,7 +788,7 @@ static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
       NSData *uncompressed = mxDecompressIfGzip(data) ?: data;
 
       NSData *strippedData =
-          [NSClassFromString(@"TLParser") stripAntiSelfDestruct:uncompressed];
+          [NSClassFromString(@"TLParser") stripAntiSelfDestruct:uncompressed accountId:accountId];
       if (strippedData) {
         MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage TTL stripped");
         data = strippedData;
