@@ -98,8 +98,14 @@
   - чтение `photoPreviewsKey` вынесено из барьера в локальную константу.
 - Добавлен тест `tests/test_optimization_stage5c_postbox_cache.py`.
 - Тесты: `Ran 227 tests in 0.638s — OK (skipped=1)`.
-- Компиляция: **ожидает Codemagic**.
+- **Codemagic build:** build `6b3665aeac3255a873435387` (коммит `42d2d5f`) — `finished`, все шаги `success`, артефакт `mxgram_59_artifacts.zip` (1 201 816 B). Компиляция подтверждена.
 - Откат: `git revert <commit Stage 5c>`.
+
+## Итог итерации (Stage 0–5c)
+
+- Все запланированные на итерацию этапы выполнены и собраны в Codemagic: `86fdc3b` (Stage 0–3), `83526f0` (Stage 4), `c6c2ab5` (Stage 5a), `0c4e8df` (Stage 5b), `42d2d5f` (Stage 5c).
+- Python-тесты: `Ran 227 tests in 0.638s — OK (skipped=1)`.
+- **Остановка для проверки результатов** (по требованию). Следующие этапы: Stage 6a/6b, 7, 8, 9; Stage 10 (P0-5) и Stage 7e (бэкап) — только после согласования.
 
 ## Непроведённые проверки (накопленно)
 
@@ -113,3 +119,6 @@
 - Stage 1: отсутствие лишней пересборки ответов (Instruments), корректность TTL-маркера.
 - Stage 2: Main Thread Checker при редактировании, обновление бейджа.
 - Stage 3: TTL-медиа под нагрузкой, multi-account logout/remove.
+- Stage 4: Time Profiler прокрутки/открытия чата, бейджи/маркеры/подсветка из журнала.
+- Stage 5a/5b: отсутствие блокировки main при удалениях, kill-тест (JSON валиден), File Activity, flush при уходе в фон; миграция/чтение `MxDeletedMsgIdsByAccount`.
+- Stage 5c: превью фото после удаления (Postbox lookup), смена/удаление аккаунта (инвалидация кэша каталогов), отсутствие фризов.
