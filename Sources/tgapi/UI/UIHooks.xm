@@ -1017,6 +1017,8 @@ static void showWelcomeAlertIfNeeded() {
         [startBtn.heightAnchor constraintEqualToConstant:46]
     ]];
 
+    mxProtectMenuController(welcomeVC);
+
     [presenter presentViewController:welcomeVC animated:NO completion:^{
         [UIView animateWithDuration:0.28 animations:^{
             blurBg.alpha = 1.0;
@@ -1358,8 +1360,28 @@ NSUInteger mxBannersDismissedManually(void) { return mxDismissedCount; }
 @property(nonatomic, assign) CGRect expandedFrame;
 @property(nonatomic, assign) BOOL isDismissing;
 @property(nonatomic, copy) NSString *testOperation;
+@property(nonatomic, copy) NSString *previewToken;
+@property(nonatomic, assign) BOOL isPreview;
 - (void)mxDismissWithReason:(NSString *)reason;
 @end
+
+static __weak MxDeleteBannerView *mxPreviewBanner;
+
+void MxDismissDeleteBannerPreview(NSString *token) {
+    if (!token.length) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ MxDismissDeleteBannerPreview(token); });
+        return;
+    }
+    MxDeleteBannerView *banner = mxPreviewBanner;
+    if (!banner.isPreview || ![banner.previewToken isEqualToString:token]) return;
+    mxPreviewBanner = nil;
+    if (mxBannerWindow.banner == banner) {
+        mxBannerWindow.hidden = YES;
+        mxBannerWindow = nil;
+    }
+    [banner removeFromSuperview];
+}
 
 @implementation MxDeleteBannerView
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
@@ -1430,8 +1452,8 @@ NSUInteger mxBannersDismissedManually(void) { return mxDismissedCount; }
             mxBannerWindow = nil;
         }
         [self removeFromSuperview];
-        if ([reason isEqualToString:@"tap"] || [reason isEqualToString:@"swipe"] ||
-            [reason isEqualToString:@"close_button"] || [reason isEqualToString:@"accessibility"]) {
+        if (!self.isPreview && ([reason isEqualToString:@"tap"] || [reason isEqualToString:@"swipe"] ||
+            [reason isEqualToString:@"close_button"] || [reason isEqualToString:@"accessibility"])) {
             mxDismissedCount++;
         }
         if (self.testOperation.length && MxTestRecorderIsActive()) {
@@ -1505,7 +1527,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     }
     BOOL isDeferred = [info[@"deferred"] boolValue];
     BOOL useIsland = ([[NSUserDefaults standardUserDefaults] integerForKey:@"MxDeleteBannerStyle"] == 1);
-    NSTimeInterval duration = mxDeleteBannerDuration();
+    NSTimeInterval duration = isPreview ? 3.0 : mxDeleteBannerDuration();
     if (testOpId) {
         MxTestRecorderRecordEvent("banner_requested", "confirmed", testOpId.UTF8String, @{
             @"requested": @YES,
@@ -1513,6 +1535,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         });
     }
 
+    mxPreviewBanner = nil;
     mxBannerWindow.hidden = YES;
     mxBannerWindow = nil;
     UIView *old = [window viewWithTag:998877];
@@ -1528,6 +1551,9 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:effect];
     banner.tag = 998877;
     banner.testOperation = testOpId;
+    banner.isPreview = isPreview;
+    banner.previewToken = isPreview ? info[@"previewToken"] : nil;
+    if (isPreview) mxPreviewBanner = banner;
     banner.peerId = peerId;
     banner.username = username;
     banner.islandStyle = useIsland;
@@ -1673,7 +1699,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     mxSetOverlayHidden(banner, NO);
     [window addSubview:banner];
     if (banner.superview == window) {
-        mxShownCount++;
+        if (!isPreview) mxShownCount++;
         MX_LOG_DEBUG(MxLogCatUI, "BannerAttached");
         MX_LOG_DEBUG(MxLogCatUI, "BannerDisplayed");
         MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
@@ -1934,11 +1960,13 @@ static UIViewController *mxTopViewController(void) {
                              message:body
                       preferredStyle:UIAlertControllerStyleAlert];
         [logAlert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+        mxProtectMenuController(logAlert);
         [weakDetails presentViewController:logAlert animated:YES completion:nil];
     };
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:details];
     navigation.modalPresentationStyle = UIModalPresentationPageSheet;
     mxApplyClientThemeToViewController(navigation, presenter);
+    mxProtectMenuController(navigation);
     [presenter presentViewController:navigation animated:YES completion:nil];
 }
 
@@ -3012,6 +3040,7 @@ static char kMxEditPeerKey;
         sheet.popoverPresentationController.sourceView = top.view;
         sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
     }
+    mxProtectMenuController(sheet);
     [top presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -3797,6 +3826,7 @@ static UIImage *mxCleanChatSnapshot(UIView *root, int64_t peer) {
         UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[image] applicationActivities:nil];
         share.popoverPresentationController.sourceView = vc.view;
         share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
+        mxProtectMenuController(share);
         [vc presentViewController:share animated:YES completion:nil];
     };
     if (animator) [animator addCompletion:finish];
@@ -3815,6 +3845,7 @@ static UIImage *mxCleanChatSnapshot(UIView *root, int64_t peer) {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sheet];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     mxApplyClientThemeToViewController(nav, vc);
+    mxProtectMenuController(nav);
     [vc presentViewController:nav animated:YES completion:nil];
 }
 - (void)didTapPill:(id)sender {
@@ -4361,7 +4392,9 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
                                                            handler:^(UIAlertAction *action) {
                         %orig(controlEvents, event);
                     }]];
-                    
+
+                    mxProtectMenuController(alert);
+
                     [rootVC presentViewController:alert animated:YES completion:nil];
                     return;
                 }

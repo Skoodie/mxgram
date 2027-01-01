@@ -118,6 +118,7 @@
       handler:^(__unused UIAlertAction *item) {
     if ([weakSelf isActiveAccount]) action();
   }]];
+  mxProtectMenuController(alert);
   [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {

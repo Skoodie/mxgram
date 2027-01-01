@@ -31,9 +31,14 @@ NSString *MxBundlePath(void);
 extern "C" {
 #endif
 
+// Effective shipped UI language. Reads the explicit preference or device default; never persists a guess.
+NSString *MxEffectiveLanguageCode(void);
+
 // Brief message floating above the bottom of the key window. Safe to call from
 // any thread; it hops to main itself.
 void MxShowToast(NSString *text);
+// Removes only the demo owned by this token, never a later real notification.
+void MxDismissDeleteBannerPreview(NSString *token);
 
 // Opens a tg:// link inside *this* app.
 //

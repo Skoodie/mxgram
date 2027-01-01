@@ -85,40 +85,22 @@ NSString *MxBundlePath(void) {
   return instance;
 }
 
-// Which of the shipped languages (English or Russian) matches what the device
-// is set to.
-//
-// This only ever decides the *initial* value. Once someone picks a language in
-// the tweak it is written to MxLanguage and this is never consulted again — an
-// explicit choice outranks a guess, which is the whole point.
-//
-// It matters most for the one screen a user cannot come back to: the first-run
-// alert that explains how to open the tweak at all. Defaulting that to English
-// meant its translations were written for a screen nobody would ever see them
-// on, since MxLanguage is by definition unset the first time it appears.
-static NSString *MxLanguageMatchingDevice(void) {
+// Resolve the actual language consistently for localization and selection UI.
+// A missing preference follows the device; only an explicit choice is stored.
+NSString *MxEffectiveLanguageCode(void) {
+  NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
+  if ([saved isEqualToString:@"en"] || [saved isEqualToString:@"ru"]) return saved;
+  if (saved) return @"en";
   NSString *preferred = [NSLocale preferredLanguages].firstObject;
-  if (preferred.length == 0) return @"en";
-  NSString *tag = [preferred lowercaseString];
-  return [tag hasPrefix:@"ru"] ? @"ru" : @"en";
+  return [[preferred lowercaseString] hasPrefix:@"ru"] ? @"ru" : @"en";
 }
 
 - (void)loadDefault {
-  NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
-  NSString *lang = saved ?: MxLanguageMatchingDevice();
-  if (![lang isEqualToString:@"ru"] && ![lang isEqualToString:@"en"]) {
-    lang = @"en";
-    [[NSUserDefaults standardUserDefaults] setObject:@"en"
-                                              forKey:@"MxLanguage"];
-  }
-
+  NSString *lang = MxEffectiveLanguageCode();
   NSDictionary *dict = GetAllTranslations(lang);
   if (!dict || dict.count == 0) {
-    // Unknown language code — reset to English so next launch doesn't repeat
-    [[NSUserDefaults standardUserDefaults] setObject:@"en"
-                                              forKey:@"MxLanguage"];
     lang = @"en";
-    dict = GetAllTranslations(@"en");
+    dict = GetAllTranslations(lang);
   }
 
   self.strings = dict;

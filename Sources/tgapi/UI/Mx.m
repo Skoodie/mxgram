@@ -72,6 +72,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, copy) NSArray<NSDictionary *> *ghostExceptionsSnapshot;
 @property(nonatomic, assign) int64_t ghostExceptionsAccountId;
 @property(nonatomic, weak) UIAlertController *ghostRenameAlert;
+@property(nonatomic, copy) NSString *bannerPreviewToken;
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath;
 - (NSString *)sizeOfUglyFileFixDirectory;
 - (NSString *)downloadBoostSubtitle;
@@ -736,6 +737,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:viewer];
     nav.view.accessibilityIdentifier = @"MxJournalPhotoPreview";
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
     return;
   }
@@ -1053,6 +1055,25 @@ static uint64_t mxCheckAccountVersion;
   [self.navigationController pushViewController:page animated:YES];
 }
 
+- (void)previewBannerStyle:(NSInteger)style {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  [defaults setInteger:style forKey:@"MxDeleteBannerStyle"];
+  [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+  MxDismissDeleteBannerPreview(self.bannerPreviewToken);
+  self.bannerPreviewToken = NSUUID.UUID.UUIDString;
+  [NSNotificationCenter.defaultCenter postNotificationName:@"MxShowDeleteBanner" object:nil userInfo:@{
+    @"preview": @YES, @"previewToken": self.bannerPreviewToken,
+    @"peerName": MxTxt(@"Демо · Предпросмотр", @"Demo · Preview"),
+    @"text": MxTxt(@"Пример удалённого сообщения", @"Sample deleted message")
+  }];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+  [super viewWillDisappear:animated];
+  MxDismissDeleteBannerPreview(self.bannerPreviewToken);
+  self.bannerPreviewToken = nil;
+}
+
 - (void)showOverlayButtonsMenu {
   NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
   BOOL hideAll = [d boolForKey:kHideAllOverlays];
@@ -1104,6 +1125,7 @@ static uint64_t mxCheckAccountVersion;
     sheet.popoverPresentationController.sourceView = self.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
   }
+  mxProtectMenuController(sheet);
   [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -1121,6 +1143,7 @@ static uint64_t mxCheckAccountVersion;
     exit(0);
   }]];
   [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+  mxProtectMenuController(alert);
   [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1737,13 +1760,39 @@ static uint64_t mxCheckAccountVersion;
   }
 }
 
+- (NSArray<NSDictionary *> *)validatedAnnouncements:(id)value {
+  NSArray *records = [value isKindOfClass:NSArray.class] ? value :
+      ([value isKindOfClass:NSDictionary.class] ? @[value] : @[]);
+  NSMutableArray *valid = [NSMutableArray array];
+  for (id raw in records) {
+    if (![raw isKindOfClass:NSDictionary.class]) continue;
+    NSMutableDictionary *item = [NSMutableDictionary dictionary];
+    BOOL malformed = NO;
+    for (NSString *key in @[@"title", @"message", @"type", @"url"]) {
+      id field = raw[key];
+      if (field && field != NSNull.null && ![field isKindOfClass:NSString.class]) {
+        malformed = YES;
+        break;
+      }
+      if ([field isKindOfClass:NSString.class]) item[key] = field;
+    }
+    if (malformed) continue;
+    item[@"title"] = item[@"title"] ?: @"";
+    item[@"message"] = item[@"message"] ?: @"";
+    item[@"type"] = item[@"type"] ?: @"info";
+    if (![item[@"title"] length] && ![item[@"message"] length]) continue;
+    [valid addObject:item];
+  }
+  return [valid copy];
+}
+
 - (void)rebuildAnnouncementCards {
   // Clear old cards
   for (UIView *sub in self.announcementsContainer.subviews) {
     [sub removeFromSuperview];
   }
 
-  NSArray *announcements = self.announcementsData;
+  NSArray *announcements = [self validatedAnnouncements:self.announcementsData];
   if (!announcements || announcements.count == 0) {
     self.announcementsContainer.hidden = YES;
     [self updateHeaderHeight];
@@ -1862,13 +1911,7 @@ static uint64_t mxCheckAccountVersion;
           dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) return;
-            if ([parsed isKindOfClass:[NSArray class]]) {
-              strongSelf.announcementsData = (NSArray *)parsed;
-            } else if ([parsed isKindOfClass:[NSDictionary class]]) {
-              strongSelf.announcementsData = @[ parsed ];
-            } else {
-              strongSelf.announcementsData = @[];
-            }
+            strongSelf.announcementsData = [strongSelf validatedAnnouncements:parsed];
             sCachedAnnouncements = strongSelf.announcementsData;
             sCachedAt = [NSDate date];
             [strongSelf rebuildAnnouncementCards];
@@ -1951,6 +1994,7 @@ static uint64_t mxCheckAccountVersion;
                                style:UIAlertActionStyleCancel
                              handler:nil];
   [alert addAction:cancelAction];
+  mxProtectMenuController(alert);
   [presenter presentViewController:alert animated:YES completion:nil];
 }
 
@@ -2013,7 +2057,6 @@ static uint64_t mxCheckAccountVersion;
   if (route == MESSAGES && indexPath.section == MESSAGES && indexPath.row == 0) return YES;
   if (route == CONTENT && indexPath.section == CONTENT && indexPath.row == 0) return YES;
   if (route == MEDIA && indexPath.section == MEDIA && indexPath.row == 0) return YES;
-  if (route == TOOLS && indexPath.section == TOOLS && indexPath.row == 1) return YES;
   return NO;
 }
 
@@ -2792,6 +2835,7 @@ static uint64_t mxCheckAccountVersion;
         [self.navigationController pushViewController:vc animated:YES];
       } else {
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+        mxProtectMenuController(nav);
         [self presentViewController:nav animated:YES completion:nil];
       }
     } else if (indexPath.row == 15) {
@@ -2800,32 +2844,17 @@ static uint64_t mxCheckAccountVersion;
                                                               preferredStyle:UIAlertControllerStyleActionSheet];
       __weak typeof(self) weakSelf = self;
       [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Карточка", @"Card") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"MxDeleteBannerStyle"];
-        [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MxShowDeleteBanner"
-                                                            object:nil
-                                                          userInfo:@{
-                                                            @"preview": @YES,
-                                                            @"peerName": MxTxt(@"Демо · Предпросмотр", @"Demo · Preview"),
-                                                            @"text": MxTxt(@"Пример удалённого сообщения", @"Sample deleted message"),
-                                                          }];
+        [weakSelf previewBannerStyle:0];
       }]];
       [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Остров (внутри приложения)", @"Island (in-app)") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [[NSUserDefaults standardUserDefaults] setInteger:1 forKey:@"MxDeleteBannerStyle"];
-        [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"MxShowDeleteBanner"
-                                                            object:nil
-                                                          userInfo:@{
-                                                            @"preview": @YES,
-                                                            @"peerName": MxTxt(@"Демо · Предпросмотр", @"Demo · Preview"),
-                                                            @"text": MxTxt(@"Пример удалённого сообщения", @"Sample deleted message"),
-                                                          }];
+        [weakSelf previewBannerStyle:1];
       }]];
       [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
       if (sheet.popoverPresentationController) {
         sheet.popoverPresentationController.sourceView = self.tableView;
         sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
       }
+      mxProtectMenuController(sheet);
       [self presentViewController:sheet animated:YES completion:nil];
     } else if (indexPath.row == 16) {
       UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxTxt(@"Длительность баннера", @"Banner Duration")
@@ -2847,6 +2876,7 @@ static uint64_t mxCheckAccountVersion;
         sheet.popoverPresentationController.sourceView = self.tableView;
         sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
       }
+      mxProtectMenuController(sheet);
       [self presentViewController:sheet animated:YES completion:nil];
     }
     return;
@@ -3039,6 +3069,7 @@ static uint64_t mxCheckAccountVersion;
                                }]];
 
   self.ghostRenameAlert = alert;
+  mxProtectMenuController(alert);
   [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3138,6 +3169,8 @@ static uint64_t mxCheckAccountVersion;
       CGRectMake(CGRectGetMidX(self.tableView.bounds),
                  CGRectGetMidY(self.tableView.bounds), 1, 1);
 
+  mxProtectMenuController(sheet);
+
   [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -3168,6 +3201,7 @@ static uint64_t mxCheckAccountVersion;
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     mxApplyClientThemeToViewController(nav, self);
+    mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -3519,6 +3553,7 @@ static uint64_t mxCheckAccountVersion;
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     mxApplyClientThemeToViewController(nav, self);
+    mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -3692,6 +3727,7 @@ static uint64_t mxCheckAccountVersion;
                target:self
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -3751,6 +3787,7 @@ static uint64_t mxCheckAccountVersion;
     sheet.popoverPresentationController.sourceView = self.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
   }
+  mxProtectMenuController(sheet);
   [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -3795,6 +3832,7 @@ static uint64_t mxCheckAccountVersion;
                                  }
                                }]];
   [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+  mxProtectMenuController(alert);
   [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3810,6 +3848,7 @@ static uint64_t mxCheckAccountVersion;
                                handler:^(UIAlertAction *action) {
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  mxResetUserSettings(defaults);
+                                 [TLParser reconcileProfileTrackingSettings];
                                  [TLParser clearSavedMedia];
                                  [TLParser clearPhotoPreviews];
                                  MxProtectionReloadCache();
@@ -3839,6 +3878,7 @@ static uint64_t mxCheckAccountVersion;
   [alert addAction:[UIAlertAction actionWithTitle:MxTxt(@"Отмена", @"Cancel")
                                             style:UIAlertActionStyleCancel
                                           handler:nil]];
+  mxProtectMenuController(alert);
   [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3873,14 +3913,20 @@ static uint64_t mxCheckAccountVersion;
                                  if (![dict isKindOfClass:[NSDictionary class]]) {
                                    UIAlertController *err = [UIAlertController alertControllerWithTitle:MxTxt(@"Ошибка", @"Error") message:MxTxt(@"В буфере обмена нет корректного JSON с настройками Mx.", @"Clipboard does not contain valid Mx settings JSON.") preferredStyle:UIAlertControllerStyleAlert];
                                    [err addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+                                   mxProtectMenuController(err);
                                    [weakSelf presentViewController:err animated:YES completion:nil];
                                    return;
                                  }
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  NSUInteger rejected = 0;
                                  BOOL fakeLocBlocked = NO;
-                                 NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                  NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                  [TLParser reconcileProfileTrackingSettings];
                                   if (![defaults boolForKey:kSavePhotoPreviews]) [TLParser clearPhotoPreviews];
+                                  id mediaChoice = dict[kSaveProtectedMedia];
+                                  if ([mediaChoice isKindOfClass:NSNumber.class] &&
+                                      CFGetTypeID((__bridge CFTypeRef)mediaChoice) == CFBooleanGetTypeID() &&
+                                      ![defaults boolForKey:kSaveProtectedMedia]) [TLParser clearSavedMedia];
                                  MxProtectionReloadCache();
                                  mxSyncSettingsToSharedGroup();
                                  MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Settings imported",
@@ -3911,6 +3957,7 @@ static uint64_t mxCheckAccountVersion;
                                                         message:MxTxt(@"В импорте не было корректной пары координат, поэтому подмена геолокации осталась выключенной.", @"The imported config did not include a valid coordinate pair, so location spoofing was kept off.")
                                                  preferredStyle:UIAlertControllerStyleAlert];
                                    [locAlert addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleCancel handler:nil]];
+                                   mxProtectMenuController(locAlert);
                                    [strongSelf presentViewController:locAlert animated:YES completion:nil];
                                  } else if (rejected > 0) {
                                    MxShowToast([NSString stringWithFormat:MxTxt(@"Импортировано: %lu · пропущено: %lu", @"Imported: %lu · skipped: %lu"), (unsigned long)imported, (unsigned long)rejected]);
@@ -3922,6 +3969,7 @@ static uint64_t mxCheckAccountVersion;
   [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
   sheet.popoverPresentationController.sourceView = self.tableView;
   sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.tableView.bounds), CGRectGetMidY(self.tableView.bounds), 1, 1);
+  mxProtectMenuController(sheet);
   [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -3932,6 +3980,7 @@ static uint64_t mxCheckAccountVersion;
   if (self.navigationController) [self.navigationController pushViewController:vc animated:YES];
   else {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -4004,6 +4053,8 @@ static uint64_t mxCheckAccountVersion;
                                             style:UIAlertActionStyleCancel
                                           handler:nil]];
 
+  mxProtectMenuController(alert);
+
   [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -4044,6 +4095,7 @@ static uint64_t mxCheckAccountVersion;
         [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL")
                                                   style:UIAlertActionStyleCancel
                                                 handler:nil]];
+        mxProtectMenuController(alert);
         [self presentViewController:alert animated:YES completion:nil];
         return;
       }
@@ -4058,6 +4110,7 @@ static uint64_t mxCheckAccountVersion;
                                                                        message:TGLoc(@"GHOST_MODE_NEEDS_SUBFEATURE")
                                                                 preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleDefault handler:nil]];
+        mxProtectMenuController(alert);
         [self presentViewController:alert animated:YES completion:nil];
         return;
       }
@@ -4252,6 +4305,8 @@ static uint64_t mxCheckAccountVersion;
 
   [alert addAction:okAction];
 
+  mxProtectMenuController(alert);
+
   [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -4268,6 +4323,7 @@ static uint64_t mxCheckAccountVersion;
                action:@selector(mxDismissPresentedModal)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     mxApplyClientThemeToViewController(nav, self);
+    mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
   }
 }
@@ -4277,6 +4333,7 @@ static uint64_t mxCheckAccountVersion;
   UINavigationController *navVC =
       [[UINavigationController alloc] initWithRootViewController:ui];
   mxApplyClientThemeToViewController(navVC, self);
+  mxProtectMenuController(navVC);
   [self presentViewController:navVC animated:YES completion:nil];
 }
 
@@ -4309,6 +4366,7 @@ static uint64_t mxCheckAccountVersion;
   UINavigationController *navVC =
       [[UINavigationController alloc] initWithRootViewController:ui];
   mxApplyClientThemeToViewController(navVC, self);
+  mxProtectMenuController(navVC);
   [self presentViewController:navVC animated:YES completion:nil];
 }
 
@@ -4361,10 +4419,13 @@ static uint64_t mxCheckAccountVersion;
   [alert addAction:cancelAction];
   [alert addAction:okAction];
 
+  mxProtectMenuController(alert);
+
   [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)dealloc {
+  MxDismissDeleteBannerPreview(_bannerPreviewToken);
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 

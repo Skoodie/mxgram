@@ -15,7 +15,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    self.initialLanguageCode = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"] ?: @"en";
+    self.initialLanguageCode = MxEffectiveLanguageCode();
     self.selectedLanguageCode = self.initialLanguageCode;
 
     // Only English and Russian are shipped
@@ -153,6 +153,8 @@
 
     [alert addAction:restartAction];
     [alert addAction:cancelAction];
+
+    mxProtectMenuController(alert);
 
     [self presentViewController:alert animated:YES completion:nil];
 }

@@ -364,6 +364,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
                 [TLParser addProfileSelectedUser:userId forAccountId:acc];
             };
             UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+            mxProtectMenuController(nav);
             [self presentViewController:nav animated:YES completion:nil];
         }
         return;

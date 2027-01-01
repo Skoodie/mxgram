@@ -7,6 +7,8 @@
 typedef NS_ENUM(NSInteger, MxSettingValueType) {
     MxSettingTypeBool = 0,
     MxSettingTypeDownloadBoost,
+    MxSettingTypeBannerStyle,
+    MxSettingTypeBannerDuration,
     MxSettingTypeNonNegativeInt64,
     MxSettingTypeLatitude,
     MxSettingTypeLongitude,
@@ -53,6 +55,16 @@ static BOOL mxValidateExactInt64(id obj, int64_t minVal, int64_t maxVal, int64_t
     }
     if (val < minVal || val > maxVal) return NO;
     if (outVal) *outVal = val;
+    return YES;
+}
+
+// A zero duration means until dismissed. Positive values must match the
+// renderer's supported 1...30 second range; never import NaN/Inf or booleans.
+static BOOL mxValidateBannerDuration(id obj, double *outVal) {
+    double duration = 0.0;
+    if (!mxValidateExactDouble(obj, &duration) ||
+        (duration != 0.0 && (duration < 1.0 || duration > 30.0))) return NO;
+    if (outVal) *outVal = duration;
     return YES;
 }
 
@@ -144,6 +156,8 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             kForwardDropAuthor: @(MxSettingTypeBool),
             kDisableScreenshotNotification: @(MxSettingTypeBool),
             kDeleteBanner: @(MxSettingTypeBool),
+            @"MxDeleteBannerStyle": @(MxSettingTypeBannerStyle),
+            @"MxDeleteBannerDuration": @(MxSettingTypeBannerDuration),
             kShowDeletedPill: @(MxSettingTypeBool),
             // Resettable keys are derived from this schema as well.
             kHideAllOverlays: @(MxSettingTypeBool),
@@ -254,6 +268,16 @@ NSDictionary<NSString *, id> *mxExportSettingsDictionary(NSUserDefaults *default
             }
             break;
         }
+        case MxSettingTypeBannerStyle: {
+            int64_t style = 0;
+            if (mxValidateExactInt64(raw, 0, 1, &style)) out[key] = @(style);
+            break;
+        }
+        case MxSettingTypeBannerDuration: {
+            double duration = 0.0;
+            if (mxValidateBannerDuration(raw, &duration)) out[key] = @(duration);
+            break;
+        }
         case MxSettingTypeNonNegativeInt64: {
             int64_t amount = 0;
             if (mxValidateExactInt64(raw, 0, LLONG_MAX, &amount)) {
@@ -360,6 +384,26 @@ NSUInteger mxImportSettingsDictionary(NSDictionary *dict,
                 break;
             }
             [defaults setInteger:(NSInteger)boost forKey:key];
+            imported++;
+            break;
+        }
+        case MxSettingTypeBannerStyle: {
+            int64_t style = 0;
+            if (!mxValidateExactInt64(rawVal, 0, 1, &style)) {
+                rejected++;
+                break;
+            }
+            [defaults setInteger:(NSInteger)style forKey:key];
+            imported++;
+            break;
+        }
+        case MxSettingTypeBannerDuration: {
+            double duration = 0.0;
+            if (!mxValidateBannerDuration(rawVal, &duration)) {
+                rejected++;
+                break;
+            }
+            [defaults setDouble:duration forKey:key];
             imported++;
             break;
         }

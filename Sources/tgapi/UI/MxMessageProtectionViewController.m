@@ -268,6 +268,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:detail];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     mxApplyClientThemeToViewController(nav, controller);
+    mxProtectMenuController(nav);
     [controller presentViewController:nav animated:YES completion:nil];
 }
 
@@ -752,6 +753,7 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
                 [NSUserDefaults.standardUserDefaults setBool:YES forKey:mxProtScopeKey(self.editingPeer)];
                 [NSNotificationCenter.defaultCenter postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
             }]];
+        mxProtectMenuController(confirm);
         [self presentViewController:confirm animated:YES completion:nil];
         return;
     }
@@ -782,6 +784,7 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
             [weakPicker.navigationController pushViewController:detail animated:YES];
         };
         UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+        mxProtectMenuController(nav);
         [self presentViewController:nav animated:YES completion:nil];
     } else if (indexPath.section == 2 && indexPath.row <= (NSInteger)self.peerEntries.count) {
         NSDictionary *entry = self.peerEntries[indexPath.row - 1];

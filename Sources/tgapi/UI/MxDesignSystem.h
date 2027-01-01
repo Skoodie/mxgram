@@ -45,6 +45,10 @@ BOOL mxPresentSavedMedia(UIViewController *presenter, NSString * _Nullable fileR
 BOOL mxPresentSavedMediaForAccount(UIViewController *presenter, NSString * _Nullable fileRef, NSString * _Nullable kind, int64_t accountId);
 UIImage *mxJournalAvatar(NSString * _Nullable encoded, NSString * _Nullable name, int64_t peer);
 
+// Apply the live Mx menu capture preference to an owned modal root before presenting it.
+// The associated policy observer is released with the controller. Main-thread API.
+void mxProtectMenuController(UIViewController *controller);
+
 // Resolves Swiftgram/Telegram's active light/dark style from the presenting controller/window.
 UIUserInterfaceStyle mxResolveClientInterfaceStyle(UIViewController * _Nullable presenter);
 void mxApplyClientThemeToViewController(UIViewController *target, UIViewController * _Nullable presenter);

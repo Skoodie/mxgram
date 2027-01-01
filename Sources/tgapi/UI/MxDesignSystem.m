@@ -1,8 +1,82 @@
 #import "MxDesignSystem.h"
+#import "Headers.h"
+#import <objc/runtime.h>
 #import <ImageIO/ImageIO.h>
 #import "../Constants.h"
 #import "../Headers.h"
 #import "../Logger/Logger.h"
+
+// A presented controller owns its layer independently of its presenting menu.
+// Keep this state on that controller, without retaining the controller from its observer.
+@interface MxMenuCapturePolicy : NSObject
+@property(nonatomic, weak) UIViewController *controller;
+@property(nonatomic, weak) CALayer *protectedLayer;
+@property(nonatomic, strong) id settingsObserver;
+@property(nonatomic, assign) BOOL applied;
+@property(nonatomic, assign) BOOL refreshing;
+- (void)refresh;
+@end
+
+@implementation MxMenuCapturePolicy
+- (void)refresh {
+    if (!NSThread.isMainThread || self.refreshing) return;
+    UIViewController *controller = self.controller;
+    if (!controller) return;
+    self.refreshing = YES;
+    [controller loadViewIfNeeded];
+    CALayer *layer = controller.view.layer;
+    BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:kProtectMxMenuCapture];
+    if (layer != self.protectedLayer && self.applied) {
+        mxSetMenuCaptureProtection(self.protectedLayer, NO);
+        self.applied = NO;
+    }
+    self.protectedLayer = layer;
+    if (enabled != self.applied) {
+        if (mxSetMenuCaptureProtection(layer, enabled)) {
+            self.applied = enabled;
+        } else {
+            MX_LOG_DEBUG(MxLogCatUI, "Modal menu capture protection unavailable");
+            // A failed opt-in must not leave the preference claiming protection.
+            // The guard prevents synchronous defaults notifications re-entering this policy.
+            [NSUserDefaults.standardUserDefaults setBool:NO forKey:kProtectMxMenuCapture];
+            BOOL russian = [MxEffectiveLanguageCode() isEqualToString:@"ru"];
+            MxShowToast(russian ? @"Защита меню недоступна на этой версии iOS"
+                               : @"Menu protection is unavailable on this iOS version");
+        }
+    }
+    self.refreshing = NO;
+}
+- (void)dealloc {
+    if (_settingsObserver) [NSNotificationCenter.defaultCenter removeObserver:_settingsObserver];
+    // UIKit layers may only be restored on main; a vanished layer needs no teardown.
+    if (_applied && NSThread.isMainThread && _protectedLayer) {
+        mxSetMenuCaptureProtection(_protectedLayer, NO);
+    }
+}
+@end
+
+static const void *kMxMenuCapturePolicyKey = &kMxMenuCapturePolicyKey;
+void mxProtectMenuController(UIViewController *controller) {
+    if (!controller) return;
+    if (!NSThread.isMainThread) {
+        __weak UIViewController *weakController = controller;
+        dispatch_async(dispatch_get_main_queue(), ^{ mxProtectMenuController(weakController); });
+        return;
+    }
+    MxMenuCapturePolicy *policy = objc_getAssociatedObject(controller, kMxMenuCapturePolicyKey);
+    if (!policy) {
+        policy = [MxMenuCapturePolicy new];
+        policy.controller = controller;
+        objc_setAssociatedObject(controller, kMxMenuCapturePolicyKey, policy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak MxMenuCapturePolicy *weakPolicy = policy;
+        policy.settingsObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults
+            queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+                [weakPolicy refresh];
+            }];
+    }
+    [policy refresh];
+}
 
 // Decode only bounded thumbnails. Never fetch media or retain full-sized images.
 static NSString *mxPhotoPreviewsDir(void) {
@@ -140,6 +214,7 @@ BOOL mxPresentSavedMediaForAccount(UIViewController *presenter, NSString *fileRe
         activity.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),
                                                                        CGRectGetMidY(presenter.view.bounds), 1, 1);
     }
+    mxProtectMenuController(activity);
     [presenter presentViewController:activity animated:YES completion:nil];
     return YES;
 }
