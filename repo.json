@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.86",
-      "versionDate": "2027-01-01T15:42:00+01:00",
-      "versionDescription": "MxGram mx78 (test41, коммит 463054b) — всё из test40 (13.5.1.85) + «Кнопки вне меню» (скрыть все кнопки или отдельно: корзина, щит, # ID и глаз Ghost в профиле) + «Выключить до перезапуска» (однократный безопасный запуск без хуков Mx).",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test41/Swiftgram-13.5.1-Mx-test41.ipa",
-      "size": 95463011,
+      "version": "13.5.1.87",
+      "versionDate": "2027-01-01T17:34:00+01:00",
+      "versionDescription": "MxGram mx78 (test42, коммит fbb8edc) — всё из test41 (13.5.1.86) + центровка щита по аватару и отступ ниже всех верхних панелей («Добавить в контакты», закреп и др.), скрытие щита/корзины поверх полноэкранного видео, переход к сохранённым удалённым сообщениям из журнала.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test42/Swiftgram-13.5.1-Mx-test42.ipa",
+      "size": 95466339,
       "versions": [
+        {
+          "version": "13.5.1.87",
+          "date": "2027-01-01T17:34:00+01:00",
+          "localizedDescription": "MxGram mx78 (test42, коммит fbb8edc) — всё из test41 (13.5.1.86) + центровка щита по аватару и отступ ниже всех верхних панелей («Добавить в контакты», закреп и др.), скрытие щита/корзины поверх полноэкранного видео, переход к сохранённым удалённым сообщениям из журнала.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test42/Swiftgram-13.5.1-Mx-test42.ipa",
+          "size": 95466339
+        },
         {
           "version": "13.5.1.86",
           "date": "2027-01-01T15:42:00+01:00",
