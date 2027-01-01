@@ -3,6 +3,17 @@
 static inline NSDictionary *GetAllTranslations(NSString *code) {
     if ([code isEqualToString:@"en"]) {
         return @{
+            @"JOURNAL_DELETE_ENTRY": @"Delete entry",
+            @"JOURNAL_EXPORT_CHAT": @"Export chat journal",
+            @"JOURNAL_EXPORT_FORMAT": @"Choose a format. Only this chat’s entries in the current account.",
+            @"JOURNAL_EXPORT_TEXT": @"Text (.txt)",
+            @"JOURNAL_EXPORT_EMPTY": @"No entries to export for this chat",
+            @"JOURNAL_EXPORT_FAILED": @"Could not export journal",
+            @"JOURNAL_EXPORT_EDITED": @"Edited",
+            @"JOURNAL_EXPORT_DELETED": @"Deleted",
+            @"JOURNAL_BEFORE": @"Before",
+            @"JOURNAL_AFTER": @"After",
+            @"JOURNAL_DIFF_HINT": @"Additions are underlined, deletions are struck through. Tap to show or hide previous text.",
             @"GHOST_MODE_SECTION_HEADER": @"Ghost Mode",
             @"GHOST_MODE_TITLE": @"Ghost Mode",
             @"GHOST_MODE_SUBTITLE": @"Hide online status, typing indicators, and read receipts.",
@@ -131,6 +142,17 @@ static inline NSDictionary *GetAllTranslations(NSString *code) {
     }
     if ([code isEqualToString:@"ru"]) {
         return @{
+            @"JOURNAL_DELETE_ENTRY": @"Удалить запись",
+            @"JOURNAL_EXPORT_CHAT": @"Экспорт журнала чата",
+            @"JOURNAL_EXPORT_FORMAT": @"Выберите формат. Только записи этого чата в текущем аккаунте.",
+            @"JOURNAL_EXPORT_TEXT": @"Текст (.txt)",
+            @"JOURNAL_EXPORT_EMPTY": @"В этом чате нет записей для экспорта",
+            @"JOURNAL_EXPORT_FAILED": @"Не удалось экспортировать журнал",
+            @"JOURNAL_EXPORT_EDITED": @"Изменено",
+            @"JOURNAL_EXPORT_DELETED": @"Удалено",
+            @"JOURNAL_BEFORE": @"Было",
+            @"JOURNAL_AFTER": @"Стало",
+            @"JOURNAL_DIFF_HINT": @"Добавления подчёркнуты, удаления зачёркнуты. Нажмите, чтобы показать или скрыть прежний текст.",
             @"GHOST_MODE_SECTION_HEADER": @"Режим невидимки",
             @"GHOST_MODE_TITLE": @"Режим невидимки",
             @"GHOST_MODE_SUBTITLE": @"Скрывает онлайн, статус набора и отчёты о прочтении.",

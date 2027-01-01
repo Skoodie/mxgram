@@ -167,3 +167,16 @@
 "WELCOME_HOWTO_IME" = "Откройте Настройки и нажмите и удерживайте строку «%@».\n\nВ iMe строка «%@» не сработает — iMe открывает на ней собственное меню.";
 "WELCOME_HOWTO_TURRIT" = "Откройте Настройки и нажмите и удерживайте строку «About Turrit».";
 "WELCOME_JOIN_CHANNEL" = "Перейти в канал →";
+
+/* MX80 journal actions */
+"JOURNAL_DELETE_ENTRY" = "Удалить запись";
+"JOURNAL_EXPORT_CHAT" = "Экспорт журнала чата";
+"JOURNAL_EXPORT_FORMAT" = "Выберите формат. Только записи этого чата в текущем аккаунте.";
+"JOURNAL_EXPORT_TEXT" = "Текст (.txt)";
+"JOURNAL_EXPORT_EMPTY" = "В этом чате нет записей для экспорта";
+"JOURNAL_EXPORT_FAILED" = "Не удалось экспортировать журнал";
+"JOURNAL_EXPORT_EDITED" = "Изменено";
+"JOURNAL_EXPORT_DELETED" = "Удалено";
+"JOURNAL_BEFORE" = "Было";
+"JOURNAL_AFTER" = "Стало";
+"JOURNAL_DIFF_HINT" = "Добавления подчёркнуты, удаления зачёркнуты. Нажмите, чтобы показать или скрыть прежний текст.";

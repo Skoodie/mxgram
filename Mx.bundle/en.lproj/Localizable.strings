@@ -165,3 +165,16 @@
 "WELCOME_HOWTO_IME" = "Open Settings and long-press the \"%@\" row.\n\nIn iMe the \"%@\" row will not work — iMe opens its own menu on it.";
 "WELCOME_HOWTO_TURRIT" = "Open Settings and long-press the \"About Turrit\" row.";
 "WELCOME_JOIN_CHANNEL" = "Join Channel →";
+
+/* MX80 journal actions */
+"JOURNAL_DELETE_ENTRY" = "Delete entry";
+"JOURNAL_EXPORT_CHAT" = "Export chat journal";
+"JOURNAL_EXPORT_FORMAT" = "Choose a format. Only this chat’s entries in the current account.";
+"JOURNAL_EXPORT_TEXT" = "Text (.txt)";
+"JOURNAL_EXPORT_EMPTY" = "No entries to export for this chat";
+"JOURNAL_EXPORT_FAILED" = "Could not export journal";
+"JOURNAL_EXPORT_EDITED" = "Edited";
+"JOURNAL_EXPORT_DELETED" = "Deleted";
+"JOURNAL_BEFORE" = "Before";
+"JOURNAL_AFTER" = "After";
+"JOURNAL_DIFF_HINT" = "Additions are underlined, deletions are struck through. Tap to show or hide previous text.";

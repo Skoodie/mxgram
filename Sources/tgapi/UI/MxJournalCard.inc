@@ -15,6 +15,72 @@
 - (void)configure:(NSDictionary *)entry tab:(NSInteger)tab placeholder:(NSString *)placeholder expanded:(BOOL)expanded;
 @end
 
+// NSString ranges use UTF-16, matching NSAttributedString for emoji and Cyrillic.
+static NSArray<NSValue *> *MXJournalWordRanges(NSString *text) {
+  NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+  __block NSUInteger end = 0;
+  [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByWords
+      usingBlock:^(__unused NSString *word, NSRange range, __unused NSRange enclosing, __unused BOOL *stop) {
+    if (range.location > end) [ranges addObject:[NSValue valueWithRange:NSMakeRange(end, range.location - end)]];
+    [ranges addObject:[NSValue valueWithRange:range]];
+    end = NSMaxRange(range);
+  }];
+  if (end < text.length) [ranges addObject:[NSValue valueWithRange:NSMakeRange(end, text.length - end)]];
+  return ranges;
+}
+
+static NSArray<NSAttributedString *> *MXJournalWordDiff(NSString *before, NSString *after) {
+  before = before ?: @""; after = after ?: @"";
+  NSArray<NSValue *> *oldRanges = MXJournalWordRanges(before), *newRanges = MXJournalWordRanges(after);
+  NSMutableAttributedString *oldText = [[NSMutableAttributedString alloc] initWithString:before
+      attributes:@{NSForegroundColorAttributeName:UIColor.secondaryLabelColor}];
+  NSMutableAttributedString *newText = [[NSMutableAttributedString alloc] initWithString:after
+      attributes:@{NSForegroundColorAttributeName:UIColor.labelColor}];
+  NSMutableIndexSet *removed = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(0, oldRanges.count)];
+  NSMutableIndexSet *added = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(0, newRanges.count)];
+  NSUInteger n = oldRanges.count, m = newRanges.count;
+  // Bounded LCS preserves order and repeated words. Long texts use a linear fallback.
+  if (n && m && n <= 256 && m <= 256) {
+    NSUInteger width = m + 1;
+    uint16_t *lcs = calloc((n + 1) * width, sizeof(uint16_t));
+    if (lcs) {
+      for (NSUInteger i = n; i-- > 0;) for (NSUInteger j = m; j-- > 0;) {
+        BOOL equal = [[before substringWithRange:oldRanges[i].rangeValue] isEqualToString:[after substringWithRange:newRanges[j].rangeValue]];
+        lcs[i * width + j] = equal ? lcs[(i + 1) * width + j + 1] + 1 : MAX(lcs[(i + 1) * width + j], lcs[i * width + j + 1]);
+      }
+      NSUInteger i = 0, j = 0;
+      while (i < n && j < m) {
+        if ([[before substringWithRange:oldRanges[i].rangeValue] isEqualToString:[after substringWithRange:newRanges[j].rangeValue]]) {
+          [removed removeIndex:i++]; [added removeIndex:j++];
+        } else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) i++;
+        else j++;
+      }
+      free(lcs);
+    }
+  } else {
+    NSUInteger prefix = 0;
+    while (prefix < MIN(n, m) && [[before substringWithRange:oldRanges[prefix].rangeValue] isEqualToString:[after substringWithRange:newRanges[prefix].rangeValue]]) {
+      [removed removeIndex:prefix]; [added removeIndex:prefix]; prefix++;
+    }
+    while (n > prefix && m > prefix && [[before substringWithRange:oldRanges[n - 1].rangeValue] isEqualToString:[after substringWithRange:newRanges[m - 1].rangeValue]]) {
+      [removed removeIndex:--n]; [added removeIndex:--m];
+    }
+  }
+  UIColor *removedFill = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+    return [[UIColor.systemRedColor resolvedColorWithTraitCollection:traits] colorWithAlphaComponent:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.25 : 0.12];
+  }];
+  UIColor *addedFill = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+    return [[UIColor.systemGreenColor resolvedColorWithTraitCollection:traits] colorWithAlphaComponent:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? 0.25 : 0.14];
+  }];
+  [removed enumerateIndexesUsingBlock:^(NSUInteger index, __unused BOOL *stop) {
+    [oldText addAttributes:@{NSBackgroundColorAttributeName:removedFill, NSStrikethroughStyleAttributeName:@(NSUnderlineStyleSingle)} range:oldRanges[index].rangeValue];
+  }];
+  [added enumerateIndexesUsingBlock:^(NSUInteger index, __unused BOOL *stop) {
+    [newText addAttributes:@{NSBackgroundColorAttributeName:addedFill, NSUnderlineStyleAttributeName:@(NSUnderlineStyleSingle)} range:newRanges[index].rangeValue];
+  }];
+  return @[oldText, newText];
+}
+
 @implementation MXJournalCard
 static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color) {
   UILabel *label = [UILabel new];
@@ -135,10 +201,18 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.accessibilityHint = edits ? MxTxt(@"Нажмите, чтобы показать или скрыть прежний текст", @"Tap to show or hide previous text") : nil;
   if (self.photoPreview.image) self.accessibilityHint = MxTxt(@"Нажмите, чтобы открыть превью фото", @"Tap to open photo preview");
   self.beforeLabel.text = expanded ? MxTxt(@"Было  ▴", @"Before  ▴") : MxTxt(@"Показать прежний текст  ▾", @"Show previous text  ▾");
+  self.beforeText.attributedText = nil;
+  self.message.attributedText = nil;
   self.beforeText.text = entry[@"oldText"];
   self.nowLabel.text = MxTxt(@"Стало", @"After");
   self.message.text = !entry ? placeholder : edits ? entry[@"newText"] : entry[@"subtitle"];
   self.message.textColor = entry ? UIColor.labelColor : UIColor.secondaryLabelColor;
+  if (edits) {
+    NSArray<NSAttributedString *> *diff = MXJournalWordDiff(entry[@"oldText"], entry[@"newText"]);
+    self.beforeText.attributedText = diff[0];
+    self.message.attributedText = diff[1];
+    self.accessibilityHint = TGLoc(@"JOURNAL_DIFF_HINT");
+  }
   self.accessibilityTraits = entry ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
   self.isAccessibilityElement = entry != nil;
   self.accessibilityValue = nil;
@@ -161,6 +235,8 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.eventBadge.image = nil;
   self.photoPreview.image = nil;
   self.photoPreview.hidden = YES;
+  self.beforeText.attributedText = nil;
+  self.message.attributedText = nil;
   self.accessibilityLabel = nil;
   self.accessibilityValue = nil;
   self.accessibilityHint = nil;

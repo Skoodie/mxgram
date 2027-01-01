@@ -1632,13 +1632,15 @@ class TLParser: NSObject {
 
     private static func removeMediaFiles(forEntries entries: [[String: Any]]) {
         guard let dir = savedMediaDir else { return }
+        // Reference-aware cleanup: another retained journal row may share this file.
+        let retained = Set(_deletedLogCache.compactMap { photoPreviewFileName($0["mediaFile"]) })
         var names = [String]()
         for entry in entries {
             guard let ref = entry["mediaFile"] as? String, ref.hasPrefix("file:") else { continue }
             let name = String(ref.dropFirst(5))
             if !name.isEmpty, name.count <= 160,
                !name.contains("/"), !name.contains("\\"), !name.contains("..") {
-                names.append(name)
+                if !retained.contains(name) { names.append(name) }
             }
         }
         guard !names.isEmpty else { return }
@@ -2086,8 +2088,11 @@ class TLParser: NSObject {
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             inserted = true
         }
-        if !inserted && dupReason != "upgraded_pending" && precomputedPreview != nil {
-            deletedQueue.async(flags: .barrier) { cleanupPhotoPreviewsLocked() }
+        if !inserted && dupReason != "upgraded_pending" {
+            deletedQueue.async(flags: .barrier) {
+                if precomputedPreview != nil { cleanupPhotoPreviewsLocked() }
+                if let saved = precomputedMedia { removeMediaFiles(forEntries: [saved]) }
+            }
         }
         // Rare race: the pending ref appeared between the pre-read and the
         // barrier. Resolve it now, outside the barrier, and attach it afterwards.
@@ -2118,6 +2123,9 @@ class TLParser: NSObject {
                     }), _deletedLogCache[idx]["mediaFile"] == nil {
                         for (key, value) in saved { _deletedLogCache[idx][key] = value }
                         mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
+                    } else {
+                        // A selected row can disappear while Postbox file I/O is in flight.
+                        removeMediaFiles(forEntries: [saved])
                     }
                 }
             }
@@ -2347,6 +2355,73 @@ class TLParser: NSObject {
             mxLog(logInfo, catAntiDelete, "Account-scoped journal cleared", count: Int64(_deletedLogCache.count))
             notifyMessageJournalChanged(accountId)
         }
+    }
+
+    private static func sameJournalRecord(_ stored: [String: Any], _ selected: [String: Any]) -> Bool {
+        // Media/name enrichment may finish after a row is shown. Its identity stays stable.
+        let fields: Set<String> = ["accountId", "peer", "id", "ts", "oldText", "newText", "detail"]
+        let identity = stored.filter { fields.contains($0.key) }
+        let expected = selected.filter { fields.contains($0.key) }
+        return NSDictionary(dictionary: identity).isEqual(to: expected)
+    }
+
+    /// Foreground-only mutations capture the account generation, including A -> B -> A.
+    /// Stable snapshots distinguish repeated edits without deleting siblings.
+    @objc static func removeJournalEntry(_ entry: [String: Any], kind: String, accountId: Int64) {
+        guard accountId > 0, accountId == confirmedActiveAccountId(),
+              (entry["accountId"] as? NSNumber)?.int64Value == accountId,
+              ((entry["id"] as? NSNumber)?.int64Value ?? 0) != 0,
+              ((entry["ts"] as? NSNumber)?.doubleValue ?? 0) > 0 else { return }
+        let version = accountStateVersion()
+        if kind == "profile" {
+            profileLogQueue.async {
+                guard accountId == confirmedActiveAccountId(), version == accountStateVersion() else { return }
+                ensureProfileCacheLocked()
+                guard let index = _profileChangesCache.firstIndex(where: { sameJournalRecord($0, entry) }) else { return }
+                _profileChangesCache.remove(at: index)
+                UserDefaults.standard.set(_profileChangesCache, forKey: kProfileChangesKey)
+                notifyMessageJournalChanged(accountId)
+            }
+            return
+        }
+        guard kind == "deleted" || kind == "edited" else { return }
+        deletedQueue.async(flags: .barrier) {
+            guard accountId == confirmedActiveAccountId(), version == accountStateVersion() else { return }
+            if kind == "deleted" {
+                guard let index = _deletedLogCache.firstIndex(where: { sameJournalRecord($0, entry) }) else { return }
+                let removed = _deletedLogCache.remove(at: index)
+                removeMediaFiles(forEntries: [removed])
+                cleanupPhotoPreviewsLocked()
+                mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
+            } else {
+                guard let index = _editedLogCache.firstIndex(where: { sameJournalRecord($0, entry) }) else { return }
+                _editedLogCache.remove(at: index)
+                mxScheduleJSONSave(_editedLogCache, name: "edited_log.json")
+            }
+            notifyMessageJournalChanged(accountId)
+        }
+    }
+
+    /// A local export is deliberately separate from settings backup. Never export local file refs.
+    @objc static func messageJournalEntries(forPeer peer: Int64, accountId: Int64) -> [[String: Any]] {
+        guard peer != 0, accountId > 0, accountId == confirmedActiveAccountId() else { return [] }
+        let version = accountStateVersion()
+        let cutoff = messageJournalCutoff(for: accountId)
+        let result: [[String: Any]] = deletedQueue.sync {
+            var output = [[String: Any]]()
+            let fields = ["accountId", "peer", "id", "ts", "peerName", "authorName", "text", "oldText", "newText"]
+            for (kind, records) in [("deleted", _deletedLogCache), ("edited", _editedLogCache)] {
+                for entry in records where scopedJournalRecord(entry, accountId: accountId, peer: peer) {
+                    if let cutoff = cutoff, journalRecordExpired(entry, cutoff: cutoff) { continue }
+                    var safe: [String: Any] = ["event": kind]
+                    for key in fields { safe[key] = entry[key] }
+                    output.append(safe)
+                }
+            }
+            return output.sorted { (($0["ts"] as? NSNumber)?.doubleValue ?? 0) < (($1["ts"] as? NSNumber)?.doubleValue ?? 0) }
+        }
+        guard accountId == confirmedActiveAccountId(), version == accountStateVersion() else { return [] }
+        return result
     }
 
     private static let journalRetentionKey = "MxMessageJournalRetentionDays"

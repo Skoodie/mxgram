@@ -43,6 +43,7 @@ static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 static NSString *const kMxTweakVersion = @"1.2.0";
 
 @class MXMenuSource;
+@class MxSearchableLogViewController;
 @class MxCompatibilityViewController;
 @interface Mx () <UISearchBarDelegate>
 + (NSDictionary<NSString *, NSNumber *> *)compatibilityCountersWithStats:(NSDictionary *)stats;
@@ -91,6 +92,7 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (void)markPendingChanges;
 - (BOOL)anyGhostSubFeatureEnabled;
 - (void)presentApplyFrom:(UIViewController *)presenter;
+- (MxSearchableLogViewController *)makeUnifiedMessageLogWithInitialTab:(NSInteger)initialTab;
 @end
 
 @interface MxSearchableLogViewController : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
@@ -122,8 +124,17 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *journalSections;
 @property(nonatomic, copy) NSArray<NSString *> *journalSectionTitles;
 @property(nonatomic, copy) NSDictionary *expandedEdit;
+@property(nonatomic, strong) NSURL *journalExportDirectory;
+@property(nonatomic, weak) UIViewController *journalExportPresentation;
 - (void)layoutJournalHeader;
 - (void)applyLogFilter;
+- (BOOL)canUseJournalMenuForAccount:(int64_t)account;
+- (BOOL)canMutateJournalEntry:(NSDictionary *)entry account:(int64_t)account version:(uint64_t)version;
+- (void)removeJournalEntry:(NSDictionary *)entry account:(int64_t)account version:(uint64_t)version;
+- (void)chooseJournalExportForPeer:(int64_t)peer account:(int64_t)account;
+- (void)exportJournalPeer:(int64_t)peer account:(int64_t)account version:(uint64_t)version format:(NSString *)format;
+- (void)clearJournalExport;
+- (void)closeJournalPresentation;
 @end
 
 static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
@@ -259,6 +270,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
 }
 
 - (void)dealloc {
+  if (_journalExportDirectory) [NSFileManager.defaultManager removeItemAtURL:_journalExportDirectory error:nil];
   [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -290,6 +302,9 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     }
     self.lastAccountStateVersion = ver;
   }
+  [self.journalExportPresentation dismissViewControllerAnimated:NO completion:nil];
+  self.journalExportPresentation = nil;
+  [self clearJournalExport];
   self.allItems = @[];
   self.deletedItems = @[];
   self.editedItems = @[];
@@ -466,6 +481,12 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
         style:UIBarButtonItemStylePlain target:self action:@selector(openJournalStorage)];
     storage.accessibilityLabel = MxTxt(@"Хранение журнала", @"Journal storage");
     [items addObject:storage];
+    if ([self hasJournalPeerFilter] && !isProfiles) {
+      UIBarButtonItem *export = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAction
+          target:self action:@selector(exportFilteredJournal)];
+      export.accessibilityLabel = TGLoc(@"JOURNAL_EXPORT_CHAT");
+      [items addObject:export];
+    }
   }
   if (src.count > 0 && ![self hasJournalPeerFilter] && (self.clearTabHandler || self.clearHandler)) {
     UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
@@ -477,6 +498,8 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   self.navigationItem.rightBarButtonItems = items;
   [self applyLogFilter];
 }
+
+#include "MxJournalActions.inc"
 
 - (void)openJournalStorage {
   if (!self.unifiedMode || self.scopedAccountId <= 0 ||
@@ -764,6 +787,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   NSURL *chatURL = MxLogChatURLForEntry(entry);
   NSURL *profileURL = MxLogProfileURLForEntry(entry);
   int64_t peer = [entry[@"peer"] longLongValue];
+  uint64_t contextVersion = [TLParser accountStateVersion];
   __weak typeof(self) weakSelf = self;
 
   return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
@@ -835,6 +859,21 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
           [owner syncActiveSourceItems];
           [owner.tableView setContentOffset:CGPointMake(0, -owner.tableView.adjustedContentInset.top) animated:NO];
         }]];
+      }
+      if (peer != 0 && weakSelf.unifiedMode && ![entry[@"journalKind"] isEqualToString:@"profile"]) {
+        [actions addObject:[UIAction actionWithTitle:TGLoc(@"JOURNAL_EXPORT_CHAT")
+            image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__unused UIAction *action) {
+          if (contextVersion == [TLParser accountStateVersion]) [weakSelf chooseJournalExportForPeer:peer account:account];
+        }]];
+      }
+      uint64_t version = contextVersion;
+      if ([weakSelf canMutateJournalEntry:entry account:account version:version]) {
+        UIAction *remove = [UIAction actionWithTitle:TGLoc(@"JOURNAL_DELETE_ENTRY")
+            image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *action) {
+          [weakSelf removeJournalEntry:entry account:account version:version];
+        }];
+        remove.attributes = UIMenuElementAttributesDestructive;
+        [actions addObject:remove];
       }
       BOOL profilesTab = self.unifiedMode && self.sourceControl.selectedSegmentIndex == 2;
       if (peer != 0 && !profilesTab) {
@@ -3566,7 +3605,7 @@ static uint64_t mxCheckAccountVersion;
   }
 }
 
-- (void)showUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
+- (MxSearchableLogViewController *)makeUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
   static NSDateFormatter *df = nil;
   static NSDateFormatter *clock = nil;
   static dispatch_once_t dfOnce;
@@ -3607,6 +3646,9 @@ static uint64_t mxCheckAccountVersion;
       NSString *title = [NSString stringWithFormat:@"%@ %@ · %@", badge, displayName, timeStr];
       NSString *savedMediaFile = [NSUserDefaults.standardUserDefaults boolForKey:kSaveProtectedMedia] ? (entry[@"mediaFile"] ?: @"") : @"";
       [deletedMapped addObject:@{
+        @"journalRecord": entry,
+        @"journalKind": @"deleted",
+        @"accountId": @(accId),
         @"title": title,
         @"peerName": pName,
         @"displayName": displayName,
@@ -3645,6 +3687,9 @@ static uint64_t mxCheckAccountVersion;
       NSString *newT = entry[@"newText"] ?: @"";
       NSString *sub = [NSString stringWithFormat:@"%@ → %@", oldT, newT];
       [editedMapped addObject:@{
+        @"journalRecord": entry,
+        @"journalKind": @"edited",
+        @"accountId": @(accId),
         @"title": title,
         @"peerName": pName,
         @"displayName": displayName,
@@ -3671,6 +3716,9 @@ static uint64_t mxCheckAccountVersion;
       NSString *pName = entry[@"name"] ?: @"?";
       NSString *title = [NSString stringWithFormat:@"%@ · %@", pName, timeStr];
       [profileMapped addObject:@{
+        @"journalRecord": entry,
+        @"journalKind": @"profile",
+        @"accountId": @(accId),
         @"title": title,
         @"peerName": pName,
         @"timeStr": [clock stringFromDate:dt],
@@ -3726,14 +3774,19 @@ static uint64_t mxCheckAccountVersion;
     }
   };
 
+  return vc;
+}
+
+- (void)showUnifiedMessageLogWithInitialTab:(NSInteger)initialTab {
+  MxSearchableLogViewController *vc = [self makeUnifiedMessageLogWithInitialTab:initialTab];
   if (self.navigationController) {
     [self.navigationController pushViewController:vc animated:YES];
   } else {
     vc.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:MxTxt(@"Закрыть", @"Close")
                 style:UIBarButtonItemStyleDone
-               target:self
-               action:@selector(mxDismissPresentedModal)];
+               target:vc
+               action:@selector(closeJournalPresentation)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
     mxProtectMenuController(nav);
     [self presentViewController:nav animated:YES completion:nil];
@@ -4438,3 +4491,42 @@ static uint64_t mxCheckAccountVersion;
 }
 
 @end
+
+// Banner navigation is owned by the confirmed foreground account. No tg:// account fallback.
+void MxPresentJournalForChat(int64_t accountId, int64_t peerId, NSString *peerTitle) {
+  if (!NSThread.isMainThread) {
+    uint64_t version = [TLParser accountStateVersion];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (version == [TLParser accountStateVersion]) MxPresentJournalForChat(accountId, peerId, peerTitle);
+    });
+    return;
+  }
+  if (accountId <= 0 || peerId == 0 || accountId != [TLParser confirmedActiveAccountId]) return;
+  uint64_t version = [TLParser accountStateVersion];
+  UIWindow *window = nil;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if (scene.activationState != UISceneActivationStateForegroundActive || ![scene isKindOfClass:UIWindowScene.class]) continue;
+    for (UIWindow *candidate in ((UIWindowScene *)scene).windows) if (candidate.isKeyWindow) { window = candidate; break; }
+    if (window) break;
+  }
+  UIViewController *presenter = window.rootViewController;
+  while (presenter) {
+    UIViewController *next = presenter.presentedViewController;
+    if (!next && [presenter isKindOfClass:UINavigationController.class]) next = ((UINavigationController *)presenter).visibleViewController;
+    if (!next && [presenter isKindOfClass:UITabBarController.class]) next = ((UITabBarController *)presenter).selectedViewController;
+    if (!next || next == presenter) break;
+    presenter = next;
+  }
+  if (!presenter.view.window || presenter.isBeingDismissed || [presenter isKindOfClass:UIAlertController.class]) return;
+  Mx *builder = [Mx new];
+  MxSearchableLogViewController *journal = [builder makeUnifiedMessageLogWithInitialTab:0];
+  journal.journalPeer = peerId;
+  journal.journalPeerTitle = peerTitle;
+  journal.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+      target:journal action:@selector(closeJournalPresentation)];
+  UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:journal];
+  mxApplyClientThemeToViewController(nav, presenter);
+  if (accountId != [TLParser confirmedActiveAccountId] || version != [TLParser accountStateVersion]) return;
+  mxProtectMenuController(nav);
+  [presenter presentViewController:nav animated:YES completion:nil];
+}
