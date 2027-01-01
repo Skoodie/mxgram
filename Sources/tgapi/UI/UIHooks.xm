@@ -3868,7 +3868,6 @@ static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t pe
     if (!shield) {
         shield = [UIButton buttonWithType:UIButtonTypeSystem];
         shield.tag = kMxChatProtectionTag;
-        shield.layer.zPosition = 900;
         shield.layer.cornerRadius = 16;
         shield.backgroundColor = UIColor.secondarySystemBackgroundColor;
         helper = [MxChatDeletedPillHelper new];
@@ -3879,6 +3878,8 @@ static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t pe
         objc_setAssociatedObject(shield, @selector(didTapShield:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxSetOverlayHidden(shield, NO);
         [vc.view addSubview:shield];
+    } else {
+        mxSetOverlayHidden(shield, NO);
     }
     if (refresh || helper.peerId != peer) {
         helper.peerId = peer;
@@ -4105,7 +4106,6 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         pill.layer.masksToBounds = YES;
         pill.layer.borderWidth = 0.5;
         pill.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
-        pill.layer.zPosition = 900;
         pill.isAccessibilityElement = YES;
         pill.accessibilityTraits = UIAccessibilityTraitButton;
 
@@ -4128,6 +4128,8 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         objc_setAssociatedObject(pill, @selector(didTapPill:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         mxSetOverlayHidden(pill, NO);
         [vc.view addSubview:pill];
+    } else {
+        mxSetOverlayHidden(pill, NO);
     }
 
     helper.hostVC = vc;
@@ -4138,10 +4140,14 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     objc_setAssociatedObject(vc, &kMxPillCacheKey, @[@(activeAcc), @(peerId), @(enabled), @(showPill), @(items.count)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     mxUpdateChatDeletedCard(vc, helper, activeAcc, peerId, items);
+    UIView *card = [vc.view viewWithTag:kMxChatDeletedCardTag];
+    if (card) mxSetOverlayHidden(card, NO);
     mxLayoutChatControls(vc.view);
-    [vc.view bringSubviewToFront:pill];
-    UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
-    if (shield) [vc.view bringSubviewToFront:shield];
+    if (!vc.presentedViewController) {
+        [vc.view bringSubviewToFront:pill];
+        UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
+        if (shield) [vc.view bringSubviewToFront:shield];
+    }
 }
 
 @interface UIViewController (MxChatObserversPrivate)
@@ -4240,6 +4246,15 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     @try { [self mxRemoveChatObservers]; } @catch (NSException *e) {}
+    UIView *v = self.isViewLoaded ? self.view : nil;
+    if (v) {
+        UIView *shield = [v viewWithTag:kMxChatProtectionTag];
+        UIView *pill = [v viewWithTag:kMxChatDeletedPillTag];
+        UIView *card = [v viewWithTag:kMxChatDeletedCardTag];
+        if (shield) mxSetOverlayHidden(shield, YES);
+        if (pill) mxSetOverlayHidden(pill, YES);
+        if (card) mxSetOverlayHidden(card, YES);
+    }
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
