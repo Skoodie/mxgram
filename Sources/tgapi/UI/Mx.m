@@ -773,10 +773,13 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
         BOOL keptDeleted = deleted && account == [TLParser confirmedActiveAccountId] &&
                            [TLParser shouldKeepDeletedId:messageId peer:peer];
         BOOL canOpenPost = (!deleted || keptDeleted) && peer < -1000000000000LL;
-        BOOL canOpenKeptChat = keptDeleted && !canOpenPost && peer != 0;
-        NSString *title = (visible || canOpenPost || canOpenKeptChat)
+        // Swiftgram 25c6e3b6 has no exact openmessage/message_id route.
+        // Keep privatepost and highlighting of an already visible message.
+        NSString *title = (visible || canOpenPost)
                               ? MxTxt(@"Перейти к сообщению", @"Go to message")
-                              : MxTxt(@"Сообщение не видно в чате", @"Message not visible in chat");
+                              : (peer >= -1000000000000LL
+                                  ? MxTxt(@"Точный переход недоступен для этого чата", @"Exact jump unavailable for this chat")
+                                  : MxTxt(@"Сообщение не видно в чате", @"Message not visible in chat"));
         UIAction *jump = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"arrow.up.right.square"]
             identifier:nil handler:^(__unused UIAction *action) {
           if (![weakSelf canUseJournalMenuForAccount:account]) return;
@@ -791,17 +794,9 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
                 MxHighlightJournalMessage(account, peer, messageId, YES);
               });
             }
-          } else if (canOpenKeptChat) {
-            NSURL *url = peer > 0
-                ? [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?user_id=%lld&message_id=%d", peer, messageId]]
-                : [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?chat_id=%lld&message_id=%d", -peer, messageId]];
-            [weakSelf openJournalURL:url];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-              MxHighlightJournalMessage(account, peer, messageId, YES);
-            });
           }
         }];
-        if (!visible && !canOpenPost && !canOpenKeptChat) jump.attributes = UIMenuElementAttributesDisabled;
+        if (!visible && !canOpenPost) jump.attributes = UIMenuElementAttributesDisabled;
         [actions addObject:jump];
       }
       if (chatURL) {
@@ -1106,8 +1101,8 @@ static uint64_t mxCheckAccountVersion;
 
 - (void)showSafeModePrompt {
   UIAlertController *alert = [UIAlertController
-      alertControllerWithTitle:MxTxt(@"Выключить Mx до перезапуска?", @"Disable Mx Until Restart?")
-                       message:MxTxt(@"Приложение закроется. Следующий запуск откроет чистый Swiftgram без хуков Mx. Настройки и журналы сохранятся — при следующем перезапуске Mx вернётся сам.", @"The app will close. The next launch opens clean Swiftgram without Mx hooks. Settings and logs stay safe and Mx returns automatically on the launch after that.")
+      alertControllerWithTitle:MxTxt(@"Безопасный режим на один запуск?", @"Safe Mode for One Launch?")
+                       message:MxTxt(@"Приложение закроется. При следующем запуске основные хуки Mx и FilePickerFix будут отключены. Системный слой совместимости sideload (App Group) останется включённым. Режим не отключает отдельный процесс уведомлений (NSE). Настройки и журналы сохранятся; ещё один перезапуск вернёт Mx.", @"The app will close. The next launch skips the main Mx hooks and FilePickerFix. The system sideload compatibility layer (App Group) stays enabled. This mode does not disable the separate notification process (NSE). Settings and logs are kept; another restart restores Mx.")
                 preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:MxTxt(@"Выключить и закрыть", @"Disable & Close")
                                             style:UIAlertActionStyleDestructive

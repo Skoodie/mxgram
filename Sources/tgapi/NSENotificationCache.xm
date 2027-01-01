@@ -17,6 +17,11 @@
 //   - accountId > 0, peerKey != 0, and msgId > 0 are ALL explicitly present
 //     (never associates unknown-account messages with an arbitrary active account)
 //
+// Closed-app retention limitation: upstream processes MESSAGE_DELETED and can
+// delete from Postbox before our content-handler wrapper runs. Keeping those
+// messages in chat requires a Swiftgram patch before its deletion transaction;
+// this cache hook alone cannot provide that guarantee.
+//
 // Lifecycle & delivery guarantee:
 //   - Persistence runs on mxNSECacheQueue() BEFORE calling origHandler so iOS
 //     does not terminate the extension mid-write.
@@ -679,7 +684,8 @@ static BOOL mxNSEHandleDeletion(NSUserDefaults *shared, UNNotificationContent *c
     }
     if (!explicitDelete) return NO;
     mxNSERecordDiagEx(MxLogLevelDebug, "Deletion marker detected", "explicit_type", -1, 1, corrId);
-    if (![shared boolForKey:@"MxAntiRevoke"]) return YES;
+    if (![shared boolForKey:@"MxAntiRevoke"] &&
+        ![shared boolForKey:@"MxAntiAutoDelete"]) return YES;
     int64_t account = 0, peer = 0;
     int32_t ignored = 0;
     NSString *key = nil, *ns = nil;

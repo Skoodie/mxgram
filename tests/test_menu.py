@@ -58,7 +58,7 @@ class MenuTests(unittest.TestCase):
         self.assertIn("!view.window", jump)
         self.assertIn("BOOL keptDeleted = deleted && account == [TLParser confirmedActiveAccountId]", source)
         self.assertIn("BOOL canOpenPost = (!deleted || keptDeleted) && peer < -1000000000000LL;", source)
-        self.assertIn("if (!visible && !canOpenPost && !canOpenKeptChat) jump.attributes = UIMenuElementAttributesDisabled", source)
+        self.assertIn("if (!visible && !canOpenPost) jump.attributes = UIMenuElementAttributesDisabled", source)
         self.assertIn("MxHighlightJournalMessage(account, peer, messageId, YES)", hooks)
         self.assertIn("sheet.accountId = [TLParser confirmedActiveAccountId]", hooks)
 

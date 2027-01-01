@@ -144,8 +144,11 @@ static void initFileHooks() {
 	if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
 		return;
 	}
-	// Install hooks unconditionally; each hook checks shouldFixFilePicker() at call
-	// time so enabling the toggle later works without restarting Swiftgram.
+	if (mxIsSafeModeThisLaunch()) {
+		return;
+	}
+	// Outside safe mode, install regardless of the toggle. Each hook checks
+	// shouldFixFilePicker() so enabling it later works without restarting.
 
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		int numClasses = objc_getClassList(NULL, 0);

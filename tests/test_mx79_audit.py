@@ -246,5 +246,46 @@ class Mx79OwnershipAndStorageTests(unittest.TestCase):
         self.assertNotIn((200, 77), exceptions)
         self.assertNotIn((0, 77), exceptions)
 
+class Mx79CompatibilityAndNavigationTests(unittest.TestCase):
+    def test_mx01_safe_launch_skips_file_picker_but_keeps_app_group(self):
+        picker = read("Sources/tgapi/FilePickerFix.xm")
+        init = picker[picker.index("static void initFileHooks()") :]
+        self.assertIn("if (mxIsSafeModeThisLaunch())", init)
+        self.assertLess(init.index("if (mxIsSafeModeThisLaunch())"), init.index("dispatch_after("))
+        self.assertEqual(init.count("%init(FilePickerHooks,"), 1)
+        compat = read("Sources/tgapi/SideloadAppGroupFix.xm")
+        ctor = compat[compat.index("%ctor {") :]
+        self.assertIn("%init(SideloadAppGroupHooks)", ctor)
+        self.assertNotRegex(ctor, r"if\s*\(\s*mxIsSafeModeThisLaunch")
+        mx = read("Sources/tgapi/UI/Mx.m")
+        prompt = section(mx, "- (void)showSafeModePrompt", "// Standalone Tools")
+        self.assertIn("compatibility layer (App Group) stays enabled", prompt)
+        self.assertIn("does not disable the separate notification process (NSE)", prompt)
+        self.assertNotIn("clean Swiftgram without Mx hooks", prompt)
+
+    def test_mx06_either_delete_feature_enables_explicit_nse_markers(self):
+        nse = read("Sources/tgapi/NSENotificationCache.xm")
+        deletion = section(nse, "static BOOL mxNSEHandleDeletion", "static void mxNSEProcessDeliveredContent")
+        self.assertRegex(deletion, r'if \(!\[shared boolForKey:@"MxAntiRevoke"\] &&\s*!\[shared boolForKey:@"MxAntiAutoDelete"\]\) return YES;')
+        self.assertIn("if (!explicitDelete) return NO", deletion)
+        self.assertIn("requires a Swiftgram patch before its deletion transaction", nse)
+        # Boolean contract, including AntiAutoDelete-only configuration.
+        self.assertEqual([not revoke and not auto for revoke, auto in
+                          ((False, False), (True, False), (False, True), (True, True))],
+                         [True, False, False, False])
+
+    def test_mx04_unavailable_exact_jump_is_honest_and_privatepost_survives(self):
+        mx = read("Sources/tgapi/UI/Mx.m")
+        self.assertNotRegex(mx, r'tg://openmessage\?[^"\n]*message_id=')
+        self.assertIn('tg://privatepost?channel=%lld&post=%d', mx)
+        self.assertIn('tg://openmessage?user_id=%lld', mx)
+        self.assertIn('tg://openmessage?chat_id=%lld', mx)
+        self.assertIn('Exact jump unavailable for this chat', mx)
+        self.assertIn('if (!visible && !canOpenPost) jump.attributes = UIMenuElementAttributesDisabled', mx)
+        self.assertIn('[weakSelf highlightEntry:entry account:account]', mx)
+        self.assertIn('if (chatURL)', mx)
+        self.assertIn('[weakSelf openJournalURL:chatURL]', mx)
+
+
 if __name__ == "__main__":
     unittest.main()

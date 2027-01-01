@@ -226,6 +226,8 @@ static void mxWriteDiagToURL(NSString *line, NSURL *fileURL, BOOL isEx) {
 %end // SideloadAppGroupHooks
 
 %ctor {
+    // Required sideload/Feather compatibility, including safe-mode launches.
+    // Do not gate App Group redirection on mxIsSafeModeThisLaunch().
     BOOL isEx = [NSBundle.mainBundle.bundlePath hasSuffix:@".appex"];
     NSString *entGroup = mxEntitledAppGroup();
     if (entGroup.length > 0) {

@@ -95,8 +95,9 @@ class StaticTraceWiring(unittest.TestCase):
         self.assertNotIn('@"text"', probe)
         self.assertNotIn("payloadJson", probe)
         self.assertIn("mxNSEProbeValueType", nse)
-        # Behavior of deletion handling must remain unchanged.
-        self.assertIn("if (![shared boolForKey:@\"MxAntiRevoke\"]) return YES;", nse)
+        # Both deletion features share the explicit-marker gate (MX-06).
+        self.assertIn('if (![shared boolForKey:@"MxAntiRevoke"] &&', nse)
+        self.assertIn('![shared boolForKey:@"MxAntiAutoDelete"]) return YES;', nse)
         self.assertIn("mxNSESha256Prefix16", nse)
 
     def test_parser_trace_points_and_order(self):

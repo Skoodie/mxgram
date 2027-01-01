@@ -901,6 +901,8 @@ static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
 
 %end // MainAppHooks
 
+// Main-app feature hooks share this one-launch latch. Sideload App Group
+// compatibility stays enabled; the separate NSE process is outside this latch.
 BOOL mxIsSafeModeThisLaunch(void) {
   static BOOL sSafe = NO;
   static dispatch_once_t once;
