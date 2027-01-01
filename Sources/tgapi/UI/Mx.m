@@ -1118,6 +1118,8 @@ static uint64_t mxCheckAccountVersion;
   BOOL hideAll = [d boolForKey:kHideAllOverlays];
   BOOL showPill = [d objectForKey:kShowDeletedPill] == nil ? YES : [d boolForKey:kShowDeletedPill];
   BOOL hideShield = [d boolForKey:kHideChatShieldButton];
+  BOOL compact = [d boolForKey:kChatButtonsCompact];
+  BOOL onLeft = [d boolForKey:kChatButtonsOnLeft];
   BOOL hideId = [d boolForKey:kHideProfileIdBadge];
   BOOL hideGhost = [d boolForKey:kHideProfileGhostButton];
 
@@ -1148,6 +1150,16 @@ static uint64_t mxCheckAccountVersion;
                                             style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *a) {
     toggleAndReopen(^{ [d setBool:!hideShield forKey:kHideChatShieldButton]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@: %@", TGLoc(@"CHAT_BUTTON_SIZE"),
+                                                   TGLoc(compact ? @"CHAT_BUTTON_COMPACT" : @"CHAT_BUTTON_NORMAL")]
+                                            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!compact forKey:kChatButtonsCompact]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@: %@", TGLoc(@"CHAT_BUTTON_POSITION"),
+                                                   TGLoc(onLeft ? @"CHAT_BUTTON_LEFT" : @"CHAT_BUTTON_RIGHT")]
+                                            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!onLeft forKey:kChatButtonsOnLeft]; });
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideId ? @"✓" : @"○", MxTxt(@"Скрыть кнопку # в профиле", @"Hide # badge in profile")]
                                             style:UIAlertActionStyleDefault

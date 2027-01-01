@@ -1914,6 +1914,9 @@ static UIViewController *mxTopViewController(void) {
 }
 
 - (void)handleTap:(UIButton *)sender {
+    uint64_t accountVersion = [TLParser accountStateVersion];
+    int64_t accountId = [TLParser confirmedActiveAccountId];
+    if (accountId <= 0) return;
     MxHapticLight();
     NSNumber *peerId = objc_getAssociatedObject(sender, kMxGhostPeerIdKey);
     if (!peerId || peerId.longLongValue == 0) return;
@@ -1965,27 +1968,32 @@ static UIViewController *mxTopViewController(void) {
     NSString *regEst = summary[@"regEstimate"];
 
     NSMutableArray<NSArray *> *rows = [NSMutableArray arrayWithObject:
-        @[@"number", UIColor.systemBlueColor, @"ID", idStr]];
+        @[@"number", UIColor.systemBlueColor, @"ID", idStr, idStr, @"PROFILE_ID_COPIED"]];
     if (username.length) {
         NSString *handle = [username hasPrefix:@"@"] ? username : [@"@" stringByAppendingString:username];
-        [rows addObject:@[@"at", UIColor.systemTealColor, MxHookTxt(@"Имя пользователя", @"Username"), handle]];
+        [rows addObject:@[@"at", UIColor.systemTealColor, MxHookTxt(@"Имя пользователя", @"Username"), handle, handle, @"PROFILE_USERNAME_COPIED"]];
     }
     if (peerId.longLongValue > 0) {
         [rows addObject:@[@"calendar", UIColor.systemIndigoColor,
             MxHookTxt(@"Примерная регистрация", @"Estimated registration"),
-            regEst.length ? regEst : MxHookTxt(@"Нет данных", @"Unknown")]];
+            regEst.length ? regEst : MxHookTxt(@"Нет данных", @"Unknown"),
+            regEst ?: @"", @"PROFILE_DATE_COPIED"]];
         [rows addObject:@[@"server.rack", UIColor.systemOrangeColor, MxHookTxt(@"Дата-центр", @"Data center"),
             dcRegion.length ? dcRegion : MxHookTxt(@"Не определён", @"Unknown")]];
     }
 
     UIViewController *presenter = mxTopViewController();
     if (!presenter) return;
+    if ([TLParser confirmedActiveAccountId] != accountId || [TLParser accountStateVersion] != accountVersion) return;
     MXPeerDetailsController *details = [[MXPeerDetailsController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     details.title = name.length ? name : MxHookTxt(@"Профиль", @"Profile");
     details.details = rows;
     details.peerIdText = idStr;
+    details.accountId = accountId;
+    details.accountVersion = accountVersion;
     __weak MXPeerDetailsController *weakDetails = details;
     details.showChanges = ^{
+        if ([TLParser confirmedActiveAccountId] != accountId || [TLParser accountStateVersion] != accountVersion) return;
         NSArray<NSDictionary *> *changes = [TLParser profileChangesForPeerId:peerId];
         NSMutableString *body = [NSMutableString string];
         if (changes.count == 0) {
@@ -3210,6 +3218,26 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 
 static const NSInteger kMxChatDeletedPillTag = 998811;
 static const NSInteger kMxChatProtectionTag = 998812;
+
+// The visual size can shrink while the touch target stays at least 44 points.
+static CGRect mxChatControlHitBounds(UIView *view) {
+    return CGRectInset(view.bounds, -MAX(0.0, (44.0 - CGRectGetWidth(view.bounds)) * 0.5),
+                       -MAX(0.0, (44.0 - CGRectGetHeight(view.bounds)) * 0.5));
+}
+@interface MxChatControlButton : UIButton
+@end
+@implementation MxChatControlButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return CGRectContainsPoint(mxChatControlHitBounds(self), point);
+}
+@end
+@interface MxChatControlPill : UIVisualEffectView
+@end
+@implementation MxChatControlPill
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return CGRectContainsPoint(mxChatControlHitBounds(self), point);
+}
+@end
 static const NSInteger kMxChatDeletedCardTag = 998813;
 
 static void mxLayoutChatDeletedCardContent(UIView *card) {
@@ -3277,6 +3305,11 @@ static void mxRaiseChatControl(UIViewController *vc, UIView *control) {
 // font sizes, and the current Swiftgram layout.
 static void mxLayoutChatControls(UIView *root) {
     if (!root) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    BOOL compact = [defaults boolForKey:kChatButtonsCompact];
+    BOOL onLeft = [defaults boolForKey:kChatButtonsOnLeft];
+    CGFloat buttonHeight = compact ? 28.0 : 32.0;
+    CGFloat pillWidth = compact ? 56.0 : 64.0;
     CGFloat safeTop = root.safeAreaInsets.top > 0 ? root.safeAreaInsets.top : 44.0;
     __block CGFloat top = safeTop + 56.0;
     CGFloat right = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 12.0;
@@ -3331,8 +3364,35 @@ static void mxLayoutChatControls(UIView *root) {
     UIView *pill = [root viewWithTag:kMxChatDeletedPillTag];
     CGRect shieldFrame = CGRectMake(right - 32.0, top, 32.0, 32.0);
     CGRect pillFrame = CGRectMake(right - 104.0, top, 64.0, 32.0);
+    if (compact) {
+        shieldFrame = CGRectMake(right - buttonHeight, top, buttonHeight, buttonHeight);
+        pillFrame = CGRectMake(right - buttonHeight - 8.0 - pillWidth, top, pillWidth, buttonHeight);
+    }
+    if (onLeft) {
+        CGFloat left = root.safeAreaInsets.left + 12.0;
+        shieldFrame = CGRectMake(left, top, buttonHeight, buttonHeight);
+        pillFrame = CGRectMake(left + buttonHeight + 8.0, top, pillWidth, buttonHeight);
+    }
     if (shield && !CGRectEqualToRect(shield.frame, shieldFrame)) shield.frame = shieldFrame;
     if (pill && !CGRectEqualToRect(pill.frame, pillFrame)) pill.frame = pillFrame;
+    shield.layer.cornerRadius = buttonHeight * 0.5;
+    pill.layer.cornerRadius = buttonHeight * 0.5;
+    if ([shield isKindOfClass:UIButton.class]) {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:compact ? 14.0 : 17.0
+            weight:UIImageSymbolWeightRegular];
+        [(UIButton *)shield setPreferredSymbolConfiguration:config forImageInState:UIControlStateNormal];
+    }
+    if ([pill isKindOfClass:UIVisualEffectView.class]) {
+        UIView *content = ((UIVisualEffectView *)pill).contentView;
+        UIImageView *icon = (UIImageView *)[content viewWithTag:1];
+        CGFloat iconSize = compact ? 14.0 : 16.0;
+        CGFloat iconLeft = compact ? 8.0 : 10.0;
+        icon.frame = CGRectMake(iconLeft, (buttonHeight - iconSize) * 0.5, iconSize, iconSize);
+        UILabel *count = (UILabel *)[content viewWithTag:2];
+        CGFloat textLeft = compact ? 25.0 : 30.0;
+        count.frame = CGRectMake(textLeft, 0, pillWidth - textLeft - 2.0, buttonHeight);
+        count.font = [UIFont monospacedDigitSystemFontOfSize:compact ? 12.0 : 13.0 weight:UIFontWeightSemibold];
+    }
     UIView *card = [root viewWithTag:kMxChatDeletedCardTag];
     UIView *gallery = mxChatGallerySurface(root);
     if (gallery) {
@@ -3343,7 +3403,7 @@ static void mxLayoutChatControls(UIView *root) {
     if (card && !card.hidden) {
         CGFloat left = root.safeAreaInsets.left + 12.0;
         CGFloat width = MAX(0.0, CGRectGetWidth(root.bounds) - root.safeAreaInsets.left - root.safeAreaInsets.right - 24.0);
-        CGRect cardFrame = CGRectMake(left, top + 40.0, width, 104.0);
+        CGRect cardFrame = CGRectMake(left, top + buttonHeight + 8.0, width, 104.0);
         if (!CGRectEqualToRect(card.frame, cardFrame)) card.frame = cardFrame;
         mxLayoutChatDeletedCardContent(card);
     }
@@ -4001,7 +4061,7 @@ static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t pe
     }
     MxChatDeletedPillHelper *helper = objc_getAssociatedObject(shield, @selector(didTapShield:));
     if (!shield) {
-        shield = [UIButton buttonWithType:UIButtonTypeSystem];
+        shield = [MxChatControlButton buttonWithType:UIButtonTypeSystem];
         shield.tag = kMxChatProtectionTag;
         shield.layer.cornerRadius = 16;
         shield.backgroundColor = UIColor.secondarySystemBackgroundColor;
@@ -4235,7 +4295,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         : nil;
     MxChatDeletedPillHelper *helper = pill ? objc_getAssociatedObject(pill, @selector(didTapPill:)) : nil;
     if (!pill) {
-        pill = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+        pill = [[MxChatControlPill alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
         pill.tag = kMxChatDeletedPillTag;
         pill.layer.cornerRadius = 16.0;
         pill.layer.masksToBounds = YES;
@@ -4245,6 +4305,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         pill.accessibilityTraits = UIAccessibilityTraitButton;
 
         UIImageView *iv = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"trash.fill"]];
+        iv.tag = 1;
         iv.tintColor = [UIColor systemRedColor];
         iv.frame = CGRectMake(10, 8, 16, 16);
         iv.contentMode = UIViewContentModeScaleAspectFit;
@@ -4306,6 +4367,12 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
             mxUpdateChatDeletedPill(weakSelf, YES);
         }];
     objc_setAssociatedObject(self, "mxProtectionObs", policyToken, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id layoutToken = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
+        object:NSUserDefaults.standardUserDefaults queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+            UIViewController *controller = weakSelf;
+            if (controller.isViewLoaded) mxLayoutChatControls(controller.view);
+        }];
+    objc_setAssociatedObject(self, "mxChatButtonsLayoutObs", layoutToken, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     id accTok = [[NSNotificationCenter defaultCenter]
         addObserverForName:@"MxAccountDidChange"
                     object:nil
@@ -4326,6 +4393,11 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
 }
 %new
 - (void)mxRemoveChatObservers {
+    id layoutToken = objc_getAssociatedObject(self, "mxChatButtonsLayoutObs");
+    if (layoutToken) {
+        [NSNotificationCenter.defaultCenter removeObserver:layoutToken];
+        objc_setAssociatedObject(self, "mxChatButtonsLayoutObs", nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     id policyToken = objc_getAssociatedObject(self, "mxProtectionObs");
     if (policyToken) {
         [NSNotificationCenter.defaultCenter removeObserver:policyToken];

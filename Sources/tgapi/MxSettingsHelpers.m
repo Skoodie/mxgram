@@ -162,6 +162,8 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             // Resettable keys are derived from this schema as well.
             kHideAllOverlays: @(MxSettingTypeBool),
             kHideChatShieldButton: @(MxSettingTypeBool),
+            kChatButtonsCompact: @(MxSettingTypeBool),
+            kChatButtonsOnLeft: @(MxSettingTypeBool),
             kHideProfileIdBadge: @(MxSettingTypeBool),
             kHideProfileGhostButton: @(MxSettingTypeBool),
             kHideMxDuringCapture: @(MxSettingTypeBool),

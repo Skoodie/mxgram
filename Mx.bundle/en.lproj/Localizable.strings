@@ -184,3 +184,16 @@
 "DELETE_BANNER_BATCH_BY" = "%lu messages deleted by %@";
 "DELETE_BANNER_BATCH_IN" = "%lu messages deleted in %@";
 "DELETE_BANNER_OPEN_JOURNAL" = "Open this chat in the journal";
+/* Profile copying and chat controls */
+"PROFILE_COPY_HINT" = "Tap to copy";
+"PROFILE_ID_COPIED" = "ID copied";
+"PROFILE_USERNAME_COPIED" = "@username copied";
+"PROFILE_DATE_COPIED" = "Date copied";
+"PROFILE_COPY_ALL" = "Copy all";
+"PROFILE_ALL_COPIED" = "Profile details copied";
+"CHAT_BUTTON_SIZE" = "Chat button size";
+"CHAT_BUTTON_COMPACT" = "Compact";
+"CHAT_BUTTON_NORMAL" = "Normal";
+"CHAT_BUTTON_POSITION" = "Chat button position";
+"CHAT_BUTTON_LEFT" = "Left";
+"CHAT_BUTTON_RIGHT" = "Right";

@@ -186,3 +186,16 @@
 "DELETE_BANNER_BATCH_BY" = "Удалено %lu сообщений от %@";
 "DELETE_BANNER_BATCH_IN" = "Удалено %lu сообщений в %@";
 "DELETE_BANNER_OPEN_JOURNAL" = "Открыть этот чат в журнале";
+/* Profile copying and chat controls */
+"PROFILE_COPY_HINT" = "Нажмите, чтобы скопировать";
+"PROFILE_ID_COPIED" = "ID скопирован";
+"PROFILE_USERNAME_COPIED" = "@username скопирован";
+"PROFILE_DATE_COPIED" = "Дата скопирована";
+"PROFILE_COPY_ALL" = "Скопировать всё";
+"PROFILE_ALL_COPIED" = "Данные профиля скопированы";
+"CHAT_BUTTON_SIZE" = "Размер кнопок чата";
+"CHAT_BUTTON_COMPACT" = "Компактный";
+"CHAT_BUTTON_NORMAL" = "Обычный";
+"CHAT_BUTTON_POSITION" = "Позиция кнопок чата";
+"CHAT_BUTTON_LEFT" = "Слева";
+"CHAT_BUTTON_RIGHT" = "Справа";

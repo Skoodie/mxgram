@@ -147,6 +147,8 @@
 #define kShowDeletedPill @"MxShowDeletedPill"
 #define kHideAllOverlays @"MxHideAllOverlays"
 #define kHideChatShieldButton @"MxHideChatShieldButton"
+#define kChatButtonsCompact @"MxChatButtonsCompact"
+#define kChatButtonsOnLeft @"MxChatButtonsOnLeft"
 #define kHideProfileIdBadge @"MxHideProfileIdBadge"
 #define kHideProfileGhostButton @"MxHideProfileGhostButton"
 #define kSafeModeOnce @"MxSafeModeOnce"
