@@ -49,7 +49,7 @@ class ModalCaptureTests(unittest.TestCase):
         # Include every owned presentation in these files so additions cannot silently regress.
         for filename in ['MxProfileTrackingViewController.m',
                          'MxMessageProtectionViewController.m',
-                         'LanguageSelector.m', 'MxJournalStorage.inc']:
+                         'LanguageSelector.m', 'MxJournalStorage.inc', 'MxDebugLogViewController.m', 'Mx.m']:
             source = (UI / filename).read_text(encoding='utf-8')
             presents = list(re.finditer(r'\[(?:self|controller) presentViewController:(\w+) animated:YES', source))
             self.assertTrue(presents, filename)

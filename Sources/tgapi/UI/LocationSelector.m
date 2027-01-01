@@ -3,6 +3,10 @@
 #import "../Logger/Logger.h"
 #import <objc/runtime.h>
 
+static NSString *mxLocationText(NSString *ru, NSString *en) {
+  return [MxEffectiveLanguageCode() isEqualToString:@"ru"] ? ru : en;
+}
+
 @interface LocationSelector ()
 @property(nonatomic, strong) MKMapView *mapView;
 @end
@@ -51,7 +55,8 @@
 }
 
 - (void)setupMapSelectorSegment {
-  NSArray *mapTypes = @[ @"Map", @"Satellite", @"Hybrid" ];
+  NSArray *mapTypes = @[mxLocationText(@"Карта", @"Map"),
+      mxLocationText(@"Спутник", @"Satellite"), mxLocationText(@"Гибрид", @"Hybrid")];
   UISegmentedControl *segmentControl =
       [[UISegmentedControl alloc] initWithItems:mapTypes];
   segmentControl.selectedSegmentIndex = 0;
@@ -104,7 +109,7 @@
         CLLocationCoordinate2DMake(savedLatitude, savedLongitude);
     // Add a pin for the saved location
     [self addPinAtCoordinate:centerCoordinate
-                   withTitle:@"Last Selected Location"];
+                   withTitle:mxLocationText(@"Последняя выбранная точка", @"Last Selected Location")];
   } else {
     // Camera preview only — never saved or treated as a user-selected point.
     centerCoordinate = CLLocationCoordinate2DMake(37.7749, -122.4194);
@@ -128,7 +133,7 @@
   }
 
   // Add a pin at the selected location
-  [self addPinAtCoordinate:coordinate withTitle:@"Selected Location"];
+  [self addPinAtCoordinate:coordinate withTitle:mxLocationText(@"Выбранная точка", @"Selected Location")];
 
   // Save the selected location as doubles to UserDefaults
   if (mxSaveFakeCoordinate([NSUserDefaults standardUserDefaults],

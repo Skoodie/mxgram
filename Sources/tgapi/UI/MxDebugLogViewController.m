@@ -4,9 +4,7 @@
 #import "../Logger/Logger.h"
 
 static inline BOOL mxLogIsRu(void) {
-    NSString *lang = [[NSUserDefaults standardUserDefaults] stringForKey:@"MxLanguage"];
-    if (!lang.length) lang = [NSLocale preferredLanguages].firstObject ?: @"en";
-    return [[lang lowercaseString] hasPrefix:@"ru"];
+    return [MxEffectiveLanguageCode() isEqualToString:@"ru"];
 }
 #define MxLTxt(ru, en) (mxLogIsRu() ? (ru) : (en))
 
@@ -16,8 +14,14 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
         @(MxLogCatGhost), @(MxLogCatReadOnReply), @(MxLogCatMedia), @(MxLogCatDownload),
         @(MxLogCatLocation), @(MxLogCatSettings), @(MxLogCatUI), @(MxLogCatStorage),
         @(MxLogCatNotifications), @(MxLogCatPerformance), @(MxLogCatFilePicker),
-        @(MxLogCatTLParser), @(MxLogCatNSE),
+        @(MxLogCatTLParser), @(MxLogCatNSE), @(MxLogCatChatUI),
     ];
+}
+
+static uint32_t mxAllCategoryMask(void) {
+    uint32_t mask = 0;
+    for (NSNumber *bit in mxAllCategoryBits()) mask |= bit.unsignedIntValue;
+    return mask;
 }
 
 // MARK: - Module Filter Picker
@@ -45,7 +49,8 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
 
 - (void)toggleAllTapped {
     uint32_t cur = MxDebugLogGetCategoryMask();
-    MxDebugLogSetCategoryMask(cur == MxLogCatAll ? 0u : MxLogCatAll);
+    uint32_t all = mxAllCategoryMask();
+    MxDebugLogSetCategoryMask((cur & all) == all ? 0u : all);
     [self.tableView reloadData];
 }
 
@@ -136,6 +141,7 @@ static NSArray<NSNumber *> *mxAllCategoryBits(void) {
     if (vc.popoverPresentationController) {
         vc.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItems.firstObject;
     }
+    mxProtectMenuController(vc);
     [self presentViewController:vc animated:YES completion:nil];
 }
 
@@ -567,6 +573,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
                 sheet.popoverPresentationController.sourceView = tableView;
                 sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
             }
+            mxProtectMenuController(sheet);
             [self presentViewController:sheet animated:YES completion:nil];
         } else if (indexPath.row == 2) {
             if (active) {
@@ -594,6 +601,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
                     sheet.popoverPresentationController.sourceView = tableView;
                     sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
                 }
+                mxProtectMenuController(sheet);
                 [self presentViewController:sheet animated:YES completion:nil];
             }
         } else if (indexPath.row == 3) {
@@ -624,6 +632,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
                 sheet.popoverPresentationController.sourceView = tableView;
                 sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
             }
+            mxProtectMenuController(sheet);
             [self presentViewController:sheet animated:YES completion:nil];
         } else if (indexPath.row == 2) {
             UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxLTxt(@"Уровень детализации", @"Log Level") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
@@ -641,6 +650,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
                 sheet.popoverPresentationController.sourceView = tableView;
                 sheet.popoverPresentationController.sourceRect = [tableView rectForRowAtIndexPath:indexPath];
             }
+            mxProtectMenuController(sheet);
             [self presentViewController:sheet animated:YES completion:nil];
         } else if (indexPath.row == 3) {
             MxLogModulesViewController *vc = [[MxLogModulesViewController alloc] init];
@@ -684,6 +694,7 @@ typedef NS_ENUM(NSInteger, MxDebugSection) {
                 MxShowToast(MxLTxt(@"Журнал очищен", @"Log cleared"));
             }]];
             [alert addAction:[UIAlertAction actionWithTitle:MxLTxt(@"Отмена", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+            mxProtectMenuController(alert);
             [self presentViewController:alert animated:YES completion:nil];
         }
         return;

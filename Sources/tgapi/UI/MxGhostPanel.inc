@@ -239,6 +239,8 @@
 @property(nonatomic, assign) NSInteger mode;
 @property(nonatomic, assign) BOOL isUpdatingCategories;
 @property(nonatomic, assign) CGFloat keyboardInset;
+@property(nonatomic, assign) int64_t ghostAccountId;
+@property(nonatomic, assign) uint64_t ghostAccountStateVersion;
 @end
 
 @implementation MXGhostPanel
@@ -309,6 +311,12 @@
 
 - (void)viewDidLoad {
   [super viewDidLoad];
+  self.ghostAccountId = [TLParser confirmedActiveAccountId];
+  self.ghostAccountStateVersion = [TLParser accountStateVersion];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ghostScopeDidChange:)
+      name:@"MxAccountDidChange" object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ghostScopeDidChange:)
+      name:kMxGhostExceptionsChangedNotification object:nil];
   self.view.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
     return (tc.userInterfaceStyle == UIUserInterfaceStyleDark)
         ? [UIColor colorWithRed:0.06 green:0.06 blue:0.07 alpha:1.0]
@@ -465,7 +473,7 @@
 - (void)viewWillAppear:(BOOL)animated {
   [super viewWillAppear:animated];
   [self updateBottomBarVisible:self.host.hasPendingChanges animated:NO];
-  [self refreshVisibleState];
+  [self ghostScopeDidChange:nil];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 
@@ -473,6 +481,38 @@
   [super viewWillDisappear:animated];
   [NSNotificationCenter.defaultCenter removeObserver:self name:UIKeyboardWillChangeFrameNotification object:nil];
   self.keyboardInset = 0.0;
+}
+
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)ghostScopeDidChange:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf ghostScopeDidChange:note]; });
+    return;
+  }
+  NSNumber *version = note.userInfo[@"stateVersion"];
+  if (version && version.unsignedLongLongValue < self.ghostAccountStateVersion) return;
+  if (version) self.ghostAccountStateVersion = version.unsignedLongLongValue;
+  int64_t account = [TLParser confirmedActiveAccountId];
+  if (account != self.ghostAccountId) {
+    self.search.text = @"";
+    [self.search resignFirstResponder];
+  }
+  self.ghostAccountId = account;
+  [self rebuild];
+}
+
+- (NSString *)ghostAccountDescription {
+  int64_t account = self.ghostAccountId;
+  if (account <= 0) return MxTxt(@"Аккаунт не подтверждён", @"Account not confirmed");
+  NSDictionary *info = [TLParser cachedPeerInfoForId:@(account) accountId:account];
+  NSString *name = [info[@"name"] isKindOfClass:NSString.class] ? info[@"name"] : nil;
+  if (!name.length) name = MxTxt(@"Аккаунт", @"Account");
+  return [NSString stringWithFormat:MxTxt(@"Текущий: %@ · ••%04lld", @"Current: %@ · ••%04lld"),
+      name, (long long)(account % 10000)];
 }
 
 - (void)keyboard:(NSNotification *)note {
@@ -566,7 +606,7 @@
 - (NSString *)counterTextForRow:(NSArray *)row {
   id key = row[0];
   if ([key isEqual:@"exceptions"]) {
-    return [NSString stringWithFormat:@"%lu", (unsigned long)[MxGhostExceptions all].count];
+    return [NSString stringWithFormat:@"%lu", (unsigned long)[MxGhostExceptions allForAccountId:self.ghostAccountId].count];
   }
   NSUInteger n = 0;
   for (NSArray *opt in row[4]) {
@@ -689,7 +729,7 @@
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
   NSInteger kind = section < (NSInteger)self.sectionKinds.count ? self.sectionKinds[section].integerValue : -1;
-  if (kind == 3) return MxTxt(@"Исключения действуют для набора текста и прочтения. Статус «В сети» настраивается сразу для всех.", @"Exceptions apply to typing and read receipts. Online status applies to everyone.");
+  if (kind == 3) return MxTxt(@"Исключения для набора текста и прочтения хранятся отдельно для каждого аккаунта. Прежний общий список неактивен — добавьте нужных людей заново. Статус «В сети» настраивается сразу для всех.", @"Typing and read-receipt exceptions are separate for each account. The old shared list is inactive; add the people you need again. Online status applies to everyone.");
   if (kind == 1) return MxTxt(@"«Читать при ответе» и «Голосовые без отметки» работают и при выключенной невидимке.", @"Read on reply and Keep voice unplayed also work when Ghost mode is off.");
   return nil;
 }
@@ -728,8 +768,8 @@
     [cell configureIconSymbol:row[2] color:row[3] size:28.0 cornerRadius:7.0 symbolSize:15.0];
   } else if (exceptions) {
     cell.titleLabel.font = [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
-    cell.subtitleLabel.text = nil;
-    cell.subtitleLabel.hidden = YES;
+    cell.subtitleLabel.text = [self ghostAccountDescription];
+    cell.subtitleLabel.hidden = NO;
     cell.iconSlotWidth.constant = 28.0;
     cell.minHeightConstraint.constant = 52.0;
     cell.topPadConstraint.constant = 11.0;

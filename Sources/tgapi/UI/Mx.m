@@ -2090,8 +2090,14 @@ static uint64_t mxCheckAccountVersion;
   switch (section) {
   case GHOST_MODE:
     return TGLoc(@"GHOST_MODE_SECTION_HEADER");
-  case GHOST_EXCEPTIONS:
-    return TGLoc(@"GHOST_EXCEPTIONS_SECTION_HEADER");
+  case GHOST_EXCEPTIONS: {
+    int64_t account = self.ghostExceptionsAccountId;
+    if (account <= 0) return MxTxt(@"Исключения · аккаунт не определён", @"Exceptions · account pending");
+    NSDictionary *info = [TLParser cachedPeerInfoForId:@(account) accountId:account];
+    NSString *name = [info[@"name"] isKindOfClass:NSString.class] ? info[@"name"] : nil;
+    if (!name.length) name = [NSString stringWithFormat:@"%lld", (long long)account];
+    return [NSString stringWithFormat:MxTxt(@"Исключения · %@", @"Exceptions · %@"), name];
+  }
   case MESSAGES:
     return MxTxt(@"Сообщения и приватность", @"Messages & Privacy");
   case CONTENT:
@@ -2114,7 +2120,8 @@ static uint64_t mxCheckAccountVersion;
   if (!self.searchQuery.length && ![self showsMenuSection:section]) return nil;
   if (self.searchQuery.length > 0) return nil;
   if (section == GHOST_EXCEPTIONS) {
-    return TGLoc(@"GHOST_EXCEPTIONS_SECTION_FOOTER");
+    return MxTxt(@"Исключения хранятся отдельно для каждого аккаунта. Прежний общий список неактивен: добавьте нужных пользователей заново через кнопку глаза в профиле. Исключения разрешают набор текста и прочтение; статус «В сети» остаётся общим.",
+                 @"Exceptions are separate for each account. The old shared list is inactive: add users again with the eye button in their profile. Exceptions allow typing and read receipts; online status still applies to everyone.");
   }
   return nil;
 }
@@ -2122,6 +2129,7 @@ static uint64_t mxCheckAccountVersion;
 - (CGFloat)tableView:(UITableView *)tableView
     heightForHeaderInSection:(NSInteger)section {
   if (!self.searchQuery.length && ![self showsMenuSection:section]) return CGFLOAT_MIN;
+  if (!self.searchQuery.length && section == GHOST_EXCEPTIONS) return UITableViewAutomaticDimension;
   return 30.0;
 }
 
@@ -3839,7 +3847,7 @@ static uint64_t mxCheckAccountVersion;
 - (void)showResetAllSettingsPrompt {
   UIAlertController *alert = [UIAlertController
       alertControllerWithTitle:MxTxt(@"Сбросить все настройки?", @"Reset All Settings?")
-                       message:MxTxt(@"Все переключатели, исключения и параметры Mx будут сброшены к значениям по умолчанию. Журналы сообщений сохранятся.", @"All Mx toggles, exceptions, and options will be restored to defaults. Message logs will be kept.")
+                       message:MxTxt(@"Общие настройки и исключения Ghost будут сброшены. Правила защиты аккаунтов и чатов, сроки хранения журнала и выбранный язык сохранятся. Текстовые записи журналов останутся, но локальные сохранённые медиа и превью фотографий будут удалены.", @"General settings and Ghost exceptions will be reset. Account/chat protection rules, journal retention periods and your language will be kept. Journal text entries remain, but locally saved media and photo previews will be deleted.")
                 preferredStyle:UIAlertControllerStyleAlert];
   __weak typeof(self) weakSelf = self;
   [alert addAction:[UIAlertAction

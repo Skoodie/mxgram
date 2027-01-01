@@ -129,7 +129,7 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
     @[
       @[@(TOOLS), @"wrench.and.screwdriver.fill", UIColor.systemIndigoColor, MxTxt(@"Инструменты", @"Tools"), MxTxt(@"Совместимость, геопозиция и резервные копии", @"Compatibility, location and backups")],
       @[@(MXOverlays), @"eye.slash", UIColor.systemGrayColor, MxTxt(@"Кнопки вне меню", @"Buttons outside menu"), MxTxt(@"Скрыть все или выбрать по отдельности", @"Hide all or toggle individually")],
-      @[@(MXSafeMode), @"power.circle.fill", UIColor.systemOrangeColor, MxTxt(@"Выключить до перезапуска", @"Disable until restart"), MxTxt(@"Один запуск чистого Swiftgram", @"One launch of clean Swiftgram")],
+      @[@(MXSafeMode), @"power.circle.fill", UIColor.systemOrangeColor, MxTxt(@"Безопасный режим на один запуск", @"Safe mode for one launch"), MxTxt(@"Основные хуки Mx отключатся; App Group и NSE останутся", @"Skip main Mx hooks; keep App Group and NSE")],
       @[@(MXDebug), @"waveform.path.ecg", UIColor.systemPinkColor, MxTxt(@"Журнал отладки", @"Debug log"), MxTxt(@"События и диагностический отчёт", @"Events and diagnostic report")],
       @[@(MXAll), @"slider.horizontal.3", UIColor.systemGrayColor, MxTxt(@"Все настройки", @"All settings"), MxTxt(@"Полный список, новости и версия MxGram", @"Full list, news and MxGram version")]
     ]

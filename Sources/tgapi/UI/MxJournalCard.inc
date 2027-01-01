@@ -141,10 +141,16 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.message.textColor = entry ? UIColor.labelColor : UIColor.secondaryLabelColor;
   self.accessibilityTraits = entry ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
   self.isAccessibilityElement = entry != nil;
+  self.accessibilityValue = nil;
   if (entry) {
     NSString *peerText = [entry[@"peerName"] isKindOfClass:NSString.class] ? entry[@"peerName"] : @"";
     NSString *bodyText = self.message.text ?: @"";
     self.accessibilityLabel = peerText.length ? [NSString stringWithFormat:@"%@, %@", peerText, bodyText] : bodyText;
+    if (edits && expanded) {
+      self.accessibilityLabel = peerText.length ? peerText : MxTxt(@"Правка сообщения", @"Message edit");
+      self.accessibilityValue = [NSString stringWithFormat:MxTxt(@"Было: %@. Стало: %@", @"Before: %@. After: %@"),
+          self.beforeText.text ?: @"", bodyText];
+    }
   } else {
     self.accessibilityLabel = placeholder;
   }
@@ -155,6 +161,9 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.eventBadge.image = nil;
   self.photoPreview.image = nil;
   self.photoPreview.hidden = YES;
+  self.accessibilityLabel = nil;
+  self.accessibilityValue = nil;
+  self.accessibilityHint = nil;
 }
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
   [super setHighlighted:highlighted animated:animated];
