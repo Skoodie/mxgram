@@ -64,6 +64,9 @@ class MX82JournalAndMenuTests(unittest.TestCase):
                       'bezierPathWithRoundedRect:cell.panel.bounds',
                       'initWithView:cell.panel parameters:parameters'):
             self.assertIn(token, preview)
+        self.assertIn('id rawIdentifier = (id)configuration.identifier', preview)
+        self.assertIn('[rawIdentifier isKindOfClass:NSDictionary.class]', preview)
+        self.assertNotIn('[configuration.identifier isKindOfClass:', preview)
         self.assertIn('previewForHighlightingContextMenuWithConfiguration:', preview)
         self.assertIn('previewForDismissingContextMenuWithConfiguration:', preview)
         self.assertIn('@"version": @(contextVersion), @"entry": entry', MAIN)

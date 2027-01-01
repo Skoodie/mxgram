@@ -22,7 +22,7 @@ All new labels are in RU/EN bundle and embedded translations. No new logs, reque
 - `submodules/TelegramUI/Sources/OpenUrl.swift` at `25c6e3b6` handles `tg://user?id=` by loading the CloudUser peer in the current account and opening peer info. A missing local author can therefore leave navigation unavailable; it never opens the group as that author.
 - Avatar lookups use explicit account/peer keys and the existing confirmed record mapping for Postbox roots. Missing/small resources are not permanently cached. An absent file/metadata produces initials; no network fetch is introduced. Reopening/reloading a list retries the lookup.
 - Host checks: `python -B -m unittest discover -s tests -p "test_*.py"` — 403 tests, OK (1 skipped). `git diff --check` — clean. Existing geometry tests now assert live-center frame expressions and retain safe-area, touch-target, pinned-panel, gap and gallery-order checks.
-- Python checks cannot establish native compilation or UIKit appearance. The artifact-only `dylib.yml` workflow can validate the arm64 build; it does not publish a release/feed/IPA.
+- Initial native run `53202558846` compiled Swift/Logos and found an Objective-C type error in preview validation (`id<NSCopying>` has no declared `isKindOfClass:`). Concurrent remote commit `f2a3366` supplies the local `id` fix before runtime class checking; the follow-up preserves it and adds a regression. Real avatar rows explicitly set their circular clipping and icon slot width. The artifact-only `dylib.yml` workflow is rerun on the final head; it does not publish a release/feed/IPA. Python checks cannot establish UIKit appearance.
 
 ## iPhone checks after building Mx.dylib
 

@@ -157,6 +157,8 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
     NSDictionary *u = self.filteredUsers[indexPath.row];
     int64_t uid = [u[@"peerId"] longLongValue];
     [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:14.0];
+    cell.iconSlotWidth.constant = 34.0;
+    cell.iconView.layer.cornerRadius = 17.0;
     cell.iconView.hidden = NO;
     cell.iconView.clipsToBounds = YES;
     cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
@@ -322,6 +324,8 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
         NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum accountId:self.activeAccountId];
         MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
         [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:14.0];
+        cell.iconSlotWidth.constant = 34.0;
+        cell.iconView.layer.cornerRadius = 17.0;
         NSString *name = info[@"name"];
         cell.iconView.hidden = NO;
         cell.iconView.clipsToBounds = YES;

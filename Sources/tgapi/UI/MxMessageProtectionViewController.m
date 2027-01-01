@@ -975,6 +975,8 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
     NSString *name = mxProtDisplayNameForAccount(aid);
     MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protMainRow" forIndexPath:indexPath];
     [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:15.0];
+    cell.iconSlotWidth.constant = 34.0;
+    cell.iconView.layer.cornerRadius = 17.0;
     cell.iconView.hidden = NO;
     cell.iconView.clipsToBounds = YES;
     cell.iconView.contentMode = UIViewContentModeScaleAspectFill;

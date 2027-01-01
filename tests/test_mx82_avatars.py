@@ -75,6 +75,11 @@ class MX82AvatarRegressions(unittest.TestCase):
         avatar = section(DESIGN, "UIImage *mxJournalAvatar(", "@implementation MXSettingsStyle")
         self.assertIn("mxDecodeThumbnail(encoded, 128)", avatar)
         self.assertIn("initials", avatar)
+        # Real photos need explicit circular clipping; configureIconSymbol only
+        # records its radius for generated SF icons, not arbitrary assigned photos.
+        for source, expected in ((PROTECTION, 1), (PROFILE, 2)):
+            self.assertEqual(source.count("cell.iconSlotWidth.constant = 34.0"), expected)
+            self.assertEqual(source.count("cell.iconView.layer.cornerRadius = 17.0"), expected)
 
     def test_picker_style_and_source_explanations(self):
         for source in (PROFILE, PROTECTION):
