@@ -92,6 +92,7 @@ enum {
     kMxNodeFlagAdClass           = 1 << 3,
     kMxNodeFlagAccessibilityArea = 1 << 4,
     kMxNodeFlagPinnedPanel       = 1 << 5,
+    kMxNodeFlagChatAvatar        = 1 << 6,
 };
 
 static __thread uintptr_t sMxTLLastNodeClass = 0;
@@ -130,7 +131,11 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
         if ([name containsString:@"ChatSponsoredMessage"] ||
             [name containsString:@"ChatChannelAdItemNode"]) flags |= kMxNodeFlagAdClass;
         if ([name containsString:@"AccessibilityAreaNode"]) flags |= kMxNodeFlagAccessibilityArea;
-        if ([name containsString:@"ChatPinnedMessageTitlePanelNode"]) flags |= kMxNodeFlagPinnedPanel;
+        if ([name containsString:@"ChatPinnedMessageTitlePanelNode"] ||
+            [name containsString:@"ChatReportPeerTitlePanelNode"] ||
+            [name containsString:@"ChatControllerTitlePanelNodeContainer"] ||
+            [name containsString:@"TitlePanelNode"]) flags |= kMxNodeFlagPinnedPanel;
+        if ([name containsString:@"ChatAvatarNavigationNode"]) flags |= kMxNodeFlagChatAvatar;
     }
 
     os_unfair_lock_lock(&lock);
@@ -3132,23 +3137,74 @@ static void mxLayoutChatDeletedCardContent(UIView *card) {
     if (badge) badge.frame = CGRectMake(contentX, 74.0, MAX(0.0, contentRight - contentX - openW - 8.0), 18.0);
 }
 
-// Keep the panel weak and scoped to the chat that owns it. Its height changes
-// with the pinned item, the font and the current Swiftgram layout.
+static BOOL mxViewIsVisibleInRoot(UIView *view, UIView *root) {
+    if (!view || view.hidden || view.alpha <= 0.01 || ![view isDescendantOfView:root]) return NO;
+    UIView *cur = view.superview;
+    while (cur && cur != root) {
+        if (cur.hidden || cur.alpha <= 0.01) return NO;
+        cur = cur.superview;
+    }
+    return YES;
+}
+
+// Keep the panels and avatar weak and scoped to the chat that owns them.
+// Panel heights change with pinned messages, add-contact/report banners,
+// font sizes, and the current Swiftgram layout.
 static void mxLayoutChatControls(UIView *root) {
     if (!root) return;
     CGFloat safeTop = root.safeAreaInsets.top > 0 ? root.safeAreaInsets.top : 44.0;
-    CGFloat top = safeTop + 56.0;
-    MxWeakBox *box = objc_getAssociatedObject(root, "mxPinnedPanel");
-    UIView *panel = box.object;
-    if (panel && !panel.hidden && panel.alpha > 0.01 && [panel isDescendantOfView:root]) {
-        CGRect bounds = [panel convertRect:panel.bounds toView:root];
-        if (!CGRectIsEmpty(bounds) && CGRectIntersectsRect(bounds, root.bounds)) {
-            top = MAX(top, CGRectGetMaxY(bounds) + 8.0);
+    __block CGFloat top = safeTop + 56.0;
+    CGFloat right = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 12.0;
+    CGFloat midY = CGRectGetMidY(root.bounds);
+
+    MxWeakBox *avatarBox = objc_getAssociatedObject(root, "mxChatAvatar");
+    UIView *avatarView = avatarBox.object;
+    if (avatarView && mxViewIsVisibleInRoot(avatarView, root)) {
+        CGRect avatarRect = [avatarView convertRect:avatarView.bounds toView:root];
+        CGFloat midX = CGRectGetMidX(root.bounds);
+        if (!CGRectIsEmpty(avatarRect) && CGRectGetMidX(avatarRect) > midX &&
+            CGRectGetMaxY(avatarRect) <= midY) {
+            CGFloat maxRight = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 4.0;
+            right = MIN(maxRight, MAX(104.0, CGRectGetMidX(avatarRect) + 16.0));
+            top = MAX(top, CGRectGetMaxY(avatarRect) + 8.0);
         }
     }
+
+    void (^applyPanelBottom)(UIView *) = ^(UIView *panel) {
+        if (!mxViewIsVisibleInRoot(panel, root)) return;
+        NSString *clsName = NSStringFromClass([panel class]);
+        if ([clsName containsString:@"TitlePanelNodeContainer"]) {
+            for (UIView *sub in panel.subviews) {
+                if (!mxViewIsVisibleInRoot(sub, root)) continue;
+                CGRect bounds = [sub convertRect:sub.bounds toView:root];
+                if (!CGRectIsEmpty(bounds) && CGRectIntersectsRect(bounds, root.bounds) &&
+                    CGRectGetMaxY(bounds) <= midY) {
+                    top = MAX(top, CGRectGetMaxY(bounds) + 8.0);
+                }
+            }
+            return;
+        }
+        CGRect bounds = [panel convertRect:panel.bounds toView:root];
+        if (!CGRectIsEmpty(bounds) && CGRectIntersectsRect(bounds, root.bounds) &&
+            CGRectGetMaxY(bounds) <= midY) {
+            top = MAX(top, CGRectGetMaxY(bounds) + 8.0);
+        }
+    };
+
+    MxWeakBox *box = objc_getAssociatedObject(root, "mxPinnedPanel");
+    UIView *panel = box.object;
+    if (panel) {
+        applyPanelBottom(panel);
+    }
+    NSHashTable *panels = objc_getAssociatedObject(root, "mxTitlePanels");
+    if (panels) {
+        for (UIView *p in [panels allObjects]) {
+            if (p != panel) applyPanelBottom(p);
+        }
+    }
+
     UIView *shield = [root viewWithTag:kMxChatProtectionTag];
     UIView *pill = [root viewWithTag:kMxChatDeletedPillTag];
-    CGFloat right = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 12.0;
     CGRect shieldFrame = CGRectMake(right - 32.0, top, 32.0, 32.0);
     CGRect pillFrame = CGRectMake(right - 104.0, top, 64.0, 32.0);
     if (shield && !CGRectEqualToRect(shield.frame, shieldFrame)) shield.frame = shieldFrame;
@@ -3161,6 +3217,42 @@ static void mxLayoutChatControls(UIView *root) {
         if (!CGRectEqualToRect(card.frame, cardFrame)) card.frame = cardFrame;
         mxLayoutChatDeletedCardContent(card);
     }
+}
+
+static void mxUpdateChatAvatar(ASDisplayNode *node, BOOL attached) {
+    if (!NSThread.isMainThread) {
+        __weak ASDisplayNode *weakNode = node;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (weakNode) mxUpdateChatAvatar(weakNode, attached);
+        });
+        return;
+    }
+    MxWeakBox *host = objc_getAssociatedObject(node, "mxChatAvatarHost");
+    UIView *root = host.object;
+    if (attached) {
+        UIView *avatarView = node.view;
+        UIResponder *responder = avatarView;
+        while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
+        UIViewController *controller = (UIViewController *)responder;
+        if (!controller.isViewLoaded || ![avatarView isDescendantOfView:controller.view]) return;
+        root = controller.view;
+        if (!host) {
+            host = [MxWeakBox new];
+            objc_setAssociatedObject(node, "mxChatAvatarHost", host, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        host.object = root;
+        MxWeakBox *box = objc_getAssociatedObject(root, "mxChatAvatar");
+        if (!box) {
+            box = [MxWeakBox new];
+            objc_setAssociatedObject(root, "mxChatAvatar", box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        box.object = avatarView;
+    } else {
+        MxWeakBox *box = objc_getAssociatedObject(root, "mxChatAvatar");
+        if (box.object == node.view) box.object = nil;
+        host.object = nil;
+    }
+    mxLayoutChatControls(root);
 }
 
 static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
@@ -3191,9 +3283,17 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
             objc_setAssociatedObject(root, "mxPinnedPanel", box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         box.object = panel;
+        NSHashTable *panels = objc_getAssociatedObject(root, "mxTitlePanels");
+        if (!panels) {
+            panels = [NSHashTable weakObjectsHashTable];
+            objc_setAssociatedObject(root, "mxTitlePanels", panels, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [panels addObject:panel];
     } else {
         MxWeakBox *box = objc_getAssociatedObject(root, "mxPinnedPanel");
         if (box.object == node.view) box.object = nil;
+        NSHashTable *panels = objc_getAssociatedObject(root, "mxTitlePanels");
+        if (panels && node.view) [panels removeObject:node.view];
         host.object = nil;
     }
     mxLayoutChatControls(root);
@@ -3204,6 +3304,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     %orig;
     uint32_t flags = mxNodeFlagsForClass([self class]);
     if (flags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
+    if (flags & kMxNodeFlagChatAvatar) mxUpdateChatAvatar(self, YES);
     // Include visible messages for snapshot masking even with protection off.
     if (flags & kMxNodeFlagChatMessage) mxTrackMessageNode(self);
 }
@@ -3211,6 +3312,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     %orig;
     uint32_t flags = mxNodeFlagsForClass([self class]);
     if (flags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, NO);
+    if (flags & kMxNodeFlagChatAvatar) mxUpdateChatAvatar(self, NO);
     if (flags & kMxNodeFlagChatMessage) {
         @synchronized (activeMessageNodes) { [activeMessageNodes removeObject:self]; }
     }
@@ -3220,6 +3322,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
 
     uint32_t nodeFlags = mxNodeFlagsForClass([self class]);
     if (nodeFlags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
+    if (nodeFlags & kMxNodeFlagChatAvatar) mxUpdateChatAvatar(self, YES);
 
     BOOL disableAds = atomic_load(&sMxDisableAllAds);
     if (disableAds) {
