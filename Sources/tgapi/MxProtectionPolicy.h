@@ -47,6 +47,9 @@ void MxProtectionSetAccountChatMode(int64_t accountId, MxChatProtectionMode chat
 NSDictionary *MxProtectionGetPeerRule(int64_t accountId, int64_t peerId);
 void MxProtectionSetPeerRule(int64_t accountId, int64_t peerId, BOOL antiDelete, BOOL antiEdit);
 void MxProtectionRemovePeerRule(int64_t accountId, int64_t peerId);
+// Private per-account chat preferences; excluded from ordinary settings backup.
+BOOL MxProtectionIsChatSilent(int64_t accountId, int64_t peerId);
+void MxProtectionSetChatSilent(int64_t accountId, int64_t peerId, BOOL silent);
 
 // Known authorized accounts registry (user IDs only; no names/phones stored as keys).
 NSArray<NSNumber *> *MxProtectionKnownAccountIds(void);

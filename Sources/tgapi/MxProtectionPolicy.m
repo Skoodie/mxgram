@@ -18,6 +18,7 @@ typedef struct {
 @property (nonatomic, assign) BOOL hasExplicitFlags;
 @property (nonatomic, assign) MxChatProtectionMode chatMode;
 @property (nonatomic, strong) NSDictionary<NSString *, NSDictionary *> *peers;
+@property (nonatomic, copy) NSSet<NSString *> *silentPeers;
 @end
 
 @implementation MxCachedAccountRule
@@ -100,6 +101,14 @@ static void mxReloadCacheLocked(NSUserDefaults *defaults) {
         } else {
             rule.peers = @{};
         }
+        NSMutableSet *silentPeers = [NSMutableSet set];
+        if ([entry[@"silentPeers"] isKindOfClass:NSArray.class]) {
+            for (id peerKey in entry[@"silentPeers"]) {
+                if ([peerKey isKindOfClass:NSString.class] && [peerKey length] > 0)
+                    [silentPeers addObject:peerKey];
+            }
+        }
+        rule.silentPeers = silentPeers;
         sCachedAccounts[@(accId)] = rule;
     }
 
@@ -150,6 +159,7 @@ static NSDictionary *mxSerializeLocked(void) {
             @"antiEdit": @(r.antiEdit),
             @"chatMode": @(r.chatMode),
             @"peers": r.peers ?: @{},
+            @"silentPeers": r.silentPeers.allObjects ?: @[],
         };
     }
     return @{
@@ -500,16 +510,52 @@ void MxProtectionSetPeerRule(int64_t accountId, int64_t peerId, BOOL antiDelete,
     [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
 }
 
+BOOL MxProtectionIsChatSilent(int64_t accountId, int64_t peerId) {
+    if (accountId <= 0 || peerId == 0) return NO;
+    NSString *key = MxProtectionPeerNamespaceKey(peerId);
+    os_unfair_lock_lock(&sPolicyLock);
+    mxEnsureLoadedLocked();
+    BOOL silent = [sCachedAccounts[@(accountId)].silentPeers containsObject:key];
+    os_unfair_lock_unlock(&sPolicyLock);
+    return silent;
+}
+
+void MxProtectionSetChatSilent(int64_t accountId, int64_t peerId, BOOL silent) {
+    if (accountId <= 0 || peerId == 0) return;
+    NSString *key = MxProtectionPeerNamespaceKey(peerId);
+    os_unfair_lock_lock(&sPolicyLock);
+    mxEnsureLoadedLocked();
+    MxCachedAccountRule *rule = sCachedAccounts[@(accountId)];
+    if (!rule && !silent) { os_unfair_lock_unlock(&sPolicyLock); return; }
+    if (!rule) {
+        rule = [MxCachedAccountRule new];
+        // A banner preference must never enable saving in Selected accounts mode.
+        rule.chatMode = MxChatProtectionModeAll;
+        rule.peers = @{};
+        sCachedAccounts[@(accountId)] = rule;
+    }
+    NSMutableSet *peers = [rule.silentPeers mutableCopy] ?: [NSMutableSet set];
+    if (silent) [peers addObject:key]; else [peers removeObject:key];
+    rule.silentPeers = peers;
+    mxPersistLocked();
+    os_unfair_lock_unlock(&sPolicyLock);
+    MxProtectionSyncToSharedGroup();
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MxProtectionPolicyDidChange" object:nil];
+}
+
 void MxProtectionRemovePeerRule(int64_t accountId, int64_t peerId) {
     if (accountId <= 0 || peerId == 0) return;
     NSString *pk = MxProtectionPeerNamespaceKey(peerId);
     os_unfair_lock_lock(&sPolicyLock);
     mxEnsureLoadedLocked();
     MxCachedAccountRule *r = sCachedAccounts[@(accountId)];
-    if (r && r.peers[pk]) {
+    if (r && (r.peers[pk] || [r.silentPeers containsObject:pk])) {
         NSMutableDictionary *mp = [r.peers mutableCopy];
         [mp removeObjectForKey:pk];
         r.peers = [mp copy];
+        NSMutableSet *silentPeers = [r.silentPeers mutableCopy];
+        [silentPeers removeObject:pk];
+        r.silentPeers = silentPeers;
         mxPersistLocked();
         MxDebugLogRecordProtectionStat(MxProtStatSettingsCacheReloads, 1);
     }

@@ -357,6 +357,9 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
         if (![cell isKindOfClass:[MXSettingsRowCell class]]) continue;
         if (self.editingPeer) {
             if (path.row < 2) [self updateChatCell:cell edit:path.row == 1];
+            if (path.row == 2) [cell.toggleSwitch setOn:self.draftRule
+                ? [self.draftRule[@"silentBanner"] boolValue]
+                : MxProtectionIsChatSilent(self.accountId, self.editingPeer) animated:NO];
             continue;
         }
         if (path.section == 0) {
@@ -398,7 +401,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
     NSDictionary *rule = MxProtectionGetAccountRule(self.accountId);
     self.chatMode = (MxChatProtectionMode)[rule[@"chatMode"] integerValue];
     if (self.editingPeer) {
-        if (self.hasLoadedOnce && [self.tableView numberOfRowsInSection:0] == (mxProtScopeEnabled(self.editingPeer) ? 2 : 3)) {
+        if (self.hasLoadedOnce && [self.tableView numberOfRowsInSection:0] == (mxProtScopeEnabled(self.editingPeer) ? 3 : 4)) {
             [self refreshVisibleRowsInPlace];
         } else {
             self.hasLoadedOnce = YES;
@@ -508,7 +511,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (self.editingPeer && !mxProtScopeEnabled(self.editingPeer)) return 3;
+    if (self.editingPeer) return mxProtScopeEnabled(self.editingPeer) ? 3 : 4;
     if (section == 0) return 2;
     if (section == 1) return 4;
     return 1 + (NSInteger)self.peerEntries.count;
@@ -587,6 +590,20 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.editingPeer) {
         if (indexPath.row == 2) {
+            MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
+            [cell configureIconSymbol:@"bell.slash.fill" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+            cell.titleLabel.text = [MxLocalization localizedStringForKey:@"CHAT_SILENT_BANNER_TITLE"];
+            cell.subtitleLabel.text = [MxLocalization localizedStringForKey:@"CHAT_SILENT_BANNER_SUBTITLE"];
+            cell.subtitleLabel.hidden = NO;
+            [cell showToggleAccessory];
+            cell.toggleSwitch.on = self.draftRule ? [self.draftRule[@"silentBanner"] boolValue]
+                : MxProtectionIsChatSilent(self.accountId, self.editingPeer);
+            cell.toggleSwitch.accessibilityLabel = cell.titleLabel.text;
+            cell.toggleSwitch.accessibilityHint = cell.subtitleLabel.text;
+            [cell.toggleSwitch addTarget:self action:@selector(silentBannerChanged:) forControlEvents:UIControlEventValueChanged];
+            return cell;
+        }
+        if (indexPath.row == 3) {
             MXSettingsRowCell *action = [tableView dequeueReusableCellWithIdentifier:@"protRow" forIndexPath:indexPath];
             [action configureIconSymbol:@"shield.fill" color:UIColor.systemBlueColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
             action.titleLabel.text = self.editingPeer < -1000000000000LL ? MxPTxt(@"Включить каналы", @"Enable channels")
@@ -702,7 +719,22 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
         MxProtectionSetPeerRule(self.accountId, self.editingPeer, [self.draftRule[@"antiDelete"] boolValue],
                                 [self.draftRule[@"antiEdit"] boolValue]);
     }
+    MxProtectionSetChatSilent(self.accountId, self.editingPeer, [self.draftRule[@"silentBanner"] boolValue]);
     [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)silentBannerChanged:(UISwitch *)sw {
+    if (self.accountId <= 0 || !self.editingPeer ||
+        (self.openedFromChat && self.accountId != [TLParser confirmedActiveAccountId]) ||
+        (self.draftRule && self.draftAccountStateVersion != [TLParser accountStateVersion])) {
+        [self reloadPolicy];
+        return;
+    }
+    if (self.draftRule) {
+        self.draftRule[@"silentBanner"] = @(sw.isOn);
+    } else {
+        MxProtectionSetChatSilent(self.accountId, self.editingPeer, sw.isOn);
+    }
 }
 
 - (void)peerSwitchChanged:(UISwitch *)sw {
@@ -740,7 +772,7 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.editingPeer) {
-        if (indexPath.row != 2) return;
+        if (indexPath.row != 3) return;
         NSString *title = ((MXSettingsRowCell *)[tableView cellForRowAtIndexPath:indexPath]).titleLabel.text;
         UIAlertController *confirm = [UIAlertController alertControllerWithTitle:title
             message:MxPTxt(@"Сохранение удалённых включится для этого типа чатов во всех аккаунтах с учётом их правил.",
@@ -778,7 +810,8 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
             detail.accountDisplayName = name;
             detail.editingPeer = peerId;
             BOOL defaultOn = owner.chatMode != MxChatProtectionModeAllExcept;
-            detail.draftRule = [@{@"antiDelete": @(defaultOn), @"antiEdit": @(defaultOn)} mutableCopy];
+            detail.draftRule = [@{@"antiDelete": @(defaultOn), @"antiEdit": @(defaultOn),
+                @"silentBanner": @(MxProtectionIsChatSilent(owner.accountId, peerId))} mutableCopy];
             detail.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:MxPTxt(@"Добавить", @"Add")
                 style:UIBarButtonItemStyleDone target:detail action:@selector(saveDraftRule)];
             [weakPicker.navigationController pushViewController:detail animated:YES];

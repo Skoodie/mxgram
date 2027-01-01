@@ -180,3 +180,9 @@
 "JOURNAL_BEFORE" = "Было";
 "JOURNAL_AFTER" = "Стало";
 "JOURNAL_DIFF_HINT" = "Добавления подчёркнуты, удаления зачёркнуты. Нажмите, чтобы показать или скрыть прежний текст.";
+/* MX80: chat banners */
+"CHAT_SILENT_BANNER_TITLE" = "Тихий режим";
+"CHAT_SILENT_BANNER_SUBTITLE" = "Сохранять удалённые сообщения в журнал без баннеров для этого чата.";
+"DELETE_BANNER_BATCH_BY" = "Удалено %lu сообщений от %@";
+"DELETE_BANNER_BATCH_IN" = "Удалено %lu сообщений в %@";
+"DELETE_BANNER_OPEN_JOURNAL" = "Открыть этот чат в журнале";

@@ -178,3 +178,9 @@
 "JOURNAL_BEFORE" = "Before";
 "JOURNAL_AFTER" = "After";
 "JOURNAL_DIFF_HINT" = "Additions are underlined, deletions are struck through. Tap to show or hide previous text.";
+/* MX80: chat banners */
+"CHAT_SILENT_BANNER_TITLE" = "Silent mode";
+"CHAT_SILENT_BANNER_SUBTITLE" = "Keep saving deleted messages in the journal without showing banners for this chat.";
+"DELETE_BANNER_BATCH_BY" = "%lu messages deleted by %@";
+"DELETE_BANNER_BATCH_IN" = "%lu messages deleted in %@";
+"DELETE_BANNER_OPEN_JOURNAL" = "Open this chat in the journal";

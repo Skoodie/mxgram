@@ -1816,7 +1816,8 @@ class TLParser: NSObject {
         let author = row["authorName"] as? String ?? ""
         NotificationCenter.default.post(name: NSNotification.Name("MxShowDeleteBanner"), object: nil,
             userInfo: ["accountId": NSNumber(value: owner), "peer": NSNumber(value: key.peer),
-                       "peerName": bannerTitle(author, chat),
+                       "peerName": bannerTitle(author, chat), "chatTitle": chat,
+                       "authorName": author, "id": NSNumber(value: key.id),
                        "text": text, "username": info?["username"] ?? "",
                        "deferred": NSNumber(value: true)])
         mxLog(logDebug, catAntiDelete, "DeferredBannerRequested", reason: "launch_banner")
@@ -2174,14 +2175,19 @@ class TLParser: NSObject {
             let bText = textValue
             let bPeer = resolvedPeer
             let bUser = uname
+            let bannerAccountVersion = accountStateVersion()
             DispatchQueue.main.async {
-                guard currentAccountId() == ownId else { return }
+                guard confirmedActiveAccountId() == ownId,
+                      accountStateVersion() == bannerAccountVersion else { return }
                 NotificationCenter.default.post(
                     name: NSNotification.Name("MxShowDeleteBanner"),
                     object: nil,
                     userInfo: [
                         "accountId": NSNumber(value: ownId),
                         "peerName": bName,
+                        "chatTitle": baseName,
+                        "authorName": author.name,
+                        "id": NSNumber(value: id),
                         "text": bText,
                         "peer": NSNumber(value: bPeer),
                         "username": bUser
