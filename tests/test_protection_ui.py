@@ -32,8 +32,11 @@ class ProtectionUI(unittest.TestCase):
         layout = hooks.split("static void mxLayoutChatControls(", 1)[1].split("%hook ASDisplayNode", 1)[0]
         self.assertIn("ChatPinnedMessageTitlePanelNode", hooks)
         self.assertIn("CGRectGetMaxY(bounds) + 8.0", layout)
-        self.assertIn("right - 32.0, top", layout)
-        self.assertIn("right - 104.0, top", layout)
+        # Both controls use the same pinned-panel-adjusted top with live avatar geometry.
+        self.assertIn("shieldCenterX - buttonHeight * 0.5, top, buttonHeight, buttonHeight", layout)
+        self.assertIn("CGRectMake(pillX, top, pillWidth, buttonHeight)", layout)
+        self.assertLess(layout.index("CGRectGetMaxY(bounds) + 8.0"), layout.index("CGRect shieldFrame ="))
+        self.assertIn("shieldCenterX = CGRectGetMidX(avatarRect)", layout)
         self.assertIn("box.object = nil", layout)
         self.assertIn("mxUpdatePinnedPanel(self, NO)", hooks)
 

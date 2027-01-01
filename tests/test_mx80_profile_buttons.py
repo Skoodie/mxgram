@@ -9,6 +9,7 @@ UI = ROOT / "Sources/tgapi/UI"
 HOOKS = (UI / "UIHooks.xm").read_text(encoding="utf-8")
 PROFILE = (UI / "MxPeerDetails.inc").read_text(encoding="utf-8")
 MENU = (UI / "Mx.m").read_text(encoding="utf-8")
+OVERLAYS = (UI / "MxOverlaySettingsViewController.m").read_text(encoding="utf-8")
 HELPERS = (ROOT / "Sources/tgapi/MxSettingsHelpers.m").read_text(encoding="utf-8")
 LAYOUT = HOOKS.split("static void mxLayoutChatControls(", 1)[1].split("static void mxUpdateChatAvatar", 1)[0]
 
@@ -82,39 +83,48 @@ class ChatButtonSettingsTests(unittest.TestCase):
     def test_both_preferences_are_exportable_and_resettable(self):
         schema = section(HELPERS, "static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema", "NSArray<NSString *> *mxExportableSettingKeys")
         menu = section(MENU, "- (void)showOverlayButtonsMenu", "- (void)showSafeModePrompt")
+        self.assertIn("MxOverlaySettingsViewController", menu)
         for key in ("kChatButtonsCompact", "kChatButtonsOnLeft"):
             self.assertIn(f"{key}: @(MxSettingTypeBool)", schema)
-            self.assertIn(f"forKey:{key}", menu)
+            self.assertIn(f"forKey:{key}", OVERLAYS)
             self.assertIn(f"boolForKey:{key}", LAYOUT)
         self.assertIn("for (NSString *key in mxExportableSettingKeys())", HELPERS)
         self.assertIn("[arr addObject:key]", HELPERS)
 
     def test_left_right_compact_normal_fit_safe_area_with_touch_targets(self):
-        # Exercise actual frame expressions across portrait/landscape safe areas.
-        right_shield = "right - buttonHeight, top, buttonHeight, buttonHeight"
-        right_pill = "right - buttonHeight - 8.0 - pillWidth, top, pillWidth, buttonHeight"
-        left_shield = "left, top, buttonHeight, buttonHeight"
-        left_pill = "left + buttonHeight + 8.0, top, pillWidth, buttonHeight"
-        for expression in (right_shield, right_pill, left_shield, left_pill):
-            self.assertIn(f"CGRectMake({expression})", LAYOUT)
-        self.assertIn("right - 32.0, top, 32.0, 32.0", LAYOUT)
-        self.assertIn("right - 104.0, top, 64.0, 32.0", LAYOUT)
-        for width, safe_left, safe_right in ((320, 0, 0), (390, 0, 0), (844, 59, 59)):
-            for compact in (False, True):
-                for on_left in (False, True):
-                    values = dict(right=width-safe_right-12, left=safe_left+12, top=160,
-                                  buttonHeight=layout_metric("buttonHeight", compact),
-                                  pillWidth=layout_metric("pillWidth", compact))
-                    expressions = (left_shield, left_pill) if on_left else (right_shield, right_pill)
-                    frames = [eval(f"({expr})", {"__builtins__": {}}, values) for expr in expressions]
-                    for x, y, w, h in frames:
-                        expanded_x = max(0, (44-w)/2)
-                        self.assertGreaterEqual(x-expanded_x, safe_left)
-                        self.assertLessEqual(x+w+expanded_x, width-safe_right)
-                        self.assertGreaterEqual(y-max(0, (44-h)/2), 152)
-                    self.assertEqual(frames[0][3], frames[1][3])
-                    self.assertEqual(frames[1][0]-frames[0][0]-frames[0][2] if on_left
-                                     else frames[0][0]-frames[1][0]-frames[1][2], 8)
+        # Exercise the production center/frame formulas, including a live avatar
+        # whose inset differs from the fallback and asymmetric landscape insets.
+        shield = "shieldCenterX - buttonHeight * 0.5, top, buttonHeight, buttonHeight"
+        pill = "pillX, top, pillWidth, buttonHeight"
+        self.assertIn(f"CGRectMake({shield})", LAYOUT)
+        self.assertIn(f"CGRectMake({pill})", LAYOUT)
+        self.assertIn("shieldCenterX = CGRectGetMidX(avatarRect)", LAYOUT)
+        self.assertIn("shieldCenterX = safeLeft + safeRight - shieldCenterX", LAYOUT)
+        self.assertIn("CGFloat pillX = onLeft ? CGRectGetMaxX(shieldFrame) + 8.0", LAYOUT)
+        self.assertIn(": CGRectGetMinX(shieldFrame) - 8.0 - pillWidth", LAYOUT)
+        for width, safe_left, safe_right in ((320, 0, 0), (390, 0, 0), (844, 59, 59), (844, 59, 21)):
+            for avatar_inset in (24, 28, 35):
+                for compact in (False, True):
+                    for on_left in (False, True):
+                        right_center = width-safe_right-avatar_inset
+                        center = safe_left+(width-safe_right)-right_center if on_left else right_center
+                        values = dict(shieldCenterX=center, top=160,
+                                      buttonHeight=layout_metric("buttonHeight", compact),
+                                      pillWidth=layout_metric("pillWidth", compact))
+                        shield_frame = eval(f"({shield})", {"__builtins__": {}}, values)
+                        pill_x = (shield_frame[0]+shield_frame[2]+8 if on_left
+                                  else shield_frame[0]-8-values["pillWidth"])
+                        values["pillX"] = pill_x
+                        pill_frame = eval(f"({pill})", {"__builtins__": {}}, values)
+                        for x, y, w, h in (shield_frame, pill_frame):
+                            expanded_x = max(0, (44-w)/2)
+                            self.assertGreaterEqual(x-expanded_x, safe_left)
+                            self.assertLessEqual(x+w+expanded_x, width-safe_right)
+                            self.assertGreaterEqual(y-max(0, (44-h)/2), 152)
+                        self.assertEqual(shield_frame[0]+shield_frame[2]/2, center)
+                        self.assertEqual(pill_frame[3], shield_frame[3])
+                        self.assertEqual(pill_frame[0]-shield_frame[0]-shield_frame[2] if on_left
+                                         else shield_frame[0]-pill_frame[0]-pill_frame[2], 8)
 
     def test_size_changes_resize_contents_and_preserve_accessibility_hit_area(self):
         self.assertLess(layout_metric("buttonHeight", True), layout_metric("buttonHeight", False))
@@ -139,7 +149,9 @@ class ChatButtonSettingsTests(unittest.TestCase):
         self.assertIn("top + buttonHeight + 8.0", LAYOUT)
         observers = section(HOOKS, "- (void)mxEnsureChatObservers {", "- (void)viewDidLoad {")
         self.assertIn("addObserverForName:NSUserDefaultsDidChangeNotification", observers)
-        self.assertIn("if (controller.isViewLoaded) mxLayoutChatControls(controller.view)", observers)
+        self.assertIn("if (controller.isViewLoaded) {", observers)
+        self.assertIn("mxUpdateChatDeletedPill(controller, YES)", observers)
+        self.assertIn("mxLayoutChatControls(controller.view)", observers)
         self.assertIn('"mxChatButtonsLayoutObs", nil', observers)
         self.assertIn("removeObserver:layoutToken", observers)
 

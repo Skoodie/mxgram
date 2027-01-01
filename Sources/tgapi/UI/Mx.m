@@ -5,6 +5,7 @@
 #import "../MxSettingsHelpers.h"
 #import "../MxProtectionPolicy.h"
 #import "MxMessageProtectionViewController.h"
+#import "MxOverlaySettingsViewController.h"
 #import "MxProfileTrackingViewController.h"
 #import "MxDebugLogViewController.h"
 #import "MxDesignSystem.h"
@@ -159,22 +160,43 @@ static NSURL *MxLogChatURLForEntry(NSDictionary *entry) {
 #include "MxJournalCard.inc"
 #include "MxJournalStorage.inc"
 
+// Swiftgram 25c6e3b6 OpenUrl.swift handles user?id as local CloudUser peer info.
+// Message authors and chat peers are distinct identities. Never use a group
+// username as an author's profile when a message has no confirmed sender.
 static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
+  int64_t author = [entry[@"authorId"] longLongValue];
+  if (author <= 0) author = [entry[@"fromId"] longLongValue];
+  if (author > 0) {
+    return [NSURL URLWithString:[NSString stringWithFormat:@"tg://user?id=%lld", author]];
+  }
+  int64_t peer = [entry[@"peer"] longLongValue];
+  if (peer <= 0) return nil;
   NSString *username = entry[@"username"];
-  if (![username isKindOfClass:NSString.class]) return nil;
-  if ([username hasPrefix:@"@"]) username = [username substringFromIndex:1];
-  if (!username.length) return nil;
-  NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:
-      @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"];
-  if ([username rangeOfCharacterFromSet:valid.invertedSet].location != NSNotFound) return nil;
-  return [NSURL URLWithString:[NSString stringWithFormat:@"tg://resolve?domain=%@&profile", username]];
+  if ([username isKindOfClass:NSString.class]) {
+    if ([username hasPrefix:@"@"]) username = [username substringFromIndex:1];
+    NSCharacterSet *valid = [NSCharacterSet characterSetWithCharactersInString:
+        @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"];
+    if (username.length && [username rangeOfCharacterFromSet:valid.invertedSet].location == NSNotFound) {
+      return [NSURL URLWithString:[NSString stringWithFormat:@"tg://resolve?domain=%@&profile", username]];
+    }
+  }
+  return [NSURL URLWithString:[NSString stringWithFormat:@"tg://user?id=%lld", peer]];
+}
+
+static NSString *MxLogChatActionTitle(NSDictionary *entry) {
+  int64_t peer = [entry[@"peer"] longLongValue];
+  NSString *type = entry[@"type"];
+  if ([type isEqualToString:@"group"]) return TGLoc(@"MX82_OPEN_GROUP");
+  if ([type isEqualToString:@"channel"] || peer < -1000000000000LL) return TGLoc(@"MX82_OPEN_CHANNEL");
+  if (peer < 0) return TGLoc(@"MX82_OPEN_GROUP");
+  return TGLoc(@"MX82_OPEN_CHAT");
 }
 
 @implementation MxSearchableLogViewController
 
 - (void)viewDidLoad {
   [super viewDidLoad];
-  self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+  self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
 
   self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -706,22 +728,28 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
 }
 
 - (void)openJournalURL:(NSURL *)url {
+  int64_t account = self.scopedAccountId;
+  uint64_t version = [TLParser accountStateVersion];
+  if (![self canUseJournalMenuForAccount:account]) return;
+  // Recheck after dismiss/pop: an account may change while UIKit animates.
+  BOOL scoped = self.unifiedMode;
+  void (^open)(void) = ^{
+    if (scoped && (account <= 0 || account != [TLParser confirmedActiveAccountId] ||
+                   version != [TLParser accountStateVersion])) return;
+    MxOpenTelegramURL(url);
+  };
   if (self.presentingViewController) {
-    [self dismissViewControllerAnimated:YES completion:^{
-      MxOpenTelegramURL(url);
-    }];
+    [self dismissViewControllerAnimated:YES completion:open];
   } else if (self.navigationController) {
     [self.navigationController popToRootViewControllerAnimated:YES];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      MxOpenTelegramURL(url);
-    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), open);
   } else {
-    MxOpenTelegramURL(url);
+    open();
   }
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-  [tableView deselectRowAtIndexPath:indexPath animated:YES];
+  [tableView deselectRowAtIndexPath:indexPath animated:NO];
   NSDictionary *entry = [self journalEntryAtIndexPath:indexPath];
   if (!entry || (self.unifiedMode && self.scopedAccountId != [TLParser confirmedActiveAccountId])) return;
   MxHapticLight();
@@ -735,7 +763,17 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
       }
     }
     [UIView performWithoutAnimation:^{
-      [tableView reloadRowsAtIndexPaths:affected withRowAnimation:UITableViewRowAnimationNone];
+      for (NSIndexPath *path in affected) {
+        MXJournalCard *cell = (MXJournalCard *)[tableView cellForRowAtIndexPath:path];
+        NSDictionary *item = [self journalEntryAtIndexPath:path];
+        if ([cell isKindOfClass:MXJournalCard.class] && item) {
+          [cell configure:item tab:self.sourceControl.selectedSegmentIndex placeholder:nil
+                expanded:[item isEqual:self.expandedEdit]];
+        }
+      }
+      // Keep the same card/backing views while recalculating the expanded height.
+      [tableView performBatchUpdates:nil completion:nil];
+      [tableView layoutIfNeeded];
     }];
     return;
   }
@@ -779,6 +817,36 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
                               [TLParser confirmedActiveAccountId] == account);
 }
 
+// Preview only the rounded card. UIKit's default full-cell preview supplies
+// an opaque platter behind transparent margins on some iOS versions.
+- (UITargetedPreview *)journalPreviewForTableView:(UITableView *)tableView
+    configuration:(UIContextMenuConfiguration *)configuration {
+  if (![configuration.identifier isKindOfClass:NSDictionary.class]) return nil;
+  NSDictionary *identity = (NSDictionary *)configuration.identifier;
+  int64_t account = [identity[@"account"] longLongValue];
+  if (![self canUseJournalMenuForAccount:account] ||
+      [identity[@"version"] unsignedLongLongValue] != [TLParser accountStateVersion]) return nil;
+  NSIndexPath *path = identity[@"path"];
+  if (![path isKindOfClass:NSIndexPath.class] ||
+      ![[self journalEntryAtIndexPath:path] isEqual:identity[@"entry"]]) return nil;
+  MXJournalCard *cell = (MXJournalCard *)[tableView cellForRowAtIndexPath:path];
+  if (![cell isKindOfClass:MXJournalCard.class] || !cell.panel.window) return nil;
+  UIPreviewParameters *parameters = [UIPreviewParameters new];
+  parameters.backgroundColor = UIColor.clearColor;
+  parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:cell.panel.bounds cornerRadius:22.0];
+  return [[UITargetedPreview alloc] initWithView:cell.panel parameters:parameters];
+}
+
+- (UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForHighlightingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration {
+  return [self journalPreviewForTableView:tableView configuration:configuration];
+}
+
+- (UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForDismissingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration {
+  return [self journalPreviewForTableView:tableView configuration:configuration];
+}
+
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
     contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
   NSDictionary *entry = [self journalEntryAtIndexPath:indexPath];
@@ -790,7 +858,8 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   uint64_t contextVersion = [TLParser accountStateVersion];
   __weak typeof(self) weakSelf = self;
 
-  return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+  return [UIContextMenuConfiguration configurationWithIdentifier:@{@"path": indexPath, @"account": @(account),
+      @"version": @(contextVersion), @"entry": entry} previewProvider:nil
     actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggestedActions) {
       NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
       [actions addObject:[UIAction actionWithTitle:MxTxt(@"Копировать", @"Copy")
@@ -834,7 +903,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
         [actions addObject:jump];
       }
       if (chatURL) {
-        [actions addObject:[UIAction actionWithTitle:MxTxt(@"Открыть чат", @"Open chat")
+        [actions addObject:[UIAction actionWithTitle:MxLogChatActionTitle(entry)
             image:[UIImage systemImageNamed:@"bubble.left"] identifier:nil handler:^(__unused UIAction *action) {
           if ([weakSelf canUseJournalMenuForAccount:account]) [weakSelf openJournalURL:chatURL];
         }]];
@@ -913,7 +982,7 @@ static uint64_t mxCheckAccountVersion;
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.title = MxTxt(@"Совместимость", @"Compatibility");
-  self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+  self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
 
   UITableView *tv = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
   tv.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1049,9 +1118,10 @@ static uint64_t mxCheckAccountVersion;
   self.menuSource = [MXMenuSource new];
   self.menuSource.owner = self;
   [self.menuSource refresh];
-  UITableView *table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleGrouped];
+  UITableView *table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];
   table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-  table.backgroundColor = UIColor.systemGroupedBackgroundColor;
+  self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+  table.backgroundColor = [MXSettingsStyle pageBackgroundColor];
   table.rowHeight = UITableViewAutomaticDimension;
   table.estimatedRowHeight = 60;
   table.sectionFooterHeight = CGFLOAT_MIN;
@@ -1114,70 +1184,8 @@ static uint64_t mxCheckAccountVersion;
 }
 
 - (void)showOverlayButtonsMenu {
-  NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-  BOOL hideAll = [d boolForKey:kHideAllOverlays];
-  BOOL showPill = [d objectForKey:kShowDeletedPill] == nil ? YES : [d boolForKey:kShowDeletedPill];
-  BOOL hideShield = [d boolForKey:kHideChatShieldButton];
-  BOOL compact = [d boolForKey:kChatButtonsCompact];
-  BOOL onLeft = [d boolForKey:kChatButtonsOnLeft];
-  BOOL hideId = [d boolForKey:kHideProfileIdBadge];
-  BOOL hideGhost = [d boolForKey:kHideProfileGhostButton];
-
-  UIAlertController *sheet = [UIAlertController
-      alertControllerWithTitle:MxTxt(@"Кнопки и значки вне меню", @"Buttons Outside Menu")
-                       message:MxTxt(@"Скрывает только кнопки на экране. Все функции продолжают работать.", @"Hides buttons only. All features keep working.")
-                preferredStyle:UIAlertControllerStyleActionSheet];
-  __weak typeof(self) weakSelf = self;
-  void (^toggleAndReopen)(void (^)(void)) = ^(void (^work)(void)) {
-    work();
-    [d synchronize];
-    MxHapticLight();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      [weakSelf showOverlayButtonsMenu];
-    });
-  };
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideAll ? @"✓" : @"○", MxTxt(@"Скрыть все кнопки вне меню", @"Hide all buttons outside menu")]
-                                            style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!hideAll forKey:kHideAllOverlays]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", !showPill ? @"✓" : @"○", MxTxt(@"Скрыть корзину в чате", @"Hide chat trash button")]
-                                            style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!showPill forKey:kShowDeletedPill]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideShield ? @"✓" : @"○", MxTxt(@"Скрыть щит в чате", @"Hide chat shield button")]
-                                            style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!hideShield forKey:kHideChatShieldButton]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@: %@", TGLoc(@"CHAT_BUTTON_SIZE"),
-                                                   TGLoc(compact ? @"CHAT_BUTTON_COMPACT" : @"CHAT_BUTTON_NORMAL")]
-                                            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!compact forKey:kChatButtonsCompact]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@: %@", TGLoc(@"CHAT_BUTTON_POSITION"),
-                                                   TGLoc(onLeft ? @"CHAT_BUTTON_LEFT" : @"CHAT_BUTTON_RIGHT")]
-                                            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!onLeft forKey:kChatButtonsOnLeft]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideId ? @"✓" : @"○", MxTxt(@"Скрыть кнопку # в профиле", @"Hide # badge in profile")]
-                                            style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!hideId forKey:kHideProfileIdBadge]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideGhost ? @"✓" : @"○", MxTxt(@"Скрыть глаз Невидимки в профиле", @"Hide Ghost eye in profile")]
-                                            style:UIAlertActionStyleDefault
-                                          handler:^(UIAlertAction *a) {
-    toggleAndReopen(^{ [d setBool:!hideGhost forKey:kHideProfileGhostButton]; });
-  }]];
-  [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleCancel handler:nil]];
-  if (sheet.popoverPresentationController) {
-    sheet.popoverPresentationController.sourceView = self.view;
-    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
-  }
-  mxProtectMenuController(sheet);
-  [self presentViewController:sheet animated:YES completion:nil];
+  MxOverlaySettingsViewController *page = [MxOverlaySettingsViewController new];
+  [self.navigationController pushViewController:page animated:YES];
 }
 
 - (void)showSafeModePrompt {
@@ -1446,7 +1454,7 @@ static uint64_t mxCheckAccountVersion;
       [[UITableView alloc] initWithFrame:CGRectZero
                                    style:UITableViewStyleInsetGrouped];
   self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
-  self.tableView.backgroundColor = UIColor.clearColor;
+  self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
   self.tableView.separatorInset = [MXSettingsStyle separatorInset];
   if (@available(iOS 15.0, *)) {
     self.tableView.sectionHeaderTopPadding = 6.0;
@@ -2358,7 +2366,15 @@ static uint64_t mxCheckAccountVersion;
       }
     }
 
-    [cell configureIconSymbol:@"eye.fill" color:[UIColor systemGreenColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:14.0];
+    cell.iconSlotWidth.constant = 34.0;
+    cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
+    cell.iconView.clipsToBounds = YES;
+    cell.iconView.layer.cornerRadius = 17.0;
+    NSString *avatar = [self canUseGhostException:entry]
+        ? [TLParser cachedSettingsAvatarForId:peerId.longLongValue accountId:self.ghostExceptionsAccountId] : nil;
+    cell.iconView.image = mxJournalAvatar(avatar, [MxGhostExceptions displayNameForEntry:entry], peerId.longLongValue);
+    cell.iconView.hidden = NO;
     cell.titleLabel.text = [MxGhostExceptions displayNameForEntry:entry];
 
     NSString *handle = entry[kMxGhostExceptionUsername];
@@ -3664,6 +3680,8 @@ static uint64_t mxCheckAccountVersion;
         @"title": title,
         @"peerName": pName,
         @"displayName": displayName,
+        @"authorId": entry[@"authorId"] ?: @0,
+        @"fromId": entry[@"fromId"] ?: @0,
         @"avatarPeer": @(avatarPeer),
         @"avatarName": author.length ? author : pName,
         @"avatar": [TLParser cachedAvatarForId:avatarPeer accountId:accId] ?: @"",
@@ -3705,6 +3723,8 @@ static uint64_t mxCheckAccountVersion;
         @"title": title,
         @"peerName": pName,
         @"displayName": displayName,
+        @"authorId": entry[@"authorId"] ?: @0,
+        @"fromId": entry[@"fromId"] ?: @0,
         @"avatarPeer": @(avatarPeer),
         @"avatarName": author.length ? author : pName,
         @"avatar": [TLParser cachedAvatarForId:avatarPeer accountId:accId] ?: @"",

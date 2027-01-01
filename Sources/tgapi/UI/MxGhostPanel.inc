@@ -579,7 +579,7 @@
   }
 
   if (!q.length || [MxTxt(@"Кто видит активность Исключения", @"Who sees activity Exceptions") localizedCaseInsensitiveContainsString:q]) {
-    [sections addObject:[@[@[@"exceptions", MxTxt(@"Кто видит активность", @"Who sees activity"), @"person.2.fill", UIColor.systemBlueColor]] mutableCopy]];
+    [sections addObject:[@[@[@"exceptions", TGLoc(@"MX82_GHOST_EXCEPTIONS"), @"person.2.fill", UIColor.systemBlueColor]] mutableCopy]];
     [titles addObject:MxTxt(@"Исключения", @"Exceptions")];
     [kinds addObject:@3];
   }
@@ -840,7 +840,7 @@
     page.menuRoute = @(GHOST_EXCEPTIONS);
     page.menuParent = self.host;
     page.hasPendingChanges = self.host.hasPendingChanges;
-    page.title = MxTxt(@"Исключения", @"Exceptions");
+    page.title = TGLoc(@"MX82_GHOST_EXCEPTIONS");
     [self.navigationController pushViewController:page animated:YES];
   } else if ([key isKindOfClass:NSNumber.class]) {
     NSUInteger i = [key unsignedIntegerValue];

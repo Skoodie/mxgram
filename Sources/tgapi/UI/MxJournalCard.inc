@@ -94,6 +94,10 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   if (!(self = [super initWithStyle:style reuseIdentifier:key])) return nil;
   self.backgroundColor = UIColor.clearColor;
   self.selectionStyle = UITableViewCellSelectionStyleNone;
+  self.contentView.backgroundColor = UIColor.clearColor;
+  self.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
+  self.selectedBackgroundView = [UIView new];
+  self.selectedBackgroundView.backgroundColor = UIColor.clearColor;
   _panel = [UIView new];
   _panel.layer.cornerRadius = 22;
   _panel.layer.cornerCurve = kCACornerCurveContinuous;
@@ -241,8 +245,12 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   self.accessibilityValue = nil;
   self.accessibilityHint = nil;
 }
+- (void)setSelected:(BOOL)selected animated:(BOOL)animated {
+  [super setSelected:selected animated:NO];
+  self.panel.backgroundColor = [MXSettingsStyle cardBackgroundColor];
+}
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated {
-  [super setHighlighted:highlighted animated:animated];
-  self.panel.backgroundColor = highlighted ? UIColor.systemGray4Color : [MXSettingsStyle cardBackgroundColor];
+  [super setHighlighted:highlighted animated:NO];
+  self.panel.backgroundColor = [MXSettingsStyle cardBackgroundColor];
 }
 @end

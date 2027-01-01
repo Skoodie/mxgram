@@ -28,6 +28,8 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)key {
   if (!(self = [super initWithStyle:style reuseIdentifier:key])) return nil;
   self.backgroundColor = UIColor.clearColor;
+  self.contentView.backgroundColor = UIColor.clearColor;
+  self.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
   self.selectionStyle = UITableViewCellSelectionStyleNone;
   self.isAccessibilityElement = YES;
   self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -72,8 +74,8 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   [NSLayoutConstraint activateConstraints:@[
     [_panel.topAnchor constraintEqualToAnchor:body.topAnchor],
     [_panel.bottomAnchor constraintEqualToAnchor:body.bottomAnchor],
-    [_panel.leadingAnchor constraintEqualToAnchor:body.leadingAnchor constant:16],
-    [_panel.trailingAnchor constraintEqualToAnchor:body.trailingAnchor constant:-16],
+    [_panel.leadingAnchor constraintEqualToAnchor:body.leadingAnchor],
+    [_panel.trailingAnchor constraintEqualToAnchor:body.trailingAnchor],
     minimum,
     [_badge.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:16],
     [_badge.centerYAnchor constraintEqualToAnchor:_panel.centerYAnchor],
@@ -117,6 +119,7 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   self.groups = @[
     @[
       @[@(GHOST_MODE), @"eye.slash.fill", UIColor.systemPurpleColor, MxTxt(@"Невидимка", @"Ghost mode"), MxTxt(@"Онлайн, прочтение, набор текста и истории", @"Online, read receipts, typing and stories")],
+      @[@(GHOST_EXCEPTIONS), @"person.2.fill", UIColor.systemBlueColor, TGLoc(@"MX82_GHOST_EXCEPTIONS"), TGLoc(@"MX82_GHOST_EXCEPTIONS_HINT")],
       @[@(MXJournal), @"clock.arrow.circlepath", UIColor.systemTealColor, MxTxt(@"Журнал сообщений", @"Saved messages"), MxTxt(@"Удалённые и изменённые сообщения", @"Deleted and edited messages")],
       @[@(MXProtection), @"lock.shield.fill", UIColor.systemRedColor, MxTxt(@"Защита сообщений", @"Message protection"), MxTxt(@"Выбор аккаунта и защищённых чатов", @"Accounts and protected chats")]
     ],
@@ -147,7 +150,7 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
   label.translatesAutoresizingMaskIntoConstraints = NO;
   [header addSubview:label];
   [NSLayoutConstraint activateConstraints:@[
-    [label.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:27],
+    [label.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:11],
     [label.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-6]
   ]];
   return header;

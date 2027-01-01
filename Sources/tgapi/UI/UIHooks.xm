@@ -28,6 +28,8 @@ static atomic_llong sMxLastKnownUserId = 0;
 static NSMapTable<UIView *, NSNumber *> *mxCaptureOverlays;
 static atomic_bool sMxHideDuringCapture = false;
 static BOOL mxTakingChatSnapshot;
+// Mounted profile headers only; weak membership cannot keep an old account UI alive.
+static NSHashTable *mxVisibleProfileHeaders;
 
 static BOOL mxRecordingHidesOverlays(UIView *view) {
     if (!atomic_load(&sMxHideDuringCapture)) return NO;
@@ -1060,6 +1062,7 @@ static void showWelcomeAlertIfNeeded() {
 @property (nonatomic, readonly) UIView *view;
 @property (nonatomic, copy, readonly) NSArray *subnodes;
 - (id)peer;
+- (void)setNeedsLayout;
 @end
 
 static ASDisplayNode *findNodeByClassNamePrefix(ASDisplayNode *root, NSString *prefix) {
@@ -1075,6 +1078,28 @@ static ASDisplayNode *findNodeByClassNamePrefix(ASDisplayNode *root, NSString *p
         }
     } @catch (NSException *e) {}
     return nil;
+}
+
+static void mxTrackProfileHeader(ASDisplayNode *node, BOOL visible) {
+    if (!NSThread.isMainThread) {
+        __weak ASDisplayNode *weakNode = node;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (weakNode) mxTrackProfileHeader(weakNode, visible); });
+        return;
+    }
+    if (!mxVisibleProfileHeaders) mxVisibleProfileHeaders = [NSHashTable weakObjectsHashTable];
+    if (visible) [mxVisibleProfileHeaders addObject:node];
+    else [mxVisibleProfileHeaders removeObject:node];
+}
+
+static void mxRelayoutProfileOverlays(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ mxRelayoutProfileOverlays(); });
+        return;
+    }
+    // Reuse the normal node layout hook for peer/account validation and injection.
+    for (ASDisplayNode *header in mxVisibleProfileHeaders.allObjects) {
+        if (header.view.window) [header setNeedsLayout];
+    }
 }
 
 static BOOL mxHideAllOverlaysEnabled(void) {
@@ -3312,7 +3337,9 @@ static void mxLayoutChatControls(UIView *root) {
     CGFloat pillWidth = compact ? 56.0 : 64.0;
     CGFloat safeTop = root.safeAreaInsets.top > 0 ? root.safeAreaInsets.top : 44.0;
     __block CGFloat top = safeTop + 56.0;
-    CGFloat right = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 12.0;
+    CGFloat safeLeft = CGRectGetMinX(root.bounds) + root.safeAreaInsets.left;
+    CGFloat safeRight = CGRectGetMaxX(root.bounds) - root.safeAreaInsets.right;
+    CGFloat shieldCenterX = safeRight - 28.0;
     CGFloat midY = CGRectGetMidY(root.bounds);
 
     MxWeakBox *avatarBox = objc_getAssociatedObject(root, "mxChatAvatar");
@@ -3322,8 +3349,9 @@ static void mxLayoutChatControls(UIView *root) {
         CGFloat midX = CGRectGetMidX(root.bounds);
         if (!CGRectIsEmpty(avatarRect) && CGRectGetMidX(avatarRect) > midX &&
             CGRectGetMaxY(avatarRect) <= midY) {
-            CGFloat maxRight = CGRectGetWidth(root.bounds) - root.safeAreaInsets.right - 4.0;
-            right = MIN(maxRight, MAX(104.0, CGRectGetMidX(avatarRect) + 16.0));
+            // Read current geometry, not a cached frame. The same center works
+            // for both control sizes and after a navigation/rotation layout.
+            shieldCenterX = CGRectGetMidX(avatarRect);
             top = MAX(top, CGRectGetMaxY(avatarRect) + 8.0);
         }
     }
@@ -3362,17 +3390,12 @@ static void mxLayoutChatControls(UIView *root) {
 
     UIView *shield = [root viewWithTag:kMxChatProtectionTag];
     UIView *pill = [root viewWithTag:kMxChatDeletedPillTag];
-    CGRect shieldFrame = CGRectMake(right - 32.0, top, 32.0, 32.0);
-    CGRect pillFrame = CGRectMake(right - 104.0, top, 64.0, 32.0);
-    if (compact) {
-        shieldFrame = CGRectMake(right - buttonHeight, top, buttonHeight, buttonHeight);
-        pillFrame = CGRectMake(right - buttonHeight - 8.0 - pillWidth, top, pillWidth, buttonHeight);
-    }
-    if (onLeft) {
-        CGFloat left = root.safeAreaInsets.left + 12.0;
-        shieldFrame = CGRectMake(left, top, buttonHeight, buttonHeight);
-        pillFrame = CGRectMake(left + buttonHeight + 8.0, top, pillWidth, buttonHeight);
-    }
+    // Mirror the actual avatar inset in the safe navigation area on the left.
+    if (onLeft) shieldCenterX = safeLeft + safeRight - shieldCenterX;
+    CGRect shieldFrame = CGRectMake(shieldCenterX - buttonHeight * 0.5, top, buttonHeight, buttonHeight);
+    CGFloat pillX = onLeft ? CGRectGetMaxX(shieldFrame) + 8.0
+                          : CGRectGetMinX(shieldFrame) - 8.0 - pillWidth;
+    CGRect pillFrame = CGRectMake(pillX, top, pillWidth, buttonHeight);
     if (shield && !CGRectEqualToRect(shield.frame, shieldFrame)) shield.frame = shieldFrame;
     if (pill && !CGRectEqualToRect(pill.frame, pillFrame)) pill.frame = pillFrame;
     shield.layer.cornerRadius = buttonHeight * 0.5;
@@ -3436,10 +3459,16 @@ static void mxUpdateChatAvatar(ASDisplayNode *node, BOOL attached) {
             box = [MxWeakBox new];
             objc_setAssociatedObject(root, "mxChatAvatar", box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        box.object = avatarView;
+        // 25c6e3b6: ChatAvatarNavigationNode owns a 44pt source container,
+        // with AvatarNode inset inside it. Track the actual image's view;
+        // a status replacement has the same wrapper center as a fallback.
+        ASDisplayNode *imageNode = findNodeByClassNamePrefix(node, @"AvatarNode");
+        UIView *imageView = imageNode.view;
+        box.object = imageView && !imageView.hidden ? imageView : avatarView;
     } else {
         MxWeakBox *box = objc_getAssociatedObject(root, "mxChatAvatar");
-        if (box.object == node.view) box.object = nil;
+        UIView *cachedAvatar = box.object;
+        if (cachedAvatar == node.view || [cachedAvatar isDescendantOfView:node.view]) box.object = nil;
         host.object = nil;
     }
     mxLayoutChatControls(root);
@@ -3498,6 +3527,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     uint32_t flags = mxNodeFlagsForClass([self class]);
     if (flags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
     if (flags & kMxNodeFlagChatAvatar) mxUpdateChatAvatar(self, YES);
+    if (flags & kMxNodeFlagProfileHeader) mxTrackProfileHeader(self, YES);
     // Include visible messages for snapshot masking even with protection off.
     if (flags & kMxNodeFlagChatMessage) mxTrackMessageNode(self);
 }
@@ -3506,6 +3536,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     uint32_t flags = mxNodeFlagsForClass([self class]);
     if (flags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, NO);
     if (flags & kMxNodeFlagChatAvatar) mxUpdateChatAvatar(self, NO);
+    if (flags & kMxNodeFlagProfileHeader) mxTrackProfileHeader(self, NO);
     if (flags & kMxNodeFlagChatMessage) {
         @synchronized (activeMessageNodes) { [activeMessageNodes removeObject:self]; }
     }
@@ -3549,6 +3580,7 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     }
 
     if (nodeFlags & kMxNodeFlagProfileHeader) {
+        mxTrackProfileHeader(self, YES);
         NSString *cls = NSStringFromClass([self class]);
         long long peerId = 0;
         peerId = [[NSClassFromString(@"TLParser") performSelector:@selector(getPeerIdFromNode:) withObject:self] longLongValue];
@@ -4370,7 +4402,10 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     id layoutToken = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
         object:NSUserDefaults.standardUserDefaults queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
             UIViewController *controller = weakSelf;
-            if (controller.isViewLoaded) mxLayoutChatControls(controller.view);
+            if (controller.isViewLoaded) {
+                mxUpdateChatDeletedPill(controller, YES);
+                mxLayoutChatControls(controller.view);
+            }
         }];
     objc_setAssociatedObject(self, "mxChatButtonsLayoutObs", layoutToken, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     id accTok = [[NSNotificationCenter defaultCenter]
@@ -4751,6 +4786,7 @@ static void hook() {
                      queue:nil
                 usingBlock:^(NSNotification *note) {
                     mxRefreshUIPrefs();
+                    mxRelayoutProfileOverlays();
                 }];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
