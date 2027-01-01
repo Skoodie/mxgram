@@ -99,6 +99,7 @@ class TLParser: NSObject {
         accountStateLock.unlock()
 
         if changed {
+            invalidatePostboxAvatarCache()
             adoptUnscopedSelfDestructIds(for: userId)
             UserDefaults.standard.set(userId, forKey: "MxLastKnownUserId")
             MxProtectionRegisterKnownAccountId(userId)
@@ -137,6 +138,7 @@ class TLParser: NSObject {
     /// Explicitly invalidates `_confirmedAccountId` back to 0 on confirmed logout,
     /// account removal, or lost context. Never call for transient nil lookups.
     @objc static func invalidateConfirmedActiveAccount(reason: String) {
+        invalidatePostboxAvatarCache()
         accountStateLock.lock()
         let prev = _confirmedAccountId
         guard prev != 0 else {
@@ -1125,6 +1127,7 @@ class TLParser: NSObject {
 
     private static func clearPostboxMediaDirsCacheLocked() {
         _postboxMediaDirsCache.removeAll()
+        invalidatePostboxAvatarCache()
     }
 
     private static func postboxMediaDirs(forAccountId accountId: Int64, forceRefresh: Bool = false) -> [URL] {
@@ -2855,6 +2858,7 @@ class TLParser: NSObject {
 
     @objc static func clearAccountMapping(forUserId userId: Int64) {
         guard userId > 0 else { return }
+        invalidatePostboxAvatarCache()
         invalidateNetworkContexts(for: userId)
         MxProtectionRemoveKnownAccountId(userId)
         clearSelfDestructIds(forAccountId: userId)
@@ -5462,14 +5466,28 @@ class TLParser: NSObject {
     private static var avatarsDirty = false
 
     private static var avatarPostboxPathCache = [String: String]()
+    private static var avatarPostboxCacheEpoch: UInt64 = 0
+
+    private static func invalidatePostboxAvatarCache() {
+        peerNameQueue.async(flags: .barrier) {
+            avatarPostboxCacheEpoch &+= 1
+            avatarPostboxPathCache.removeAll()
+        }
+    }
 
     private static func resolvePostboxAvatarPath(accountId: Int64, photoId: Int64, dcId: Int32) -> String? {
         guard accountId > 0, photoId != 0, dcId > 0 else { return nil }
         let cacheKey = "\(accountId):\(photoId):\(dcId)"
-        if let cached = peerNameQueue.sync(execute: { avatarPostboxPathCache[cacheKey] }) {
-            return cached.isEmpty ? nil : cached
-        }
+        let state = peerNameQueue.sync { (avatarPostboxPathCache[cacheKey], avatarPostboxCacheEpoch) }
         let fm = FileManager.default
+        if let cached = state.0 {
+            if fm.fileExists(atPath: cached) { return cached }
+            peerNameQueue.async(flags: .barrier) {
+                if avatarPostboxCacheEpoch == state.1, avatarPostboxPathCache[cacheKey] == cached {
+                    avatarPostboxPathCache.removeValue(forKey: cacheKey)
+                }
+            }
+        }
         let maxBytes = 4 * 1024 * 1024
         let candidates = [
             "telegram-peer-photo-size-\(dcId)-\(photoId)-0-0-0",
@@ -5491,9 +5509,13 @@ class TLParser: NSObject {
             }
             if found != nil { break }
         }
-        peerNameQueue.async(flags: .barrier) {
-            if avatarPostboxPathCache.count > 500 { avatarPostboxPathCache.removeAll() }
-            avatarPostboxPathCache[cacheKey] = found ?? ""
+        // Do not cache misses: Postbox may download the image after this lookup.
+        if let path = found {
+            peerNameQueue.async(flags: .barrier) {
+                guard avatarPostboxCacheEpoch == state.1 else { return }
+                if avatarPostboxPathCache.count >= 500 { avatarPostboxPathCache.removeAll() }
+                avatarPostboxPathCache[cacheKey] = path
+            }
         }
         return found
     }
@@ -6332,10 +6354,17 @@ class TLParser: NSObject {
                 linkedCommunityId: data.linkedCommunityId,
                 pinnedMsgId: data.pinnedMsgId
             )), true)
-        case .chat(_):
-            // Basic chats have no noforwards flag; masking generic chat flags
-            // corrupts admin rights/migration bits, so leave them untouched.
-            return (chat, false)
+        case let .chat(data):
+            // Layer 236 chat#41cbf256: only noforwards is flags.25.
+            let newFlags = stripForwards ? data.flags & ~(1 << 25) : data.flags
+            guard newFlags != data.flags else { return (chat, false) }
+            recordActivity("forward")
+            return (.chat(Api.Chat.Cons_chat(
+                flags: newFlags, id: data.id, title: data.title, photo: data.photo,
+                participantsCount: data.participantsCount, date: data.date,
+                version: data.version, migratedTo: data.migratedTo,
+                adminRights: data.adminRights, defaultBannedRights: data.defaultBannedRights
+            )), true)
         default:
             return (chat, false)
         }

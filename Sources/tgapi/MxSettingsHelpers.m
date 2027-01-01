@@ -145,6 +145,11 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             kDisableScreenshotNotification: @(MxSettingTypeBool),
             kDeleteBanner: @(MxSettingTypeBool),
             kShowDeletedPill: @(MxSettingTypeBool),
+            // Resettable keys are derived from this schema as well.
+            kHideAllOverlays: @(MxSettingTypeBool),
+            kHideChatShieldButton: @(MxSettingTypeBool),
+            kHideProfileIdBadge: @(MxSettingTypeBool),
+            kHideProfileGhostButton: @(MxSettingTypeBool),
             kHideMxDuringCapture: @(MxSettingTypeBool),
             kProtectMxMenuCapture: @(MxSettingTypeBool),
             kSavePhotoPreviews: @(MxSettingTypeBool),

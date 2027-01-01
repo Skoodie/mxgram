@@ -93,6 +93,7 @@ enum {
     kMxNodeFlagAccessibilityArea = 1 << 4,
     kMxNodeFlagPinnedPanel       = 1 << 5,
     kMxNodeFlagChatAvatar        = 1 << 6,
+    kMxNodeFlagTitleContainer    = 1 << 7,
 };
 
 static __thread uintptr_t sMxTLLastNodeClass = 0;
@@ -136,6 +137,7 @@ static uint32_t mxNodeFlagsForClass(Class cls) {
             [name containsString:@"ChatControllerTitlePanelNodeContainer"] ||
             [name containsString:@"TitlePanelNode"]) flags |= kMxNodeFlagPinnedPanel;
         if ([name containsString:@"ChatAvatarNavigationNode"]) flags |= kMxNodeFlagChatAvatar;
+        if ([name containsString:@"TitlePanelNodeContainer"]) flags |= kMxNodeFlagTitleContainer;
     }
 
     os_unfair_lock_lock(&lock);
@@ -2540,7 +2542,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         };
 
         // Peer Info (#) button on TOP, matching Telegram's "Edit" pill size
-        BOOL showInfoBtn = (peerId != 0) && atomic_load(&sMxShowPeerInfo);
+        BOOL showInfoBtn = (peerId != 0) && atomic_load(&sMxShowPeerInfo) && !hideInfoBtn;
         if (!showInfoBtn) {
             if (existingInfo) [existingInfo removeFromSuperview];
         } else {
@@ -2602,7 +2604,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
         }
 
         // Ghost Eye button BELOW # (or at topStart if # is disabled)
-        BOOL showEye = (peerId > 0 && !isOwnProfile);
+        BOOL showEye = (peerId > 0 && !isOwnProfile) && !hideGhostBtn;
         if (!showEye) {
             if (existing) [existing removeFromSuperview];
         } else {
@@ -3147,6 +3149,34 @@ static BOOL mxViewIsVisibleInRoot(UIView *view, UIView *root) {
     return YES;
 }
 
+// A current-context GalleryController is a sibling view, not a UIKit modal.
+// Return the root child that contains it, without relying on modal presentation.
+static UIView *mxChatGallerySurface(UIView *root) {
+    // Upstream PresentationContext inserts the gallery root directly here.
+    // Inspect only root children/responder chains, never the message view tree.
+    for (UIView *child in root.subviews) {
+        if (child.hidden) continue;
+        UIResponder *responder = child;
+        for (NSUInteger i = 0; responder && i < 8; i++, responder = responder.nextResponder) {
+            if ([responder isKindOfClass:UIViewController.class]) {
+                if ([NSStringFromClass(responder.class) containsString:@"GalleryController"]) return child;
+                break;
+            }
+        }
+    }
+    return nil;
+}
+
+static void mxRaiseChatControl(UIViewController *vc, UIView *control) {
+    if (!control || control.superview != vc.view) return;
+    UIView *gallery = mxChatGallerySurface(vc.view);
+    if (gallery && gallery != control) {
+        [vc.view insertSubview:control belowSubview:gallery];
+    } else if (!vc.presentedViewController) {
+        [vc.view bringSubviewToFront:control];
+    }
+}
+
 // Keep the panels and avatar weak and scoped to the chat that owns them.
 // Panel heights change with pinned messages, add-contact/report banners,
 // font sizes, and the current Swiftgram layout.
@@ -3172,8 +3202,7 @@ static void mxLayoutChatControls(UIView *root) {
 
     void (^applyPanelBottom)(UIView *) = ^(UIView *panel) {
         if (!mxViewIsVisibleInRoot(panel, root)) return;
-        NSString *clsName = NSStringFromClass([panel class]);
-        if ([clsName containsString:@"TitlePanelNodeContainer"]) {
+        if ([objc_getAssociatedObject(panel, "mxTitlePanelIsContainer") boolValue]) {
             for (UIView *sub in panel.subviews) {
                 if (!mxViewIsVisibleInRoot(sub, root)) continue;
                 CGRect bounds = [sub convertRect:sub.bounds toView:root];
@@ -3210,6 +3239,12 @@ static void mxLayoutChatControls(UIView *root) {
     if (shield && !CGRectEqualToRect(shield.frame, shieldFrame)) shield.frame = shieldFrame;
     if (pill && !CGRectEqualToRect(pill.frame, pillFrame)) pill.frame = pillFrame;
     UIView *card = [root viewWithTag:kMxChatDeletedCardTag];
+    UIView *gallery = mxChatGallerySurface(root);
+    if (gallery) {
+        if (shield.superview == root && shield != gallery) [root insertSubview:shield belowSubview:gallery];
+        if (pill.superview == root && pill != gallery) [root insertSubview:pill belowSubview:gallery];
+        if (card.superview == root && card != gallery) [root insertSubview:card belowSubview:gallery];
+    }
     if (card && !card.hidden) {
         CGFloat left = root.safeAreaInsets.left + 12.0;
         CGFloat width = MAX(0.0, CGRectGetWidth(root.bounds) - root.safeAreaInsets.left - root.safeAreaInsets.right - 24.0);
@@ -3267,6 +3302,9 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     UIView *root = host.object;
     if (attached) {
         UIView *panel = node.view;
+        // The backing UIView is _ASDisplayView; retain only the node's type bit.
+        BOOL isContainer = (mxNodeFlagsForClass(node.class) & kMxNodeFlagTitleContainer) != 0;
+        objc_setAssociatedObject(panel, "mxTitlePanelIsContainer", @(isContainer), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIResponder *responder = panel;
         while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
         UIViewController *controller = (UIViewController *)responder;
@@ -3929,7 +3967,7 @@ static void mxUpdateChatDeletedCard(UIViewController *vc, MxChatDeletedPillHelpe
         card.layer.masksToBounds = YES;
         card.layer.borderWidth = 0.5;
         card.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
-        card.layer.zPosition = 890.0;
+        // Keep the card below current-context media presentation surfaces.
 
         UIImageView *thumb = [[UIImageView alloc] initWithFrame:CGRectZero];
         thumb.tag = 10;
@@ -4013,9 +4051,9 @@ static void mxUpdateChatDeletedCard(UIViewController *vc, MxChatDeletedPillHelpe
     card.accessibilityLabel = [NSString stringWithFormat:MxHookTxt(@"Удалённое сообщение: %@", @"Deleted message: %@"), textValue];
     card.accessibilityHint = MxHookTxt(@"Нажмите, чтобы открыть журнал чата", @"Tap to open the chat log");
     mxLayoutChatControls(vc.view);
-    [vc.view bringSubviewToFront:card];
+    mxRaiseChatControl(vc, card);
     UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
-    if (shield) [vc.view bringSubviewToFront:shield];
+    mxRaiseChatControl(vc, shield);
 }
 
 static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
@@ -4143,11 +4181,9 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     UIView *card = [vc.view viewWithTag:kMxChatDeletedCardTag];
     if (card) mxSetOverlayHidden(card, NO);
     mxLayoutChatControls(vc.view);
-    if (!vc.presentedViewController) {
-        [vc.view bringSubviewToFront:pill];
-        UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
-        if (shield) [vc.view bringSubviewToFront:shield];
-    }
+    mxRaiseChatControl(vc, pill);
+    UIView *shield = [vc.view viewWithTag:kMxChatProtectionTag];
+    mxRaiseChatControl(vc, shield);
 }
 
 @interface UIViewController (MxChatObserversPrivate)
