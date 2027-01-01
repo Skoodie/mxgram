@@ -821,8 +821,9 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
 // an opaque platter behind transparent margins on some iOS versions.
 - (UITargetedPreview *)journalPreviewForTableView:(UITableView *)tableView
     configuration:(UIContextMenuConfiguration *)configuration {
-  if (![configuration.identifier isKindOfClass:NSDictionary.class]) return nil;
-  NSDictionary *identity = (NSDictionary *)configuration.identifier;
+  id rawIdentifier = (id)configuration.identifier;
+  if (![rawIdentifier isKindOfClass:NSDictionary.class]) return nil;
+  NSDictionary *identity = (NSDictionary *)rawIdentifier;
   int64_t account = [identity[@"account"] longLongValue];
   if (![self canUseJournalMenuForAccount:account] ||
       [identity[@"version"] unsignedLongLongValue] != [TLParser accountStateVersion]) return nil;
