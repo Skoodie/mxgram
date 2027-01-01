@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.87",
-      "versionDate": "2027-01-01T17:34:00+01:00",
-      "versionDescription": "MxGram mx78 (test42, коммит fbb8edc) — всё из test41 (13.5.1.86) + центровка щита по аватару и отступ ниже всех верхних панелей («Добавить в контакты», закреп и др.), скрытие щита/корзины поверх полноэкранного видео, переход к сохранённым удалённым сообщениям из журнала.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test42/Swiftgram-13.5.1-Mx-test42.ipa",
-      "size": 95466339,
+      "version": "13.5.1.88",
+      "versionDate": "2027-01-01T20:50:00+01:00",
+      "versionDescription": "MxGram mx79 (test43, коммит 102e5cc) — все 13 фиксов аудита (MX-01–MX-13) и 18 фиксов меню (MNU-01–MNU-18): строгая изоляция аккаунтов и исключений Ghost, надёжный импорт NSE-кэша, очистка превью и медиа, видимый выбор точки на карте, ограниченный preview-баннер, noforwards для обычных групп, центровка/панели/галерея и доступность VoiceOver.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx79-test43/Swiftgram-13.5.1-Mx-test43.ipa",
+      "size": 95485245,
       "versions": [
+        {
+          "version": "13.5.1.88",
+          "date": "2027-01-01T20:50:00+01:00",
+          "localizedDescription": "MxGram mx79 (test43, коммит 102e5cc) — все 13 фиксов аудита (MX-01–MX-13) и 18 фиксов меню (MNU-01–MNU-18): строгая изоляция аккаунтов и исключений Ghost, надёжный импорт NSE-кэша, очистка превью и медиа, видимый выбор точки на карте, ограниченный preview-баннер, noforwards для обычных групп, центровка/панели/галерея и доступность VoiceOver.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx79-test43/Swiftgram-13.5.1-Mx-test43.ipa",
+          "size": 95485245
+        },
         {
           "version": "13.5.1.87",
           "date": "2027-01-01T17:34:00+01:00",
