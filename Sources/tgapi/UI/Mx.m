@@ -770,9 +770,13 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
       if (weakSelf.unifiedMode && messageId > 0 && peer != 0 && weakSelf.sourceControl.selectedSegmentIndex != 2) {
         BOOL deleted = entry[@"oldText"] == nil;
         BOOL visible = MxVisibleJournalMessage(account, peer, messageId, deleted) != nil;
-        BOOL canOpenPost = !deleted && peer < -1000000000000LL;
-        NSString *title = visible || canOpenPost ? MxTxt(@"Перейти к сообщению", @"Go to message")
-                                                 : MxTxt(@"Сообщение не видно в чате", @"Message not visible in chat");
+        BOOL keptDeleted = deleted && account == [TLParser confirmedActiveAccountId] &&
+                           [TLParser shouldKeepDeletedId:messageId peer:peer];
+        BOOL canOpenPost = (!deleted || keptDeleted) && peer < -1000000000000LL;
+        BOOL canOpenKeptChat = keptDeleted && !canOpenPost && peer != 0;
+        NSString *title = (visible || canOpenPost || canOpenKeptChat)
+                              ? MxTxt(@"Перейти к сообщению", @"Go to message")
+                              : MxTxt(@"Сообщение не видно в чате", @"Message not visible in chat");
         UIAction *jump = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"arrow.up.right.square"]
             identifier:nil handler:^(__unused UIAction *action) {
           if (![weakSelf canUseJournalMenuForAccount:account]) return;
@@ -782,9 +786,22 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
             long long channel = -peer - 1000000000000LL;
             NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"tg://privatepost?channel=%lld&post=%d", channel, messageId]];
             [weakSelf openJournalURL:url];
+            if (deleted) {
+              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                MxHighlightJournalMessage(account, peer, messageId, YES);
+              });
+            }
+          } else if (canOpenKeptChat) {
+            NSURL *url = peer > 0
+                ? [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?user_id=%lld&message_id=%d", peer, messageId]]
+                : [NSURL URLWithString:[NSString stringWithFormat:@"tg://openmessage?chat_id=%lld&message_id=%d", -peer, messageId]];
+            [weakSelf openJournalURL:url];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+              MxHighlightJournalMessage(account, peer, messageId, YES);
+            });
           }
         }];
-        if (!visible && !canOpenPost) jump.attributes = UIMenuElementAttributesDisabled;
+        if (!visible && !canOpenPost && !canOpenKeptChat) jump.attributes = UIMenuElementAttributesDisabled;
         [actions addObject:jump];
       }
       if (chatURL) {
