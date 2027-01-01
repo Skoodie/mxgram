@@ -39,6 +39,17 @@ class ChatJournalTests(unittest.TestCase):
         filtered = section(MAIN, "- (void)applyLogFilter", "- (void)searchBar:")
         self.assertIn('[item[@"peer"] longLongValue] != self.journalPeer', filtered)
 
+    def test_host_display_node_class_is_resolved_at_runtime(self):
+        refresh = section(HOOKS, "static void mxUpdateChatDeletedPill(", "@interface UIViewController (MxChatObserversPrivate)")
+        self.assertIn('Class displayNodeClass = objc_getClass("ASDisplayNode")', refresh)
+        self.assertIn("displayNodeClass && [avatarNode isKindOfClass:displayNodeClass]", refresh)
+        self.assertIn("mxCacheChatAvatar(avatarNode, vc.view)", refresh)
+        self.assertIn("avatarBox.object = nil", refresh)
+        # A direct class message/property emits _OBJC_CLASS_$_ASDisplayNode,
+        # which this injected dylib cannot link from the host's framework.
+        self.assertNotRegex(HOOKS, r"\bASDisplayNode\s*\.\s*class\b")
+        self.assertNotRegex(HOOKS, r"\[\s*ASDisplayNode\s+class\s*\]")
+
     def test_shared_grouped_surface_keeps_round_cards_and_clear_selection(self):
         view = section(MAIN, "@implementation MxSearchableLogViewController", "- (void)dealloc")
         self.assertIn("style:UITableViewStyleInsetGrouped", view)

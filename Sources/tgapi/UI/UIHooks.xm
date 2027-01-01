@@ -3959,7 +3959,9 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     // UIKit navigation-button hosting changes frames without guaranteeing an
     // ASDisplayNode layout callback. Refresh from this controller on every pass.
     ASDisplayNode *avatarNode = (ASDisplayNode *)[TLParser getChatAvatarNavigationNodeFromController:vc];
-    if ([avatarNode isKindOfClass:ASDisplayNode.class]) {
+    // AsyncDisplayKit belongs to the host app; do not emit a dylib class reference.
+    Class displayNodeClass = objc_getClass("ASDisplayNode");
+    if (displayNodeClass && [avatarNode isKindOfClass:displayNodeClass]) {
         mxCacheChatAvatar(avatarNode, vc.view);
     } else {
         MxWeakBox *avatarBox = objc_getAssociatedObject(vc.view, "mxChatAvatar");
