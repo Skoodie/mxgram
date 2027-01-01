@@ -3789,6 +3789,7 @@ static uint64_t mxCheckAccountVersion;
                                  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
                                  mxResetUserSettings(defaults);
                                  [TLParser clearSavedMedia];
+                                 [TLParser clearPhotoPreviews];
                                  MxProtectionReloadCache();
                                  mxSyncSettingsToSharedGroup();
                                  [MxGhostExceptions resetAll];
@@ -3857,6 +3858,7 @@ static uint64_t mxCheckAccountVersion;
                                  NSUInteger rejected = 0;
                                  BOOL fakeLocBlocked = NO;
                                  NSUInteger imported = mxImportSettingsDictionary(dict, defaults, &rejected, &fakeLocBlocked);
+                                  if (![defaults boolForKey:kSavePhotoPreviews]) [TLParser clearPhotoPreviews];
                                  MxProtectionReloadCache();
                                  mxSyncSettingsToSharedGroup();
                                  MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Settings imported",

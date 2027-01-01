@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 
-// Per-peer opt-out from Ghost Mode.
+// Account-scoped per-peer opt-out from Ghost Mode.
 //
 // A peer on this list keeps seeing your real typing indicators and read
 // receipts, while Ghost Mode stays in force for everyone else.
@@ -14,8 +14,8 @@
 //      MTProto user_id. Channels pack a namespace into the high bits and would
 //      need normalisation to match.
 //
-// Thread safety: containsPeerId: is called from -[MTRequest setPayload:...],
-// which runs on the MTProto queue rather than the main thread. The backing set
+// Thread safety: account-explicit lookups run from MTRequestMessageService
+// on the MTProto queue rather than the main thread. The backing set
 // is cached in memory and every access goes through one lock, so the hot path
 // never touches NSUserDefaults.
 
@@ -30,7 +30,12 @@ extern NSString *const kMxGhostExceptionsChangedNotification;
 
 @interface MxGhostExceptions : NSObject
 
+// UI wrappers use the confirmed foreground account on main only.
 + (BOOL)containsPeerId:(int64_t)peerId;
+// Network callers must always supply the transport owner; unknown fails closed.
++ (BOOL)containsPeerId:(int64_t)peerId accountId:(int64_t)accountId;
++ (void)addPeerId:(int64_t)peerId accountId:(int64_t)accountId
+             name:(NSString *)name username:(NSString *)username;
 
 + (void)addPeerId:(int64_t)peerId
              name:(NSString *)name

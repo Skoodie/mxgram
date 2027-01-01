@@ -215,6 +215,7 @@ NSArray<NSString *> *mxResettableSettingKeys(void) {
         // while never being exported and never deleting message/profile logs or migration flags.
         [arr addObject:kBackgroundNotificationCache];
         [arr addObject:kGhostExceptions];
+        [arr addObject:kGhostExceptionsByAccount];
         [arr addObject:@"MxGhostCustomSelection"];
         [arr addObject:kSkipDeletedPeers];
         // Profile tracking is per-account; reset must clear the maps with the

@@ -102,7 +102,9 @@ class SavedMediaInvariants(unittest.TestCase):
         self.assertIn("private static func removeMediaFiles(forEntries entries: [[String: Any]])", parser)
         self.assertIn("private static func removeMediaFiles(accountId: Int64, peer: Int64? = nil)", parser)
         self.assertIn("private static func dropPendingMediaRefs(accountId: Int64, peer: Int64? = nil)", parser)
-        self.assertIn("if !removedDeleted.isEmpty { removeMediaFiles(forEntries: removedDeleted) }", parser)
+        self.assertIn("removeMediaFiles(forEntries: removedDeleted)", parser)
+        removal = parser.split("private static func removeMessageJournalRecords", 1)[1].split("private static func notifyMessageJournalChanged", 1)[0]
+        self.assertIn("cleanupPhotoPreviewsLocked()", removal)
         self.assertIn("if _deletedLogCache.count > 200 {", parser)
         self.assertIn("removeMediaFiles(forEntries: dropped)", parser)
         self.assertIn("dropPendingMediaRefs(accountId: accountId)", parser)

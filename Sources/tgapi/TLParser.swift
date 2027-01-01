@@ -80,6 +80,9 @@ class TLParser: NSObject {
     }
 
     private static func currentAccountId() -> Int64 {
+        if Thread.current.threadDictionary[responseParsingKey] != nil {
+            return responseStorageAccountId()
+        }
         let confirmed = confirmedActiveAccountId()
         if confirmed > 0 { return confirmed }
         return 0
@@ -945,7 +948,8 @@ class TLParser: NSObject {
 
     /// Schedules a snapshot for writing off the caller's barrier. The caller
     /// passes a COW value snapshot taken at the moment of mutation.
-    private static func mxScheduleJSONSave(_ obj: Any, name: String) {
+    @discardableResult
+    private static func mxScheduleJSONSave(_ obj: Any, name: String) -> UInt64 {
         mxIOLock.lock()
         let generation = (mxIOGeneration[name] ?? 0) &+ 1
         mxIOGeneration[name] = generation
@@ -956,6 +960,7 @@ class TLParser: NSObject {
         if startWorker {
             mxIOQueue.async { mxDrainIOWrites() }
         }
+        return generation
     }
 
     /// Schedules a file operation (e.g. removing a directory) after pending
@@ -1078,6 +1083,51 @@ class TLParser: NSObject {
         return base.appendingPathComponent(savedMediaDirName, isDirectory: true)
     }
 
+    private static let photoPreviewEpochLock = NSLock()
+    private static var photoPreviewEpoch: UInt64 = 0
+
+    private static func currentPhotoPreviewEpoch() -> UInt64 {
+        photoPreviewEpochLock.lock()
+        defer { photoPreviewEpochLock.unlock() }
+        return photoPreviewEpoch
+    }
+
+    private static func photoPreviewEpochIsCurrent(_ epoch: UInt64) -> Bool {
+        return UserDefaults.standard.bool(forKey: photoPreviewsKey) && currentPhotoPreviewEpoch() == epoch
+    }
+
+    private static func photoPreviewFileName(_ value: Any?) -> String? {
+        guard let ref = value as? String, ref.hasPrefix("file:") else { return nil }
+        let name = String(ref.dropFirst(5))
+        guard !name.isEmpty, name.count <= 160, !name.contains("/"),
+              !name.contains("\\"), !name.contains("..") else { return nil }
+        return name
+    }
+
+    // Called under deletedQueue's barrier. Bump before scheduling deletion;
+    // new copies capture their epoch under that queue and are ordered after it.
+    private static func cleanupPhotoPreviewsLocked() {
+        photoPreviewEpochLock.lock()
+        photoPreviewEpoch &+= 1
+        photoPreviewEpochLock.unlock()
+        let retained = Set(_deletedLogCache.compactMap { photoPreviewFileName($0["photoPreview"]) })
+        guard let dir = photoPreviewsDir else { return }
+        mxScheduleIOBlock {
+            let fm = FileManager.default
+            guard let files = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+            for name in files where !retained.contains(name) {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private static func dropPendingPhotoRefsLocked(accountId: Int64, peer: Int64? = nil) {
+        let prefix = peer.map { "\(accountId):\($0):" } ?? "\(accountId):"
+        pendingPhotoPreviews = pendingPhotoPreviews.filter { !$0.key.hasPrefix(prefix) }
+        pendingPhotoRefs = pendingPhotoRefs.filter { !$0.key.hasPrefix(prefix) }
+        mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
+    }
+
     private static func isSafePhotoSizeSpec(_ spec: String) -> Bool {
         guard !spec.isEmpty, spec.count <= 16 else { return false }
         for scalar in spec.unicodeScalars {
@@ -1185,8 +1235,8 @@ class TLParser: NSObject {
         return out
     }
 
-    private static func persistPhotoPreviewFromPostbox(ref: [String: Any], accountId: Int64, peer: Int64, id: Int32) -> String? {
-        guard accountId > 0, id != 0,
+    private static func persistPhotoPreviewFromPostbox(ref: [String: Any], accountId: Int64, peer: Int64, id: Int32, epoch: UInt64) -> String? {
+        guard photoPreviewEpochIsCurrent(epoch), accountId > 0, id != 0,
               let photoId = (ref["id"] as? NSNumber)?.int64Value, photoId != 0,
               let dcId = (ref["dc"] as? NSNumber)?.int32Value, dcId > 0,
               let dir = photoPreviewsDir else { return nil }
@@ -1194,19 +1244,19 @@ class TLParser: NSObject {
         var preferred = ["x", "m", "y", "w", "z", "s"]
         for t in declared where !t.isEmpty && !preferred.contains(t) { preferred.append(t) }
         let cachedDirs = postboxMediaDirs(forAccountId: accountId)
-        if let hit = copyPhotoPreviewFromPostbox(mediaDirs: cachedDirs, preferred: preferred, dcId: dcId, photoId: photoId, accountId: accountId, peer: peer, id: id, dir: dir) {
+        if let hit = copyPhotoPreviewFromPostbox(mediaDirs: cachedDirs, preferred: preferred, dcId: dcId, photoId: photoId, accountId: accountId, peer: peer, id: id, dir: dir, epoch: epoch) {
             return hit
         }
         // Lazy revalidation: the Postbox directories may not have existed (or
         // may have changed) when the cache was populated.
         let refreshedDirs = postboxMediaDirs(forAccountId: accountId, forceRefresh: true)
         if refreshedDirs != cachedDirs {
-            return copyPhotoPreviewFromPostbox(mediaDirs: refreshedDirs, preferred: preferred, dcId: dcId, photoId: photoId, accountId: accountId, peer: peer, id: id, dir: dir)
+            return copyPhotoPreviewFromPostbox(mediaDirs: refreshedDirs, preferred: preferred, dcId: dcId, photoId: photoId, accountId: accountId, peer: peer, id: id, dir: dir, epoch: epoch)
         }
         return nil
     }
 
-    private static func copyPhotoPreviewFromPostbox(mediaDirs: [URL], preferred: [String], dcId: Int32, photoId: Int64, accountId: Int64, peer: Int64, id: Int32, dir: URL) -> String? {
+    private static func copyPhotoPreviewFromPostbox(mediaDirs: [URL], preferred: [String], dcId: Int32, photoId: Int64, accountId: Int64, peer: Int64, id: Int32, dir: URL, epoch: UInt64) -> String? {
         let fm = FileManager.default
         let maxBytes = 8 * 1024 * 1024
         for mediaDir in mediaDirs {
@@ -1221,16 +1271,22 @@ class TLParser: NSObject {
                       let data = try? Data(contentsOf: candidate, options: .mappedIfSafe),
                       let ext = supportedImageExtension(data),
                       isSupportedImageData(data) else { continue }
-                if !fm.fileExists(atPath: dir.path) {
-                    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                }
                 let fileName = "\(accountId)_\(peer)_\(id)_\(photoId).\(ext)"
                 let dest = dir.appendingPathComponent(fileName)
-                do {
-                    try data.write(to: dest, options: .atomic)
-                    return "file:\(fileName)"
-                } catch {
-                    return nil
+                // Serialize actual writes with cleanup, outside deletedQueue.
+                return mxIOQueue.sync {
+                    guard photoPreviewEpochIsCurrent(epoch) else { return nil }
+                    do {
+                        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                        try data.write(to: dest, options: .atomic)
+                        guard photoPreviewEpochIsCurrent(epoch) else {
+                            try? fm.removeItem(at: dest)
+                            return nil
+                        }
+                        return "file:\(fileName)"
+                    } catch {
+                        return nil
+                    }
                 }
             }
         }
@@ -1285,16 +1341,12 @@ class TLParser: NSObject {
             pendingPhotoPreviews.removeAll()
             pendingPhotoRefs.removeAll()
             mxScheduleJSONSave([String: [String: Any]](), name: "pending_photo_refs.json")
-            if let dir = photoPreviewsDir {
-                mxScheduleIOBlock {
-                    try? FileManager.default.removeItem(at: dir)
-                }
-            }
             var changed = false
             for index in _deletedLogCache.indices {
                 if _deletedLogCache[index].removeValue(forKey: "photoPreview") != nil { changed = true }
             }
             if changed { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
+            cleanupPhotoPreviewsLocked()
         }
     }
 
@@ -1921,6 +1973,7 @@ class TLParser: NSObject {
         var deferredMediaRef: [String: Any]?
         let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
         let photoPreviewsEnabled = UserDefaults.standard.bool(forKey: photoPreviewsKey)
+        let previewEpoch = deletedQueue.sync { currentPhotoPreviewEpoch() }
         let savedMediaEnabled = UserDefaults.standard.bool(forKey: savedMediaKey)
         // Copy the Postbox file before taking the barrier: this is file I/O and
         // must never run while holding deletedQueue's barrier.
@@ -1929,7 +1982,7 @@ class TLParser: NSObject {
         if photoPreviewsEnabled {
             let peekRef = deletedQueue.sync { pendingPhotoRefs[photoKey] }
             if let ref = peekRef {
-                precomputedPreview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
+                precomputedPreview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, epoch: previewEpoch)
             }
         }
         if savedMediaEnabled {
@@ -1948,7 +2001,7 @@ class TLParser: NSObject {
             if savedMediaRef != nil {
                 mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json")
             }
-            if photoPreviewsEnabled {
+            if photoPreviewsEnabled && photoPreviewEpochIsCurrent(previewEpoch) {
                 var preview: String? = precomputedPreview
                 if preview == nil { preview = memPreview }
                 if preview == nil, let ref = savedRef {
@@ -1979,7 +2032,9 @@ class TLParser: NSObject {
                 if exPeer == resolvedPeer {
                     if !isPending && exStatus == "pending" {
                         var upgraded = entry
-                        if upgraded["photoPreview"] == nil { upgraded["photoPreview"] = existing["photoPreview"] }
+                        if photoPreviewEpochIsCurrent(previewEpoch), upgraded["photoPreview"] == nil {
+                            upgraded["photoPreview"] = existing["photoPreview"]
+                        }
                         if savedMediaEnabled {
                             for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] where upgraded[key] == nil {
                                 if let value = existing[key] { upgraded[key] = value }
@@ -2005,7 +2060,7 @@ class TLParser: NSObject {
                     if exPeer == 0 && !isPending && exStatus != "resolved" {
                         var upgraded = entry
                         if upgraded["photoPreview"] == nil,
-                           photoPreviewsEnabled {
+                           photoPreviewsEnabled && photoPreviewEpochIsCurrent(previewEpoch) {
                             upgraded["photoPreview"] = existing["photoPreview"]
                         }
                         if savedMediaEnabled {
@@ -2026,15 +2081,20 @@ class TLParser: NSObject {
                 let dropped = Array(_deletedLogCache.suffix(from: 200))
                 _deletedLogCache = Array(_deletedLogCache.prefix(200))
                 removeMediaFiles(forEntries: dropped)
+                cleanupPhotoPreviewsLocked()
             }
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             inserted = true
         }
+        if !inserted && dupReason != "upgraded_pending" && precomputedPreview != nil {
+            deletedQueue.async(flags: .barrier) { cleanupPhotoPreviewsLocked() }
+        }
         // Rare race: the pending ref appeared between the pre-read and the
         // barrier. Resolve it now, outside the barrier, and attach it afterwards.
-        if photoPreviewsEnabled, let ref = deferredPreviewRef, inserted || dupReason == "upgraded_pending" {
-            if let preview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id) {
+        if photoPreviewsEnabled && photoPreviewEpochIsCurrent(previewEpoch), let ref = deferredPreviewRef, inserted || dupReason == "upgraded_pending" {
+            if let preview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, epoch: previewEpoch) {
                 deletedQueue.sync(flags: .barrier) {
+                    guard photoPreviewEpochIsCurrent(previewEpoch) else { return }
                     if let idx = _deletedLogCache.firstIndex(where: {
                         let exAcc = ($0["accountId"] as? NSNumber)?.int64Value ?? 0
                         let exId = ($0["id"] as? NSNumber)?.int32Value ?? 0
@@ -2278,6 +2338,8 @@ class TLParser: NSObject {
                 let acc = (entry["accountId"] as? NSNumber)?.int64Value ?? 0
                 return acc != accountId
             }
+            dropPendingPhotoRefsLocked(accountId: accountId)
+            cleanupPhotoPreviewsLocked()
             dropPendingMediaRefs(accountId: accountId)
             removeMediaFiles(accountId: accountId)
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
@@ -2355,7 +2417,10 @@ class TLParser: NSObject {
         let removedDeleted = _deletedLogCache.filter(matches)
         _deletedLogCache.removeAll(where: matches)
         _editedLogCache.removeAll(where: matches)
-        if !removedDeleted.isEmpty { removeMediaFiles(forEntries: removedDeleted) }
+        if !removedDeleted.isEmpty {
+            removeMediaFiles(forEntries: removedDeleted)
+            cleanupPhotoPreviewsLocked()
+        }
         if beforeDeleted != _deletedLogCache.count { mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json") }
         if beforeEdited != _editedLogCache.count { mxScheduleJSONSave(_editedLogCache, name: "edited_log.json") }
         return beforeDeleted != _deletedLogCache.count || beforeEdited != _editedLogCache.count
@@ -2376,6 +2441,8 @@ class TLParser: NSObject {
                 let p = (entry["peer"] as? NSNumber)?.int64Value ?? 0
                 return !(acc == accountId && p == peer)
             }
+            dropPendingPhotoRefsLocked(accountId: accountId, peer: peer)
+            cleanupPhotoPreviewsLocked()
             dropPendingMediaRefs(accountId: accountId, peer: peer)
             removeMediaFiles(accountId: accountId, peer: peer)
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
@@ -2564,6 +2631,14 @@ class TLParser: NSObject {
 
     private static let responseAccountGateKey = "MxTLParserResponseAccountAllowed"
     private static let currentNetworkContextKey = "MxTLParserCurrentNetworkContext"
+    private static let responseParsingKey = "MxTLParserResponseParsing"
+
+    // Storage follows the transport owner, including background B while A is visible.
+    // An absent/retired transport must never borrow the foreground identity.
+    private static func responseStorageAccountId() -> Int64 {
+        let owner = accountIdForNetworkContext(currentParsingNetworkContext())
+        return owner > 0 ? owner : 0
+    }
     private static let networkContextLock = NSLock()
     private static let networkContextToUserId = NSMapTable<AnyObject, NSNumber>.weakToStrongObjects()
 
@@ -2655,9 +2730,10 @@ class TLParser: NSObject {
         return active !== (response as AnyObject)
     }
 
-    private static func pushResponseAccountGate(_ networkContext: Any?) -> (gate: Any?, context: Any?) {
+    private static func pushResponseAccountGate(_ networkContext: Any?) -> (gate: Any?, context: Any?, parsing: Any?) {
         let dict = Thread.current.threadDictionary
-        let prev = (dict[responseAccountGateKey], dict[currentNetworkContextKey])
+        let prev = (dict[responseAccountGateKey], dict[currentNetworkContextKey], dict[responseParsingKey])
+        dict[responseParsingKey] = NSNumber(value: true)
         if isForeignResponseContext(networkContext) {
             dict[responseAccountGateKey] = NSNumber(value: false)
         }
@@ -2669,7 +2745,7 @@ class TLParser: NSObject {
         return prev
     }
 
-    private static func popResponseAccountGate(_ previous: (gate: Any?, context: Any?)) {
+    private static func popResponseAccountGate(_ previous: (gate: Any?, context: Any?, parsing: Any?)) {
         let dict = Thread.current.threadDictionary
         if let prev = previous.gate {
             dict[responseAccountGateKey] = prev
@@ -2680,6 +2756,11 @@ class TLParser: NSObject {
             dict[currentNetworkContextKey] = context
         } else {
             dict.removeObject(forKey: currentNetworkContextKey)
+        }
+        if let parsing = previous.parsing {
+            dict[responseParsingKey] = parsing
+        } else {
+            dict.removeObject(forKey: responseParsingKey)
         }
     }
 
@@ -2865,6 +2946,7 @@ class TLParser: NSObject {
         peerNameQueue.async(flags: .barrier) {
             let prefix = "\(userId):"
             peerAvatars = peerAvatars.filter { !$0.key.hasPrefix(prefix) }
+            _peerNames = _peerNames.filter { !$0.key.hasPrefix(prefix) }
             avatarsDirty = true
             schedulePeerNamesPersistLocked()
         }
@@ -2877,16 +2959,13 @@ class TLParser: NSObject {
             if pendingPhotoRefs.count != beforeRefs {
                 mxScheduleJSONSave(pendingPhotoRefs, name: "pending_photo_refs.json")
             }
-            if let dir = photoPreviewsDir {
-                let filePrefix = "\(userId)_"
-                mxScheduleIOBlock {
-                    if let items = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
-                        for item in items where item.hasPrefix(filePrefix) {
-                            try? FileManager.default.removeItem(at: dir.appendingPathComponent(item))
-                        }
-                    }
+            for index in _deletedLogCache.indices {
+                if (_deletedLogCache[index]["accountId"] as? NSNumber)?.int64Value == userId {
+                    _deletedLogCache[index].removeValue(forKey: "photoPreview")
                 }
             }
+            mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
+            cleanupPhotoPreviewsLocked()
             let beforeMediaRefs = pendingMediaRefs.count
             pendingMediaRefs = pendingMediaRefs.filter { !$0.key.hasPrefix(prefix) }
             if pendingMediaRefs.count != beforeMediaRefs {
@@ -3216,6 +3295,47 @@ class TLParser: NSObject {
         return stored
     }
 
+    // Called on nseImportQueue with no storage barrier held. Force the delayed
+    // producers now, then acknowledge only generations actually written to disk.
+    private static func persistNSEImportCheckpoint() -> Bool {
+        var required = [String: UInt64]()
+        deletedQueue.sync(flags: .barrier) {
+            required["msg_snapshots_v2.json"] = mxScheduleJSONSave(_msgTextSnapshots, name: "msg_snapshots_v2.json")
+            required["msg_snapshots.json"] = mxScheduleJSONSave(_msgTextById, name: "msg_snapshots.json")
+            required["msg_authors.json"] = mxScheduleJSONSave(groupAuthors, name: "msg_authors.json")
+            required["deleted_log.json"] = mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
+            required["edited_log.json"] = mxScheduleJSONSave(_editedLogCache, name: "edited_log.json")
+        }
+        var editSaved = false
+        editQueue.sync(flags: .barrier) {
+            var versions = [String: [String]]()
+            var dates = [String: NSNumber]()
+            for key in _editOrder {
+                if let value = _editHistory[key] { versions[key.storageKey] = value }
+                if let date = _editLastDate[key] { dates[key.storageKey] = NSNumber(value: date) }
+            }
+            let payload: [String: Any] = ["versions": versions, "dates": dates]
+            // Enqueue while holding editQueue, preserving order with normal edit writes.
+            mxIOQueue.async {
+                guard mxWriteJSONNow(payload, name: editHistoryFileName) else { return }
+                UserDefaults.standard.set(versions, forKey: editUdKey)
+                UserDefaults.standard.set(dates, forKey: editDateUdKey)
+                // The loader prefers legacy defaults when different (rollback contract).
+                editSaved = UserDefaults.standard.synchronize()
+            }
+        }
+        let markersSaved = deletedIdsPersistQueue.sync { UserDefaults.standard.synchronize() }
+        return mxIOQueue.sync {
+            mxDrainIOWrites()
+            mxIOLock.lock()
+            let saved = required.allSatisfy { name, generation in
+                (mxIOWrittenGeneration[name] ?? 0) >= generation
+            }
+            mxIOLock.unlock()
+            return saved && editSaved && markersSaved
+        }
+    }
+
     @objc static func importBackgroundNotificationCache() {
         nseImportQueue.async {
             guard let groupURL = mxSharedAppGroupContainerURL() else {
@@ -3302,6 +3422,7 @@ class TLParser: NSObject {
             MxDebugLogSetNSEStatValue(nseStatPendingCacheEntries, Int64(items.count))
 
             var keysToRemove = Set<String>()
+            var keysAwaitingCommit = Set<String>()
             var remainingKeys = Set<String>()
             for el in items {
                 let entryKey = (el["key"] as? String) ?? ""
@@ -3384,6 +3505,8 @@ class TLParser: NSObject {
                           let ts = (entry.item["ts"] as? NSNumber)?.doubleValue, ts >= cutoff,
                           MxProtectionShouldProtectDelete(targetAcc, entry.peer),
                           isDeletedScopeAllowed(peer: entry.peer), !isPeerSkippedForDeleted(entry.peer) else { continue }
+                    keysToRemove.remove(itemKey)
+                    keysAwaitingCommit.insert(itemKey)
                     markers.append((targetAcc, entry.peer, ids, ts))
                     continue
                 }
@@ -3414,7 +3537,7 @@ class TLParser: NSObject {
                     importedCount += 1
                 }
                 if !itemKey.isEmpty {
-                    keysToRemove.insert(itemKey)
+                    keysAwaitingCommit.insert(itemKey)
                 }
             }
 
@@ -3429,6 +3552,16 @@ class TLParser: NSObject {
 
             if importedCount > 0 {
                 flushPendingDeletions(reason: "preview_imported")
+            }
+
+            if !keysAwaitingCommit.isEmpty {
+                if persistNSEImportCheckpoint() {
+                    keysToRemove.formUnion(keysAwaitingCommit)
+                } else {
+                    importedCount = 0
+                    remainingKeys.formUnion(keysAwaitingCommit)
+                    mxLog(logWarn, catNSE, "NSE import deferred", reason: "checkpoint_write_failed")
+                }
             }
 
             // Phase 3: Remove ONLY entries that were expired, rejected, or confirmed saved.
@@ -4286,7 +4419,8 @@ class TLParser: NSObject {
         guard isAntiRevokeOrAutoDeleteEnabled else { return }
         guard case let .message(data) = apiMsg, data.id != 0 else { return }
         let peer = peerKey(data.peerId)
-        let account = confirmedActiveAccountId()
+        let account = responseStorageAccountId()
+        guard account > 0 else { return }
         if !data.message.isEmpty {
             cacheMessageSnapshot(id: data.id, peer: peer, text: data.message, accountId: account)
         } else if let label = mediaLabel(for: data.media) {
@@ -4395,7 +4529,8 @@ class TLParser: NSObject {
         guard (Int(data.flags) & Int(1 << 1)) == 0 else { return }
 
         let peer = peerKey(data.peerId)
-        let acc = currentAccountId()
+        let acc = responseStorageAccountId()
+        guard acc > 0 else { return }
         guard MxProtectionShouldProtectEdit(acc, peer) else { return }
         let key = EditKey(accountId: acc, peer: peer, id: data.id)
 
@@ -4491,6 +4626,7 @@ class TLParser: NSObject {
     }
 
     private static func trackVersions(in msgs: [Api.Message]) {
+        guard responseStorageAccountId() > 0 else { return }
         if isAntiEditEnabled || isAntiRevokeOrAutoDeleteEnabled {
             msgs.forEach(rememberGroupAuthor)
         }
@@ -5560,13 +5696,12 @@ class TLParser: NSObject {
             schedulePeerNamesPersistLocked()
         }
     }
-    private static var _peerNames: [Int64: [String: String]] = {
+    private static var _peerNames: [String: [String: String]] = {
         let raw = mxLoadJSON("peer_names.json", udKey: "MxPeerNamesCache", as: [String: [String: String]].self, fallback: [:])
-        var out = [Int64: [String: String]]()
-        for (k, v) in raw {
-            if let id = Int64(k) { out[id] = v }
+        return raw.filter { key, _ in
+            let parts = key.split(separator: ":")
+            return parts.count == 2 && (Int64(parts[0]) ?? 0) > 0 && (Int64(parts[1]) ?? 0) != 0
         }
-        return out
     }()
 
     private static func schedulePeerNamesPersistLocked() {
@@ -5587,12 +5722,14 @@ class TLParser: NSObject {
     }
 
     private static func mergePeerBatch(_ batch: [Int64: [String: String]]) {
-        guard !batch.isEmpty else { return }
+        let account = responseStorageAccountId()
+        guard account > 0, !batch.isEmpty else { return }
         peerNameQueue.async(flags: .barrier) {
             for (id, info) in batch {
-                var merged = _peerNames[id] ?? [String: String]()
+                let key = "\(account):\(id)"
+                var merged = _peerNames[key] ?? [String: String]()
                 for (k, v) in info { merged[k] = v }
-                _peerNames[id] = merged
+                _peerNames[key] = merged
             }
             if _peerNames.count > 2000 {
                 for k in _peerNames.keys.prefix(500) {
@@ -5604,7 +5741,8 @@ class TLParser: NSObject {
     }
 
     private static func noteChatNames(in chats: [Api.Chat]) {
-        let account = confirmedActiveAccountId()
+        let account = responseStorageAccountId()
+        guard account > 0 else { return }
         var avatars = [Int64: [String: String]]()
         var batch = [Int64: [String: String]]()
         for chat in chats {
@@ -5656,7 +5794,8 @@ class TLParser: NSObject {
     }
 
     private static func notePeerNames(in users: [Api.User]) {
-        let account = confirmedActiveAccountId()
+        let account = responseStorageAccountId()
+        guard account > 0 else { return }
         var avatars = [Int64: [String: String]]()
         var batch = [Int64: [String: String]]()
         for user in users {
@@ -5854,7 +5993,7 @@ class TLParser: NSObject {
     }
 
     private static func recordProfileChanges(in users: [Api.User]) {
-        let ownAcc = confirmedActiveAccountId()
+        let ownAcc = responseStorageAccountId()
         guard ownAcc > 0 else { return }
 
         struct ParsedProfile {
@@ -6121,15 +6260,21 @@ class TLParser: NSObject {
 
     @objc static func cachedPeerInfo(forId id: NSNumber) -> [String: String]? {
         var result: [String: String]?
-        peerNameQueue.sync { result = _peerNames[id.int64Value] }
+        let account = currentAccountId()
+        guard account > 0 else { return nil }
+        peerNameQueue.sync { result = _peerNames["\(account):\(id.int64Value)"] }
         return result
     }
 
     @objc static func cachedPeersList() -> [[String: Any]] {
+        let account = currentAccountId()
+        guard account > 0 else { return [] }
+        let prefix = "\(account):"
         var out = [[String: Any]]()
         peerNameQueue.sync {
             out.reserveCapacity(_peerNames.count)
-            for (pid, info) in _peerNames where pid != 0 {
+            for (key, info) in _peerNames where key.hasPrefix(prefix) {
+                guard let pid = Int64(key.dropFirst(prefix.count)), pid != 0 else { continue }
                 let ptype: String
                 if pid < -1_000_000_000_000 { ptype = info["chatType"] ?? "channel" }
                 else if pid < 0 { ptype = "group" }
@@ -6199,6 +6344,9 @@ class TLParser: NSObject {
     private static func rememberSelfDestructingMessage(_ id: Int32, peer: Int64 = 0) {
         guard id != 0 else { return }
         let account = currentAccountId()
+        // An unknown response owner must not create legacy markers later
+        // adopted by whichever UI account happens to become active first.
+        if account <= 0 && Thread.current.threadDictionary[responseParsingKey] != nil { return }
         selfDestructLock.lock()
         selfDestructIdsByAccount[account, default: [:]][peer, default: []].insert(id)
         selfDestructLock.unlock()
@@ -7349,8 +7497,7 @@ class TLParser: NSObject {
             if MxDebugLogIsEnabled() {
                 callTLStat(outcome: tlOutcomeParsedOK, ctor: sigU32, typeName: nil, reason: "ok", source: "peer_lookup")
             }
-            noteOwnUser(in: users)
-            notePeerNames(in: users)
+            noteUsersAnywhere(users)
             return .handledWithoutStrip
         }
 

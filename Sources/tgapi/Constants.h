@@ -104,6 +104,7 @@
 // Ghost Exceptions: peers that keep seeing your real typing/read activity
 // while Ghost Mode stays enabled for everyone else.
 #define kGhostExceptions @"MxGhostExceptions"
+#define kGhostExceptionsByAccount @"MxGhostExceptionsByAccount"
 
 // Hide the "dissapearing message" marker prepended to intercepted TTL media
 #define kHideDisappearingLabel @"MxHideDisappearingLabel"

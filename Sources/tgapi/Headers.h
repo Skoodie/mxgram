@@ -125,6 +125,7 @@ extern "C" {
 #endif
 void handleOnlineStatus(MTRequest *request, NSData *payload);
 void handleSetTyping(MTRequest *request, NSData *payload);
+void handleSetTypingForContext(MTRequest *request, NSData *payload, id accountContext);
 void handleMessageReadReceipt(MTRequest *request, NSData *payload, id accountContext, MTRequestMessageService *service);
 void mxAllowReadReceiptRequest(MTRequest *request);
 void mxResetReadReceiptDecision(MTRequest *request);

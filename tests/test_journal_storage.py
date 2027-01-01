@@ -50,7 +50,7 @@ class JournalStorageTests(unittest.TestCase):
         self.assertIn("telegram-cloud-photo-size-\\(dcId)-\\(photoId)-\\(spec)", parser)
         self.assertIn("_accountRecordToUserId.first(where: { $0.value == accountId })?.key", parser)
         self.assertIn("isSupportedImageData(data)", parser)
-        self.assertIn("persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)", parser)
+        self.assertIn("persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, epoch: previewEpoch)", parser)
         self.assertIn("FileManager.default.removeItem(at: dir)", parser)
         self.assertIn('BOOL isFileRef = [encoded hasPrefix:@"file:"];', design)
         self.assertIn('[name containsString:@".."]', design)

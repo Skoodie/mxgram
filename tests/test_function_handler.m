@@ -15,6 +15,15 @@
 #import "../Sources/tgapi/Headers.h"
 #import "../Sources/tgapi/GhostExceptions.h"
 
+// Explicit identities for the native fixture; production resolves real MTContext.
+@implementation TLParser
++ (int64_t)confirmedActiveAccountId { return 100; }
++ (int64_t)accountIdForNetworkContext:(id)context {
+    if ([context isKindOfClass:NSNumber.class]) return [context longLongValue];
+    return context ? 100 : 0;
+}
+@end
+
 @implementation MTRpcError
 - (id)initWithErrorCode:(int)code errorDescription:(id)desc { return [super init]; }
 @end
@@ -274,6 +283,14 @@ int main(void) {
             [svc addRequest:req];
             assert(req.fakeData == nil);
             assert(svc.forwardedRequests.count == 1);
+            // The same peer must not bypass Ghost for B or an unknown context.
+            FakeService *other = [[FakeService alloc] initWithAccountContext:@200];
+            MTRequest *otherRead = makeRequest(packReadHistory(packUser(7777), 30));
+            [other addRequest:otherRead];
+            assert(otherRead.fakeData != nil);
+            assert(![MxGhostExceptions containsPeerId:7777 accountId:0]);
+            assert([MxGhostExceptions containsPeerId:7777 accountId:100]);
+            assert(![MxGhostExceptions containsPeerId:7777 accountId:200]);
             [MxGhostExceptions removePeerId:7777];
         }
 

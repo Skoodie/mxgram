@@ -1,6 +1,7 @@
 #import "GhostExceptions.h"
 #import "Constants.h"
 #import "Logger/Logger.h"
+#import "Headers.h"
 
 NSString *const kMxGhostExceptionId = @"id";
 NSString *const kMxGhostExceptionName = @"name";
@@ -17,7 +18,15 @@ NSString *const kMxGhostExceptionsChangedNotification =
 // the user taps something.
 static NSObject *sLock = nil;
 static NSMutableArray<NSDictionary *> *sEntries = nil;
-static NSSet<NSNumber *> *sIdCache = nil;
+static NSSet<NSString *> *sIdCache = nil;
+
+static int64_t mxGhostUIAccountId(void) {
+  return NSThread.isMainThread ? [TLParser confirmedActiveAccountId] : 0;
+}
+
+static NSString *mxGhostKey(int64_t accountId, int64_t peerId) {
+  return [NSString stringWithFormat:@"%lld:%lld", (long long)accountId, (long long)peerId];
+}
 
 + (void)initialize {
   if (self == [MxGhostExceptions class]) {
@@ -30,8 +39,10 @@ static void loadIfNeeded(void) {
   if (sEntries)
     return;
 
+  // Legacy kGhostExceptions has no provable owner: leave it inactive.
+  // Users must explicitly re-add peers for each account; never fan it out.
   NSArray *stored =
-      [[NSUserDefaults standardUserDefaults] arrayForKey:kGhostExceptions];
+      [[NSUserDefaults standardUserDefaults] arrayForKey:kGhostExceptionsByAccount];
   sEntries = [NSMutableArray array];
 
   for (id entry in stored) {
@@ -39,14 +50,16 @@ static void loadIfNeeded(void) {
     if (![entry isKindOfClass:[NSDictionary class]])
       continue;
     NSNumber *peerId = entry[kMxGhostExceptionId];
-    if (![peerId isKindOfClass:[NSNumber class]])
+    NSNumber *owner = entry[@"accountId"];
+    if (![peerId isKindOfClass:[NSNumber class]] || peerId.longLongValue <= 0 ||
+        ![owner isKindOfClass:NSNumber.class] || owner.longLongValue <= 0)
       continue;
     [sEntries addObject:entry];
   }
 
   NSMutableSet *ids = [NSMutableSet set];
   for (NSDictionary *entry in sEntries) {
-    [ids addObject:entry[kMxGhostExceptionId]];
+    [ids addObject:mxGhostKey([entry[@"accountId"] longLongValue], [entry[kMxGhostExceptionId] longLongValue])];
   }
   sIdCache = ids;
 }
@@ -55,12 +68,12 @@ static void loadIfNeeded(void) {
 static void persist(void) {
   NSMutableSet *ids = [NSMutableSet set];
   for (NSDictionary *entry in sEntries) {
-    [ids addObject:entry[kMxGhostExceptionId]];
+    [ids addObject:mxGhostKey([entry[@"accountId"] longLongValue], [entry[kMxGhostExceptionId] longLongValue])];
   }
   sIdCache = ids;
 
   [[NSUserDefaults standardUserDefaults] setObject:[sEntries copy]
-                                            forKey:kGhostExceptions];
+                                            forKey:kGhostExceptionsByAccount];
 
   dispatch_async(dispatch_get_main_queue(), ^{
     [[NSNotificationCenter defaultCenter]
@@ -70,9 +83,9 @@ static void persist(void) {
 }
 
 // Must be called with sLock held. Returns NSNotFound when absent.
-static NSUInteger indexOfPeerId(int64_t peerId) {
+static NSUInteger indexOfPeerId(int64_t accountId, int64_t peerId) {
   for (NSUInteger i = 0; i < sEntries.count; i++) {
-    if ([sEntries[i][kMxGhostExceptionId] longLongValue] == peerId) {
+    if ([sEntries[i][@"accountId"] longLongValue] == accountId && [sEntries[i][kMxGhostExceptionId] longLongValue] == peerId) {
       return i;
     }
   }
@@ -80,19 +93,26 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
 }
 
 + (BOOL)containsPeerId:(int64_t)peerId {
-  if (peerId == 0)
-    return NO;
+  return [self containsPeerId:peerId accountId:mxGhostUIAccountId()];
+}
+
++ (BOOL)containsPeerId:(int64_t)peerId accountId:(int64_t)accountId {
+  if (accountId <= 0 || peerId <= 0) return NO;
   @synchronized(sLock) {
     loadIfNeeded();
-    return [sIdCache containsObject:@(peerId)];
+    return [sIdCache containsObject:mxGhostKey(accountId, peerId)];
   }
 }
 
 + (void)addPeerId:(int64_t)peerId
              name:(NSString *)name
          username:(NSString *)username {
-  if (peerId == 0)
-    return;
+  [self addPeerId:peerId accountId:mxGhostUIAccountId() name:name username:username];
+}
+
++ (void)addPeerId:(int64_t)peerId accountId:(int64_t)accountId
+             name:(NSString *)name username:(NSString *)username {
+  if (accountId <= 0 || peerId <= 0) return;
 
   NSUInteger count = 0;
   @synchronized(sLock) {
@@ -100,12 +120,13 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
 
     NSMutableDictionary *entry = [NSMutableDictionary dictionary];
     entry[kMxGhostExceptionId] = @(peerId);
+    entry[@"accountId"] = @(accountId);
     if (name.length)
       entry[kMxGhostExceptionName] = name;
     if (username.length)
       entry[kMxGhostExceptionUsername] = username;
 
-    NSUInteger existing = indexOfPeerId(peerId);
+    NSUInteger existing = indexOfPeerId(accountId, peerId);
     if (existing != NSNotFound) {
       // Re-adding refreshes name/username but keeps any manual rename.
       NSString *custom = sEntries[existing][kMxGhostExceptionCustom];
@@ -123,11 +144,13 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
 }
 
 + (void)removePeerId:(int64_t)peerId {
+  int64_t accountId = mxGhostUIAccountId();
+  if (accountId <= 0) return;
   NSUInteger count = 0;
   BOOL removed = NO;
   @synchronized(sLock) {
     loadIfNeeded();
-    NSUInteger index = indexOfPeerId(peerId);
+    NSUInteger index = indexOfPeerId(accountId, peerId);
     if (index == NSNotFound)
       return;
     [sEntries removeObjectAtIndex:index];
@@ -141,9 +164,11 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
 }
 
 + (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId {
+  int64_t accountId = mxGhostUIAccountId();
+  if (accountId <= 0) return;
   @synchronized(sLock) {
     loadIfNeeded();
-    NSUInteger index = indexOfPeerId(peerId);
+    NSUInteger index = indexOfPeerId(accountId, peerId);
     if (index == NSNotFound)
       return;
 
@@ -163,9 +188,14 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
 }
 
 + (NSArray<NSDictionary *> *)all {
+  int64_t accountId = mxGhostUIAccountId();
+  if (accountId <= 0) return @[];
   @synchronized(sLock) {
     loadIfNeeded();
-    return [sEntries copy];
+    NSPredicate *scope = [NSPredicate predicateWithBlock:^BOOL(NSDictionary *entry, __unused NSDictionary *bindings) {
+      return [entry[@"accountId"] longLongValue] == accountId;
+    }];
+    return [sEntries filteredArrayUsingPredicate:scope];
   }
 }
 
@@ -174,6 +204,7 @@ static NSUInteger indexOfPeerId(int64_t peerId) {
     sEntries = [NSMutableArray array];
     sIdCache = [NSSet set];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGhostExceptions];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kGhostExceptionsByAccount];
   }
   MX_LOG_INFO(MxLogCatGhost, "Ghost exceptions reset");
   dispatch_async(dispatch_get_main_queue(), ^{

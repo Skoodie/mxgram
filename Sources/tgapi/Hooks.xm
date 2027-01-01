@@ -316,7 +316,7 @@ BOOL mxSetMenuCaptureProtection(CALayer *layer, BOOL enabled) {
     handleOnlineStatus(self, payload);
     break;
   case kMessagesSetTypingAction:
-    handleSetTyping(self, payload);
+    // Wait for addRequest:; setPayload has no trustworthy account owner.
     break;
   case kMessagesReadHistory:
     // Handled in MTRequestMessageService -addRequest: where the per-account
@@ -440,6 +440,9 @@ static id mxContextForService(id service) {
     mxRecordFunctionID(fid);
     if (!request.functionID) request.functionID = @(fid);
     switch (fid) {
+    case kMessagesSetTypingAction:
+      handleSetTypingForContext(request, request.payload, mxContextForService(self));
+      break;
     case kMessagesSendMessage:
     case kMessagesSendMedia:
     case kMessagesSendMultiMedia:

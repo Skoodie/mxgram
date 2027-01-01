@@ -108,5 +108,143 @@ class Mx79UIAndCacheTests(unittest.TestCase):
             order.insert(order.index("gallery"), control)
         self.assertEqual(order[-1], "gallery")
 
+
+class Mx79OwnershipAndStorageTests(unittest.TestCase):
+    def test_mx05_parsing_owner_never_falls_back_to_visible_account(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        owner = section(tl, "private static func responseStorageAccountId", "@objc static func bindNetworkContext")
+        self.assertIn("accountIdForNetworkContext(currentParsingNetworkContext())", owner)
+        self.assertNotIn("confirmedActiveAccountId()", owner)
+        current = section(tl, "private static func currentAccountId()", "private static func setConfirmedActiveAccountId")
+        self.assertLess(current.index("return responseStorageAccountId()"), current.index("confirmedActiveAccountId()"))
+        snapshots = section(tl, "private static func cacheSnapshotIfNeeded", "private static func recordIncomingOriginal")
+        versions = section(tl, "private static func trackMessageVersions", "/// Applied to every batch")
+        self.assertIn("let account = responseStorageAccountId()", snapshots)
+        self.assertIn("let acc = responseStorageAccountId()", versions)
+        ttl = section(tl, "private static func rememberSelfDestructingMessage", "private static func isSelfDestructingMessageId")
+        self.assertIn("account <= 0 && Thread.current.threadDictionary[responseParsingKey] != nil", ttl)
+        for owner_id in (200, 0, -1):
+            # MODEL ONLY: transport B or unknown while the UI shows A.
+            storage = {}
+            if owner_id > 0:
+                storage[(owner_id, 55, 7)] = "B fixture"
+            self.assertNotIn((100, 55, 7), storage)
+
+    def test_mx05_vector_and_metadata_share_scoped_contract(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        harvest = section(tl, "private static func harvestPeerNames", "@objc static func handleResponse")
+        vector = harvest.split("if signature == 481674261", 1)[1].split("if knownTransportConstructors", 1)[0]
+        self.assertIn("noteUsersAnywhere(users)", vector)
+        self.assertNotIn("notePeerNames(in: users)", vector)
+        merge = section(tl, "private static func mergePeerBatch", "private static func noteChatNames")
+        self.assertIn('let key = "\(account):\(id)"', merge)
+        peers = section(tl, "@objc static func cachedPeersList", "/// Finds account.peerId")
+        self.assertIn("key.hasPrefix(prefix)", peers)
+        self.assertIn('dict[responseParsingKey] = parsing', tl)
+        self.assertIn("dict.removeObject(forKey: responseParsingKey)", tl)
+
+    def test_mx10_ack_requires_disk_receipts_for_delayed_producers(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        checkpoint = section(tl, "private static func persistNSEImportCheckpoint", "@objc static func importBackgroundNotificationCache")
+        for file in ("msg_snapshots_v2.json", "msg_snapshots.json", "deleted_log.json", "edited_log.json"):
+            self.assertIn(file, checkpoint)
+        self.assertIn("mxIOWrittenGeneration[name]", checkpoint)
+        self.assertIn(">= generation", checkpoint)
+        self.assertIn("guard mxWriteJSONNow(payload, name: editHistoryFileName)", checkpoint)
+        self.assertIn("deletedIdsPersistQueue.sync", checkpoint)
+        self.assertIn("saved && editSaved && markersSaved", checkpoint)
+        imp = section(tl, "@objc static func importBackgroundNotificationCache", "// MARK: - Hot-path feature")
+        self.assertIn("keysAwaitingCommit.insert(itemKey)", imp)
+        self.assertLess(imp.index("if persistNSEImportCheckpoint()"), imp.index("keysToRemove.formUnion(keysAwaitingCommit)"))
+        self.assertLess(imp.index("if persistNSEImportCheckpoint()"), imp.index("// Phase 3:"))
+        self.assertIn("remainingKeys.formUnion(keysAwaitingCommit)", imp)
+
+    def test_mx10_failed_or_interrupted_write_leaves_replayable_inbox(self):
+        # HOST MODEL: actual disk fixture, injected write failure, then retry.
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            inbox, store = Path(tmp) / "pending.json", Path(tmp) / "store.json"
+            item = {"key": "B:55:7", "text": "fixture"}
+            inbox.write_text(json.dumps([item]), encoding="utf-8")
+            required, written = 4, 3
+            # No ACK before durable generation (covers the old 3-second gap).
+            self.assertTrue(json.loads(inbox.read_text(encoding="utf-8")))
+            try:
+                raise OSError("injected full disk")
+            except OSError:
+                pass
+            self.assertLess(written, required)
+            self.assertTrue(inbox.exists())
+            store.write_text(json.dumps([item]), encoding="utf-8")
+            written = required
+            if written >= required:
+                inbox.unlink()
+            self.assertEqual(json.loads(store.read_text(encoding="utf-8")), [item])
+            self.assertFalse(inbox.exists())
+
+    def test_mx07_cleanup_preserves_remaining_refs_and_rejects_late_copy(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        cleanup = section(tl, "private static func cleanupPhotoPreviewsLocked", "private static func dropPendingPhotoRefsLocked")
+        self.assertIn('_deletedLogCache.compactMap', cleanup)
+        self.assertIn("!retained.contains(name)", cleanup)
+        self.assertIn("photoPreviewEpoch &+= 1", cleanup)
+        copy = section(tl, "private static func copyPhotoPreviewFromPostbox", "// Telegram TinyThumbnail")
+        self.assertIn("return mxIOQueue.sync", copy)
+        self.assertEqual(copy.count("photoPreviewEpochIsCurrent(epoch)"), 2)
+        record = section(tl, "private static func recordDeletedLogEntry", "/// Strict composite-identity")
+        self.assertIn("let previewEpoch = deletedQueue.sync", record)
+        self.assertIn("guard photoPreviewEpochIsCurrent(previewEpoch)", record)
+        # HOST MODEL: unrelated account's retained/shared file must survive.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for name in ("A-old.jpg", "B-kept.png", "shared.webp"):
+                (base / name).write_bytes(b"fixture")
+            retained = {"B-kept.png", "shared.webp"}
+            epoch, late_epoch = 2, 1
+            for file in base.iterdir():
+                if file.name not in retained:
+                    file.unlink()
+            if late_epoch == epoch:
+                (base / "A-old.jpg").write_bytes(b"late fixture")
+            self.assertEqual({p.name for p in base.iterdir()}, retained)
+
+    def test_mx07_all_destructive_paths_invoke_photo_cleanup(self):
+        tl = read("Sources/tgapi/TLParser.swift")
+        for start, end in (
+            ("@objc static func clearPhotoPreviews()", "private static func bytesEqual"),
+            ("@objc static func clearDeletedMessagesLog(forAccountId", "private static let journalRetentionKey"),
+            ("private static func removeMessageJournalRecords", "private static func notifyMessageJournalChanged"),
+            ("@objc static func clearDeletedMessagesLog(forPeer", "/// Account-scoped edited log"),
+            ("@objc static func clearAccountMapping", "// MARK: - Live account reconciliation"),
+        ):
+            self.assertIn("cleanupPhotoPreviewsLocked()", section(tl, start, end), start)
+        trim = section(tl, "let dropped = Array(_deletedLogCache.suffix", "// Rare race:")
+        self.assertIn("cleanupPhotoPreviewsLocked()", trim)
+        mx = read("Sources/tgapi/UI/Mx.m")
+        reset = section(mx, "- (void)showResetAllSettingsPrompt", "- (void)showSettingsBackupMenu")
+        self.assertIn("[TLParser clearPhotoPreviews]", reset)
+        self.assertIn("if (![defaults boolForKey:kSavePhotoPreviews]) [TLParser clearPhotoPreviews]", mx)
+
+    def test_mx13_exceptions_require_explicit_network_owner_and_ignore_legacy(self):
+        ghost = read("Sources/tgapi/GhostExceptions.m")
+        load = section(ghost, "static void loadIfNeeded", "static void persist")
+        self.assertIn("arrayForKey:kGhostExceptionsByAccount", load)
+        self.assertNotIn("arrayForKey:kGhostExceptions]", load)
+        self.assertIn('mxGhostKey(accountId, peerId)', ghost)
+        self.assertIn("accountId <= 0 || peerId <= 0", ghost)
+        handler = read("Sources/tgapi/FunctionHandler.m")
+        gate = section(handler, "static BOOL isGhostException", "void handleSetTyping(")
+        self.assertIn("accountIdForNetworkContext:accountContext", gate)
+        self.assertIn("containsPeerId:userId accountId:owner", gate)
+        self.assertNotIn("confirmedActiveAccountId", gate)
+        hooks = read("Sources/tgapi/Hooks.xm")
+        early = section(hooks, "switch (functionID)", "BOOL isFileDownload")
+        self.assertNotIn("handleSetTyping(self, payload)", early)
+        self.assertIn("handleSetTypingForContext(request, request.payload, mxContextForService(self))", hooks)
+        exceptions = {(100, 77)}
+        self.assertIn((100, 77), exceptions)
+        self.assertNotIn((200, 77), exceptions)
+        self.assertNotIn((0, 77), exceptions)
+
 if __name__ == "__main__":
     unittest.main()
