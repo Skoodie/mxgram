@@ -42,6 +42,7 @@ class LogoutContextChecks(unittest.TestCase):
         self.assertIn("unknown_network_context", logout)
 
     def test_early_transport_binding_and_raw_fallback(self):
+        self.assertEqual(self.hooks.count("owner != [TLParser confirmedActiveAccountId]"), 2)
         self.assertIn("bindNetworkContext:context usagePath:path", self.hooks)
         self.assertIn("mappedUserId(forAccountRecordId: recordId)", self.tl)
         self.assertIn("invalidateNetworkContexts(for: userId)", self.tl)

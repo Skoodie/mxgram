@@ -721,7 +721,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             if (antiRevoke && deletedIdsArr.count > 0) {
               int64_t owner = [TLParser accountIdForNetworkContext:networkContext];
               dispatch_async(dispatch_get_main_queue(), ^{
-                if (owner <= 0 || owner != [TLParser confirmedActiveAccountId()]) return;
+                if (owner <= 0 || owner != [TLParser confirmedActiveAccountId]) return;
                 [[NSNotificationCenter defaultCenter]
                     postNotificationName:@"MxMessageDeletedRealtime"
                                   object:nil
@@ -777,7 +777,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             if (antiRevoke && deletedIdsArr.count > 0) {
               int64_t owner = [TLParser accountIdForNetworkContext:networkContext];
               dispatch_async(dispatch_get_main_queue(), ^{
-                if (owner <= 0 || owner != [TLParser confirmedActiveAccountId()]) return;
+                if (owner <= 0 || owner != [TLParser confirmedActiveAccountId]) return;
                 [[NSNotificationCenter defaultCenter]
                     postNotificationName:@"MxMessageDeletedRealtime"
                                   object:nil
