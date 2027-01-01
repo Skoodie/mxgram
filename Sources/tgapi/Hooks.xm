@@ -140,7 +140,7 @@ NSInteger mxParserResponsesCount(void) {
 
 // Forward declaration — defined later in this file, used inside hooked_block
 static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
-                                 BOOL antiSelfDestruct);
+                                 BOOL antiSelfDestruct, id networkContext);
 static NSData *mxDecompressIfGzip(NSData *data);
 
 static atomic_bool sMxDisableScreenshot = false;
@@ -197,7 +197,30 @@ static inline BOOL mxNeedsResponsePatching(void) {
 }
 
 
+// Swiftgram decorates requests after MTRequest.setPayload. Both transports
+// use the environment, including its initialization hash, on reconnect.
+@interface MTApiEnvironment : NSObject
+- (instancetype)initWithDeviceModelName:(NSString *)model;
+@end
+
+@interface MTNetworkUsageCalculationInfo : NSObject
+@property(nonatomic, readonly) NSString *filePath;
+@end
+
 %group MainAppHooks
+
+%hook MTApiEnvironment
+- (instancetype)initWithDeviceModelName:(NSString *)model {
+  if (atomic_load(&sMxFakeDeviceEnabled)) {
+    NSString *name = [[NSUserDefaults standardUserDefaults] stringForKey:kFakeDeviceName];
+    name = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (name.length > 0 && name.length <= 128) {
+      return %orig(name);
+    }
+  }
+  return %orig;
+}
+%end
 
 %hook MTRequest %property(nonatomic, strong) NSData *fakeData;
 %property(nonatomic, strong) NSNumber *functionID;
@@ -225,40 +248,6 @@ static inline BOOL mxNeedsResponsePatching(void) {
     flags |= (1 << 11); // drop_author
     [mut replaceBytesInRange:NSMakeRange(4, 4) withBytes:&flags];
     payload = mut;
-  }
-
-  // Fake Device Name: invokeWithLayer#da9b0d0d (-627372787) -> initConnection#c1cd5ea9 (-1043505495)
-  if (functionID == -627372787 &&
-      atomic_load(&sMxFakeDeviceEnabled) &&
-      payload.length > 24) {
-    NSString *fakeDev = [[NSUserDefaults standardUserDefaults] stringForKey:kFakeDeviceName];
-    if (fakeDev.length > 0 && fakeDev.length < 200) {
-      int32_t innerCtor = 0;
-      [payload getBytes:&innerCtor range:NSMakeRange(8, 4)];
-      if (innerCtor == -1043505495) {
-        // initConnection: ctor(4) + flags(4) + api_id(4) = offset 20 in invokeWithLayer
-        NSUInteger strOff = 20;
-        const uint8_t *b = (const uint8_t *)payload.bytes;
-        uint8_t first = b[strOff];
-        if (first < 0xFE) {
-          NSUInteger oldTotal = ((1 + first) + 3) & ~3;
-          if (strOff + oldTotal <= payload.length) {
-            NSData *utf8 = [fakeDev dataUsingEncoding:NSUTF8StringEncoding];
-            if (utf8.length > 0 && utf8.length < 254) {
-              NSMutableData *newPayload = [NSMutableData dataWithData:[payload subdataWithRange:NSMakeRange(0, strOff)]];
-              uint8_t newLenByte = (uint8_t)utf8.length;
-              [newPayload appendBytes:&newLenByte length:1];
-              [newPayload appendData:utf8];
-              NSUInteger pad = (4 - ((1 + utf8.length) % 4)) % 4;
-              uint8_t zeros[4] = {0, 0, 0, 0};
-              if (pad > 0) [newPayload appendBytes:zeros length:pad];
-              [newPayload appendData:[payload subdataWithRange:NSMakeRange(strOff + oldTotal, payload.length - (strOff + oldTotal))]];
-              payload = newPayload;
-            }
-          }
-        }
-      }
-    }
   }
 
   // Video to Voice: the audio is already extracted and uploading by now, but
@@ -338,7 +327,7 @@ static inline BOOL mxNeedsResponsePatching(void) {
       BOOL antiSD = atomic_load(&sMxAntiSelfDestruct);
       if (!didParse && !parsed && (antiRev || antiSD)) {
         rawAttempted = YES;
-        NSData *cleared = neutralizePayload(toUse, antiRev, antiSD);
+        NSData *cleared = neutralizePayload(toUse, antiRev, antiSD, networkContext);
         if (cleared) {
           toUse = cleared;
           rawClearedOK = YES;
@@ -588,7 +577,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // ============================================================
 
     static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
-                                     BOOL antiSelfDestruct) {
+                                     BOOL antiSelfDestruct, id networkContext) {
   if (!data || data.length < 8)
     return nil;
 
@@ -615,7 +604,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       if (gzipLen > 0 && offset + gzipLen <= data.length) {
         NSData *inner = decompressGzip(b + offset, gzipLen);
         NSData *patched = neutralizePayload(inner, antiRevoke,
-                                            antiSelfDestruct);
+                                            antiSelfDestruct, networkContext);
         // Return the raw decompressed+patched TL — MtProtoKit handles it fine
         return patched ? patched : nil;
       }
@@ -667,9 +656,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
               memcpy(&origId, roBytes + i + 12 + k * 4, 4);
-              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:0];
-              if (!keep) continue;
-              [tlParser addDeletedId:origId peer:0];
+              if (![tlParser processRawDeletion:origId peer:0 networkContext:networkContext]) continue;
               if (antiRevoke) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
@@ -681,8 +668,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 memcpy(bytes + i + 12 + k * 4, &zero, 4);
                 modified = YES;
                 MX_LOG_DEBUG(MxLogCatAntiDelete, "Raw deletion neutralized");
-              } else if (antiSelfDestruct &&
-                         [tlParser isMessageSelfDestructing:@(origId)]) {
+              } else if (antiSelfDestruct) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
                   bytes = (uint8_t *)mData.mutableBytes;
@@ -693,7 +679,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
               }
             }
             if (antiRevoke && deletedIdsArr.count > 0) {
+              int64_t owner = [TLParser accountIdForNetworkContext:networkContext];
               dispatch_async(dispatch_get_main_queue(), ^{
+                if (owner <= 0 || owner != [TLParser confirmedActiveAccountId()]) return;
                 [[NSNotificationCenter defaultCenter]
                     postNotificationName:@"MxMessageDeletedRealtime"
                                   object:nil
@@ -724,9 +712,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
             for (int32_t k = 0; k < count; k++) {
               int32_t origId = 0;
               memcpy(&origId, roBytes + i + 20 + k * 4, 4);
-              BOOL keep = [tlParser shouldKeepDeletedId:origId peer:channelPeer];
-              if (!keep) continue;
-              [tlParser addDeletedId:origId peer:channelPeer];
+              if (![tlParser processRawDeletion:origId peer:channelPeer networkContext:networkContext]) continue;
               if (antiRevoke) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
@@ -738,8 +724,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
                 memcpy(bytes + i + 20 + k * 4, &zero, 4);
                 modified = YES;
                 MX_LOG_DEBUG(MxLogCatAntiDelete, "Raw channel deletion neutralized");
-              } else if (antiSelfDestruct &&
-                         [tlParser isMessageSelfDestructing:@(origId)]) {
+              } else if (antiSelfDestruct) {
                 if (!mData) {
                   mData = [NSMutableData dataWithData:data];
                   bytes = (uint8_t *)mData.mutableBytes;
@@ -750,7 +735,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
               }
             }
             if (antiRevoke && deletedIdsArr.count > 0) {
+              int64_t owner = [TLParser accountIdForNetworkContext:networkContext];
               dispatch_async(dispatch_get_main_queue(), ^{
+                if (owner <= 0 || owner != [TLParser confirmedActiveAccountId()]) return;
                 [[NSNotificationCenter defaultCenter]
                     postNotificationName:@"MxMessageDeletedRealtime"
                                   object:nil
@@ -775,6 +762,19 @@ static NSData *mxDecompressIfGzip(NSData *data) {
 // ============================================================
 %hook MTProto
 
+- (instancetype)initWithContext:(id)context
+                   datacenterId:(NSInteger)datacenterId
+           usageCalculationInfo:(MTNetworkUsageCalculationInfo *)usageInfo
+              requiredAuthToken:(id)token
+    authTokenMasterDatacenterId:(NSInteger)masterId {
+  id instance = %orig;
+  if (instance && context && usageInfo) {
+    NSString *path = usageInfo.filePath;
+    if (path.length) [TLParser bindNetworkContext:context usagePath:path];
+  }
+  return instance;
+}
+
     - (id)parseMessage : (NSData *)data {
   if (data && data.length >= 4) {
     int32_t ctor = 0;
@@ -797,16 +797,16 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // The raw byte scan is only a fallback for payloads TLParser cannot parse.
     if (antiRevoke || antiSelfDestruct || mxNeedsResponsePatching()) {
       NSData *uncompressed = mxDecompressIfGzip(data) ?: data;
+      id networkContext = nil;
+      @try {
+        id protoSelf = (id)self;
+        SEL ctxSel = NSSelectorFromString(@"context");
+        if ([protoSelf respondsToSelector:ctxSel]) {
+          networkContext = ((id (*)(id, SEL))objc_msgSend)(protoSelf, ctxSel);
+        }
+      } @catch (NSException *ignored) {}
       if (mxNeedsResponsePatching()) {
         BOOL didParse = NO;
-        id networkContext = nil;
-        @try {
-          id protoSelf = (id)self;
-          SEL ctxSel = NSSelectorFromString(@"context");
-          if ([protoSelf respondsToSelector:ctxSel]) {
-            networkContext = ((id (*)(id, SEL))objc_msgSend)(protoSelf, ctxSel);
-          }
-        } @catch (NSException *ignored) {}
         NSData *strippedData =
             [TLParser stripAntiSelfDestruct:uncompressed didParse:&didParse networkContext:networkContext];
         parsed = didParse;
@@ -821,7 +821,7 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       if (!parsed && (antiRevoke || antiSelfDestruct)) {
         rawAttempted = YES;
         NSData *modifiedData = neutralizePayload(
-            uncompressed, antiRevoke, antiSelfDestruct);
+            uncompressed, antiRevoke, antiSelfDestruct, networkContext);
         if (modifiedData) {
           rawModified = YES;
           MX_LOG_DEBUG(MxLogCatAntiDelete, "parseMessage neutralized");

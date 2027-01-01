@@ -228,7 +228,7 @@ class UIAndHookChecks(unittest.TestCase):
     def test_selfdestruct_lookup_is_account_scoped(self):
         tl = read("Sources/tgapi/TLParser.swift")
         fn_body = fn(tl, "private static func isSelfDestructingMessageId(", "private static func adoptUnscopedSelfDestructIds")
-        self.assertIn("let account = currentAccountId()", fn_body)
+        self.assertIn("let account = owner ?? currentAccountId()", fn_body)
         self.assertIn("if account > 0", fn_body)
         self.assertIn("selfDestructIdsByAccount[account]", fn_body)
         self.assertIn("byPeer[peer]?.contains(id)", fn_body)

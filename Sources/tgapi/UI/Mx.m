@@ -3611,6 +3611,10 @@ static uint64_t mxCheckAccountVersion;
                                  style:UIAlertActionStyleDefault
                                handler:^(UIAlertAction *action) {
                                  NSString *txt = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                                 if (txt.length > 128) {
+                                   MxShowToast(MxTxt(@"Имя устройства должно быть не длиннее 128 символов", @"Device name must be at most 128 characters"));
+                                   return;
+                                 }
                                  if (txt.length == 0) {
                                    [defaults setBool:NO forKey:kFakeDeviceEnabled];
                                  } else {

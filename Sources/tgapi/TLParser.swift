@@ -175,9 +175,8 @@ class TLParser: NSObject {
         return entry
     }
 
-    private static func resolveDeletedPeer(id: Int32, peer: Int64) -> Int64 {
+    private static func resolveDeletedPeer(id: Int32, peer: Int64, owner ownId: Int64) -> Int64 {
         if peer != 0 { return peer }
-        let ownId = currentAccountId()
         return deletedQueue.sync {
             if let entry = cloudSnapshotLocked(ownId, id) {
                 if let p = (entry["peer"] as? NSNumber)?.int64Value, p != 0 {
@@ -433,30 +432,38 @@ class TLParser: NSObject {
         }
     }
 
+    // UI visibility checks must not enqueue new deletion events.
     @objc static func shouldKeepDeletedId(_ id: Int32, peer: Int64) -> Bool {
-        guard id != 0 else { return false }
-        let ownId = currentAccountId()
-        guard ownId > 0 else {
-            mxLog(logDebug, catAntiDelete, "Deletion skipped", reason: "account_unconfirmed")
-            enqueuePendingDeletion(id: id, peer: peer, accountId: 0, source: "sync_or_update")
-            return false
-        }
-        let resolved = resolveDeletedPeer(id: id, peer: peer)
-        guard MxProtectionShouldProtectDelete(ownId, resolved) else { return false }
-        if !isDeletedScopeAllowed(peer: resolved) { return false }
-        if resolved != 0 && isPeerSkippedForDeleted(resolved) { return false }
+        protectedDeletionPeer(id: id, peer: peer, owner: confirmedActiveAccountId()) != nil
+    }
+
+    private static func protectedDeletionPeer(id: Int32, peer: Int64, owner: Int64) -> Int64? {
+        guard id > 0, owner > 0 else { return nil }
+        let resolved = resolveDeletedPeer(id: id, peer: peer, owner: owner)
+        // Unresolved cloud ids can belong to a private chat or a group.
+        if resolved == cloudScope && !isDeletedScopeAllowed(peer: -1) { return nil }
+        guard MxProtectionShouldProtectDelete(owner, resolved),
+              isDeletedScopeAllowed(peer: resolved),
+              !isPeerSkippedForDeleted(resolved) else { return nil }
+        return resolved
+    }
+
+    // Use one owner and peer for the policy, marker and journal. The visible
+    // account may change while this response is being processed.
+    private static func protectDeletion(id: Int32, peer: Int64, owner: Int64) -> Bool {
+        guard let resolved = protectedDeletionPeer(id: id, peer: peer, owner: owner) else { return false }
+        rememberDeletion(accountId: owner, peer: resolved, id: id)
+        recordDeletedLogEntry(id: id, peer: resolved, owner: owner)
         return true
     }
 
-    @objc static func addDeletedId(_ id: Int32, peer: Int64) {
-        guard id != 0 else { return }
-        let ownId = currentAccountId()
-        let resolved = resolveDeletedPeer(id: id, peer: peer)
-        guard MxProtectionShouldProtectDelete(ownId, resolved) else { return }
-        if !isDeletedScopeAllowed(peer: resolved) { return }
-        if resolved != 0 && isPeerSkippedForDeleted(resolved) { return }
-        rememberDeletion(accountId: ownId, peer: resolved, id: id)
-        recordDeletedLogEntry(id: id, peer: resolved, owner: ownId)
+    @objc static func processRawDeletion(_ id: Int32, peer: Int64, networkContext: Any?) -> Bool {
+        let owner = accountIdForNetworkContext(networkContext)
+        guard owner > 0 else { return false }
+        let flags = featureFlags()
+        guard flags.antiRevoke || flags.antiAutoDelete ||
+              (flags.antiSelfDestruct && isSelfDestructingMessageId(id, peer: peer, owner: owner)) else { return false }
+        return protectDeletion(id: id, peer: peer, owner: owner)
     }
 
     private static func rememberDeletion(accountId: Int64, peer: Int64, id: Int32) {
@@ -2539,12 +2546,48 @@ class TLParser: NSObject {
     private static let networkContextLock = NSLock()
     private static let networkContextToUserId = NSMapTable<AnyObject, NSNumber>.weakToStrongObjects()
 
+    // Swiftgram builds usageInfo from the same account directory as Postbox.
+    // Bind only a known record, never a user inferred from the current screen.
+    @objc static func bindNetworkContext(_ context: Any?, usagePath: String) {
+        guard let recordId = networkAccountRecordId(usagePath),
+              let owner = mappedUserId(forAccountRecordId: recordId) else { return }
+        registerNetworkContext(context, userId: owner)
+    }
+
+    private static func networkAccountRecordId(_ usagePath: String) -> Int64? {
+        guard usagePath.hasPrefix("/") else { return nil }
+        let path = URL(fileURLWithPath: usagePath)
+        let directory = path.deletingLastPathComponent()
+        let name = directory.lastPathComponent
+        guard path.lastPathComponent == "network-stats",
+              directory.deletingLastPathComponent().lastPathComponent == "telegram-data",
+              name.hasPrefix("account-"),
+              let raw = UInt64(name.dropFirst("account-".count)), raw != 0 else { return nil }
+        return Int64(bitPattern: raw)
+    }
+
+    private static func invalidateNetworkContexts(for userId: Int64) {
+        networkContextLock.lock()
+        defer { networkContextLock.unlock() }
+        for key in networkContextToUserId.keyEnumerator().allObjects {
+            let context = key as AnyObject
+            if networkContextToUserId.object(forKey: context)?.int64Value == userId {
+                networkContextToUserId.setObject(NSNumber(value: -1), forKey: context)
+            }
+        }
+    }
+
     private static func registerNetworkContext(_ networkContext: Any?, userId: Int64) {
         guard let networkContext = networkContext, userId > 0 else { return }
         let key = networkContext as AnyObject
         networkContextLock.lock()
-        networkContextToUserId.setObject(NSNumber(value: userId), forKey: key)
-        networkContextLock.unlock()
+        defer { networkContextLock.unlock() }
+        if let previous = networkContextToUserId.object(forKey: key), previous.int64Value != userId {
+            // A conflicting or retired context is never reused for protection.
+            networkContextToUserId.setObject(NSNumber(value: -1), forKey: key)
+        } else {
+            networkContextToUserId.setObject(NSNumber(value: userId), forKey: key)
+        }
     }
 
     @objc static func accountIdForNetworkContext(_ networkContext: Any?) -> Int64 {
@@ -2583,14 +2626,17 @@ class TLParser: NSObject {
 
     private static func isForeignResponseContext(_ networkContext: Any?) -> Bool {
         guard let response = networkContext else { return false }
+        let owner = accountIdForNetworkContext(response)
+        if owner != 0 { return owner != confirmedActiveAccountId() }
         guard let shared = sharedContext,
-              let active = findActiveNetworkContext(in: shared, depth: 0) else { return false }
+              let account = findAccountObject(shared, depth: 0),
+              let active = findActiveNetworkContext(in: account, depth: 0) else { return false }
         return active !== (response as AnyObject)
     }
 
-    private static func pushResponseAccountGate(_ networkContext: Any?) -> Any? {
+    private static func pushResponseAccountGate(_ networkContext: Any?) -> (gate: Any?, context: Any?) {
         let dict = Thread.current.threadDictionary
-        let prev = dict[responseAccountGateKey]
+        let prev = (dict[responseAccountGateKey], dict[currentNetworkContextKey])
         if isForeignResponseContext(networkContext) {
             dict[responseAccountGateKey] = NSNumber(value: false)
         }
@@ -2602,14 +2648,18 @@ class TLParser: NSObject {
         return prev
     }
 
-    private static func popResponseAccountGate(_ prev: Any?) {
+    private static func popResponseAccountGate(_ previous: (gate: Any?, context: Any?)) {
         let dict = Thread.current.threadDictionary
-        if let prev = prev {
+        if let prev = previous.gate {
             dict[responseAccountGateKey] = prev
         } else {
             dict.removeObject(forKey: responseAccountGateKey)
         }
-        dict.removeObject(forKey: currentNetworkContextKey)
+        if let context = previous.context {
+            dict[currentNetworkContextKey] = context
+        } else {
+            dict.removeObject(forKey: currentNetworkContextKey)
+        }
     }
 
     private static func responseAccountContextAllowed() -> Bool {
@@ -2719,7 +2769,7 @@ class TLParser: NSObject {
         let userId = userIdNum.int64Value
         MxDebugLogRecordNSEStat(nseStatAccountUserIdResolved, 1)
         mxLog(logDebug, catNSE, "User ID extraction succeeded")
-        if let netCtx = findActiveNetworkContext(in: ctx, depth: 0) {
+        if let netCtx = findActiveNetworkContext(in: account, depth: 0) {
             registerNetworkContext(netCtx, userId: userId)
         }
 
@@ -2787,6 +2837,7 @@ class TLParser: NSObject {
 
     @objc static func clearAccountMapping(forUserId userId: Int64) {
         guard userId > 0 else { return }
+        invalidateNetworkContexts(for: userId)
         MxProtectionRemoveKnownAccountId(userId)
         clearSelfDestructIds(forAccountId: userId)
         peerNameQueue.async(flags: .barrier) {
@@ -2910,6 +2961,7 @@ class TLParser: NSObject {
         }
         guard !removedUserIds.isEmpty else { return }
         for uid in removedUserIds {
+            invalidateNetworkContexts(for: uid)
             MxProtectionRemoveKnownAccountId(uid)
             clearSelfDestructIds(forAccountId: uid)
             mxLog(logInfo, catCore, "Logged-out account reconciled", reason: "directory_missing")
@@ -5242,6 +5294,7 @@ class TLParser: NSObject {
     private static func noteOwnUser(in users: [Api.User]) {
         let confirmed = confirmedActiveAccountId()
         let saved = Int64(UserDefaults.standard.integer(forKey: "MxLastKnownUserId"))
+        guard deletionOwner(in: users) != .conflicting else { return }
         for user in users {
             guard case let .user(data) = user else { continue }
             guard (Int(data.flags) & Int(1 << 10)) != 0 else { continue }
@@ -5267,14 +5320,9 @@ class TLParser: NSObject {
     }
 
     private static func registerSelfUserMapping(in users: [Api.User]) {
-        guard let netCtx = currentParsingNetworkContext() else { return }
-        for user in users {
-            guard case let .user(data) = user,
-                  (Int(data.flags) & Int(1 << 10)) != 0,
-                  data.id > 0 else { continue }
-            registerNetworkContext(netCtx, userId: data.id)
-            return
-        }
+        guard let netCtx = currentParsingNetworkContext(),
+              case let .identified(uid) = deletionOwner(in: users) else { return }
+        registerNetworkContext(netCtx, userId: uid)
     }
 
     private static func registerSelfUserMappingAnywhere(_ result: Any) {
@@ -6044,9 +6092,9 @@ class TLParser: NSObject {
         selfDestructLock.unlock()
     }
 
-    private static func isSelfDestructingMessageId(_ id: Int32, peer: Int64? = nil) -> Bool {
+    private static func isSelfDestructingMessageId(_ id: Int32, peer: Int64? = nil, owner: Int64? = nil) -> Bool {
         guard id != 0 else { return false }
-        let account = currentAccountId()
+        let account = owner ?? currentAccountId()
         selfDestructLock.lock()
         defer { selfDestructLock.unlock() }
         if account > 0 {
@@ -6384,8 +6432,8 @@ class TLParser: NSObject {
         return (resultMsg, modified)
     }
 
-    // Only the users vector attached to THIS batch is evidence. Never carry
-    // an owner from an adjacent response or guess from a cached message id.
+    // Only the users vector attached to THIS batch can supply its self identity.
+    // The transport can independently identify the owner. Never infer it from a message id or the visible account.
     private enum BatchOwner: Equatable {
         case missing, conflicting, identified(Int64)
     }
@@ -6477,25 +6525,36 @@ class TLParser: NSObject {
     /// sweeps compressed bytes and finds nothing. That is the whole reason
     /// Anti-Revoke held in private chats and not in groups or channels.
     ///
-    /// Returns the replacement id list, or nil when nothing needs changing.
-    /// Protected ids are removed from the vector (an empty vector is a no-op
-    /// for Telegram) while pts/pts_count stay as the server sent them.
+    private static func deletionOwner(_ batch: BatchOwner, contextOwner: Int64) -> BatchOwner {
+        guard contextOwner >= 0 else { return .conflicting }
+        switch batch {
+        case .missing:
+            return contextOwner > 0 ? .identified(contextOwner) : .missing
+        case let .identified(uid):
+            return contextOwner == 0 || contextOwner == uid ? batch : .conflicting
+        case .conflicting:
+            return .conflicting
+        }
+    }
+
+    /// Keep the server's pts and pts_count. Only protected ids leave the vector.
     private static func neutralizeDeletions(_ ids: [Int32], peer: Int64, owner: BatchOwner, source: String = "unknown") -> [Int32]? {
         let live = ids.filter { $0 != 0 }
         let container = (peer < -1_000_000_000_000) ? "channel" : "cloud"
-        let activeAcc = confirmedActiveAccountId()
+        let contextOwner = accountIdForNetworkContext(currentParsingNetworkContext())
+        let resolvedOwner = deletionOwner(owner, contextOwner: contextOwner)
         let ownerDecision: String
         let ownerAccount: Int64
-        switch owner {
+        switch resolvedOwner {
         case .conflicting:
             ownerDecision = "conflicting"
-            ownerAccount = activeAcc
+            ownerAccount = 0
         case .missing:
             ownerDecision = "no_self"
-            ownerAccount = activeAcc
+            ownerAccount = 0
         case let .identified(uid):
             ownerAccount = uid
-            ownerDecision = (uid == activeAcc) ? "explicit_self" : "other_account"
+            ownerDecision = owner == .missing ? "network_context" : "explicit_self"
         }
         let flags = featureFlags()
         let antiRevoke = flags.antiRevoke || flags.antiAutoDelete
@@ -6514,52 +6573,45 @@ class TLParser: NSObject {
                         didParse: true, modified: false)
             return nil
         }
-        switch owner {
+        switch resolvedOwner {
         case .conflicting:
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "conflicting_self")
             for id in live {
-                mxTraceDelete(accountId: ownerAccount, peer: peer, id: id, source: source,
+                mxTraceDelete(accountId: 0, peer: peer, id: id, source: source,
                               container: container, owner: ownerDecision, policy: "not_evaluated",
                               hookOut: "kept", modified: false, didParse: true)
             }
             return nil
         case .missing:
             mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "no_self_in_batch")
-        case let .identified(uid):
-            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: "explicit_self")
-            if uid != activeAcc {
-                for id in live {
-                    mxTraceDelete(accountId: uid, peer: peer, id: id, source: source,
-                                  container: container, owner: ownerDecision, policy: "not_evaluated",
-                                  hookOut: "kept", modified: false, didParse: true)
-                }
-                guard antiRevoke else { return nil }
-                for id in live {
-                    enqueuePendingDeletion(id: id, peer: peer, accountId: uid, source: "batch_self")
-                }
-                // Also covers confirmation racing with enqueue. The standard
-                // flush path applies protection policy and journal isolation.
-                flushPendingDeletions(reason: "batch_self")
-                return nil
+            guard antiRevoke else { return nil }
+            for id in live {
+                enqueuePendingDeletion(id: id, peer: peer, accountId: 0, source: "sync_or_update")
+                mxTraceDelete(accountId: 0, peer: peer, id: id, source: source,
+                              container: container, owner: ownerDecision, policy: "account_unconfirmed",
+                              hookOut: "kept", modified: false, didParse: true)
             }
+            flushPendingDeletions(reason: "sync_or_update")
+            return nil
+        case .identified:
+            mxLog(logDebug, catAntiDelete, "DeletionBatchOwner", reason: ownerDecision)
         }
+
         var keptIds = [Int32]()
         var kept = [Int32]()
         kept.reserveCapacity(ids.count)
         var decisions: [(id: Int32, policy: String, hookOut: String)] = []
         for id in ids {
             if id == 0 { continue }
-            let allow = shouldKeepDeletedId(id, peer: peer)
-            if allow {
-                addDeletedId(id, peer: peer)
-            }
-            let policy = allow ? "allow" : (activeAcc == 0 ? "account_unconfirmed" : "deny")
+            let isTTL = antiSelfDestruct && isSelfDestructingMessageId(id, peer: peer, owner: ownerAccount)
+            let allow = (antiRevoke || isTTL) && protectDeletion(id: id, peer: peer, owner: ownerAccount)
+            let policy = allow ? "allow" : "deny"
             if antiRevoke && allow {
                 keptIds.append(id)
                 decisions.append((id, policy, "removed"))
                 continue
             }
-            if antiSelfDestruct && isSelfDestructingMessageId(id, peer: peer) && allow {
+            if isTTL && allow {
                 decisions.append((id, policy, "removed_ttl"))
                 continue
             }
@@ -6578,12 +6630,13 @@ class TLParser: NSObject {
             mxLog(logInfo, catAntiDelete, "Deletion neutralized", count: Int64(keptIds.count))
             let saved = keptIds.map { NSNumber(value: $0) }
             DispatchQueue.main.async {
+                guard confirmedActiveAccountId() == ownerAccount else { return }
                 NotificationCenter.default.post(
                     name: NSNotification.Name("MxMessageDeletedRealtime"),
                     object: nil, userInfo: ["ids": saved])
             }
         }
-        if diagEnabled { diag("anti-revoke: neutralised \(live.count) deletion(s) in the parsed path") }
+        if diagEnabled { diag("anti-revoke: neutralised \(ids.count - kept.count) deletion(s) in the parsed path") }
         return kept
     }
 

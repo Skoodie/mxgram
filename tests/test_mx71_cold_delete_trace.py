@@ -134,7 +134,9 @@ class StaticTraceWiring(unittest.TestCase):
         self.assertIn("case .conflicting:", fn)
         self.assertIn("return nil", fn)
         self.assertIn("guard antiRevoke else { return nil }", fn)
-        self.assertIn("let allow = shouldKeepDeletedId(id, peer: peer)", fn)
+        self.assertIn("let contextOwner = accountIdForNetworkContext(currentParsingNetworkContext())", fn)
+        self.assertIn("protectDeletion(id: id, peer: peer, owner: ownerAccount)", fn)
+        self.assertNotIn("let activeAcc = confirmedActiveAccountId()", fn)
         self.assertIn("account_unconfirmed", fn)
 
     def test_hooks_and_ui_trace_points(self):

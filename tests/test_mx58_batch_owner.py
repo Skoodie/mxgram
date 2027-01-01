@@ -16,6 +16,7 @@ def declaration(signature):
 def harness():
     parts = [declaration(x) for x in (
         "enum BatchOwner:", "static func deletionOwner(in", "struct PendingDeletionItem",
+        "static func networkAccountRecordId(", "static func deletionOwner(_ batch:",
         "static func cloudSnapshotLocked(", "static func resolveConfirmedOwnerLocked(")]
     return """
 import Foundation
@@ -35,6 +36,18 @@ enum Test {
         precondition(deletionOwner(in: [a, b]) == .conflicting)
         precondition(deletionOwner(in: [a, a]) == .identified(100))
         precondition(deletionOwner(in: [.user(.init(flags: 1024, id: 0))]) == .conflicting)
+        precondition(deletionOwner(.missing, contextOwner: 100) == .identified(100))
+        precondition(deletionOwner(.missing, contextOwner: 0) == .missing)
+        precondition(deletionOwner(.identified(100), contextOwner: 0) == .identified(100))
+        precondition(deletionOwner(.identified(100), contextOwner: 200) == .conflicting)
+        precondition(deletionOwner(.identified(100), contextOwner: -1) == .conflicting)
+        precondition(deletionOwner(.conflicting, contextOwner: 100) == .conflicting)
+        let root = "/data/telegram-data/"
+        precondition(networkAccountRecordId(root + "account-18446744073709551615/network-stats") == -1)
+        precondition(networkAccountRecordId(root + "account-123/network-stats") == 123)
+        precondition(networkAccountRecordId(root + "account-0/network-stats") == nil)
+        precondition(networkAccountRecordId(root + "account-123/other") == nil)
+        precondition(networkAccountRecordId("/data/account-123/network-stats") == nil)
         func resolve(_ uid: Int64, _ peer: Int64 = 0) -> (owner: Int64, peer: Int64)? {
             let item = PendingDeletionItem(seq: 1, id: 42, peer: peer, accountId: uid,
                 receivedAt: 0, source: "test", corrId: "test")
@@ -65,7 +78,8 @@ class OwnerTests(unittest.TestCase):
     def test_batch_wiring(self):
         self.assertEqual(source.count("stripTTLUpdates(data.updates, users: data.users, source: source)"), 2)
         self.assertEqual(source.count("stripTTLUpdates(data.otherUpdates, users: data.users, source: source)"), 3)
-        self.assertIn('accountId: uid, source: "batch_self"', source)
+        self.assertIn("let resolvedOwner = deletionOwner(owner, contextOwner: contextOwner)", source)
+        self.assertIn("protectDeletion(id: id, peer: peer, owner: ownerAccount)", source)
         self.assertIn('reason: "no_self_in_batch"', source)
 
     def test_no_owner_guess(self):

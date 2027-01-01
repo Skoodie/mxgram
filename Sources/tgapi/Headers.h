@@ -7,7 +7,10 @@
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios;
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios didParse:(BOOL *)didParse;
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios didParse:(BOOL *)didParse networkContext:(id)networkContext;
-+ (void)addDeletedId:(int32_t)msgId peer:(int64_t)peer;
++ (BOOL)shouldKeepDeletedId:(int32_t)msgId peer:(int64_t)peer;
++ (int64_t)accountIdForNetworkContext:(id)context;
++ (void)bindNetworkContext:(id)context usagePath:(NSString *)path;
++ (BOOL)processRawDeletion:(int32_t)msgId peer:(int64_t)peer networkContext:(id)context;
 + (void)loadPersistedIds;
 + (void)flushPendingWrites;
 + (void)refreshFeatureFlags;
@@ -61,7 +64,6 @@
 + (void)clearEditedMessagesLogForAccountId:(int64_t)accountId;
 + (BOOL)isPeerSkippedForDeleted:(int64_t)peer;
 + (void)toggleSkipPeerForDeleted:(int64_t)peer;
-+ (BOOL)shouldKeepDeletedId:(int32_t)msgId peer:(int64_t)peer;
 + (NSNumber *)findDcIdInObject:(id)obj forPeerId:(NSNumber *)peerId;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;

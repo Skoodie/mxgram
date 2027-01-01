@@ -41,6 +41,25 @@ class LogoutContextChecks(unittest.TestCase):
         self.assertIn("clearAccountMapping(forUserId: uid)", logout)
         self.assertIn("unknown_network_context", logout)
 
+    def test_early_transport_binding_and_raw_fallback(self):
+        self.assertIn("bindNetworkContext:context usagePath:path", self.hooks)
+        self.assertIn("mappedUserId(forAccountRecordId: recordId)", self.tl)
+        self.assertIn("invalidateNetworkContexts(for: userId)", self.tl)
+        self.assertIn("neutralizePayload(toUse, antiRev, antiSD, networkContext)", self.hooks)
+        self.assertIn("uncompressed, antiRevoke, antiSelfDestruct, networkContext", self.hooks)
+        raw = fn(self.tl, "@objc static func processRawDeletion", "private static func rememberDeletion")
+        self.assertIn("guard owner > 0 else { return false }", raw)
+        self.assertNotIn("currentAccountId()", raw)
+
+    def test_device_model_is_set_before_request_decoration(self):
+        env = fn(self.hooks, "%hook MTApiEnvironment", "%hook MTRequest")
+        self.assertIn("initWithDeviceModelName:", env)
+        self.assertIn("atomic_load(&sMxFakeDeviceEnabled)", env)
+        self.assertIn("stringForKey:kFakeDeviceName", env)
+        self.assertIn("return %orig(name);", env)
+        self.assertIn("return %orig;", env)
+        self.assertNotIn("kFakeDeviceName", fn(self.hooks, "%hook MTRequest", "static id mxContextForService"))
+
     def test_hooks_logout_uses_request_service_context(self):
         add_req = fn(self.hooks, "- (void)addRequest : (MTRequest *)request", "mxRecordRequestOutcome(request)")
         self.assertIn("case 1047706137:", add_req)
