@@ -4834,6 +4834,33 @@ class TLParser: NSObject {
         return nil
     }
 
+    // A media album is one visible row, but each item can be deleted separately.
+    // Only inspect its contents when the user explicitly requests a snapshot.
+    @objc static func messageIdsForSnapshot(_ node: Any) -> [NSNumber] {
+        var current: Mirror? = Mirror(reflecting: node)
+        while let mirror = current {
+            if let item = mirror.children.first(where: { $0.label == "item" }) {
+                let messageItem = Mirror(reflecting: unwrapOptional(item.value))
+                if let content = messageItem.children.first(where: { $0.label == "content" }),
+                   let group = Mirror(reflecting: content.value).children.first(where: { $0.label == "group" }) {
+                    let tuple = Mirror(reflecting: group.value)
+                    let messages = tuple.children.first(where: { $0.label == "messages" })?.value ?? group.value
+                    var ids: [NSNumber] = []
+                    for entry in Mirror(reflecting: messages).children {
+                        guard let message = Mirror(reflecting: entry.value).children.first,
+                              let id = extractId(fromMessage: message.value) else { return [] }
+                        ids.append(id)
+                    }
+                    return ids
+                }
+                break
+            }
+            current = mirror.superclassMirror
+        }
+        guard let id = getMessageIdFromNode(node) else { return [] }
+        return [id]
+    }
+
     @objc static func getDebugDumpFromNode(_ node: Any) -> NSString {
         var currentMirror: Mirror? = Mirror(reflecting: node)
         while let mirror = currentMirror {

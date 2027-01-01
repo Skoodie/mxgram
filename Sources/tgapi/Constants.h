@@ -144,6 +144,7 @@
 #define kAntiRevokeChannels @"MxAntiRevokeChannels"
 #define kBackgroundNotificationCache @"MxBackgroundNotificationCache"
 #define kShowDeletedPill @"MxShowDeletedPill"
+#define kHideMxDuringCapture @"MxHideDuringCapture"
 #define kSavePhotoPreviews @"MxSavePhotoPreviews"
 #define kSaveProtectedMedia @"MxSaveProtectedMedia"
 

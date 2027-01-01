@@ -1,0 +1,64 @@
+"""Source-level checks for the chat snapshot and capture visibility paths."""
+from pathlib import Path
+import unittest
+
+
+SRC = Path(__file__).resolve().parents[1] / "Sources/tgapi"
+HOOKS = (SRC / "UI/UIHooks.xm").read_text(encoding="utf-8")
+MENU = (SRC / "UI/Mx.m").read_text(encoding="utf-8")
+
+
+class CaptureChecks(unittest.TestCase):
+    def test_recording_is_opt_in_and_independent_of_screenshot_notifications(self):
+        self.assertIn("kHideMxDuringCapture: @NO", HOOKS)
+        self.assertIn("case 18: return kHideMxDuringCapture;", MENU)
+        self.assertIn('@"key": kHideMxDuringCapture', MENU)
+        self.assertIn("kHideMxDuringCapture: @(MxSettingTypeBool)",
+                      (SRC / "MxSettingsHelpers.m").read_text(encoding="utf-8"))
+        self.assertIn("UIScreenCapturedDidChangeNotification", HOOKS)
+        self.assertIn("screen.isCaptured", HOOKS)
+        self.assertNotIn("UIApplicationUserDidTakeScreenshotNotification", HOOKS)
+
+    def test_overlay_states_survive_capture_and_new_views_are_registered(self):
+        self.assertIn("weakToStrongObjectsMapTable", HOOKS)
+        self.assertIn("hidden || mxTakingChatSnapshot || mxRecordingHidesOverlays(view)", HOOKS)
+        for view in ("shield", "pill", "card", "badge", "statusIcon", "infoBtn", "button", "banner"):
+            self.assertIn(f"mxSetOverlayHidden({view}, NO)", HOOKS)
+        self.assertIn("mxSetOverlayHidden(badge, YES)", HOOKS)
+        self.assertIn("mxApplyOverlayVisibility(view, [[mxCaptureOverlays objectForKey:view] boolValue])", HOOKS)
+        self.assertNotIn("view.hidden = NO", HOOKS.split("static void mxRefreshCaptureVisibility", 1)[1].split("static void mxRefreshUIPrefs", 1)[0])
+        self.assertIn("banner && !banner.hidden", HOOKS)
+        self.assertIn('@"reason": @"screen_capture"', HOOKS)
+
+    def test_snapshot_restores_visibility_and_only_shares_a_masked_render(self):
+        shot = HOOKS.split("static UIImage *mxCleanChatSnapshot", 1)[1].split("@interface MxChat", 1)[0]
+        self.assertLess(shot.index("mxTakingChatSnapshot = YES"), shot.index("drawViewHierarchyInRect:"))
+        self.assertLess(shot.index("drawViewHierarchyInRect:"), shot.index("UIRectFill(region.CGRectValue)"))
+        self.assertIn("@finally", shot)
+        self.assertIn("mxTakingChatSnapshot = NO;", shot.split("@finally", 1)[1])
+        self.assertIn("return drawn ? image : nil;", shot)
+        self.assertIn("if (!image)", HOOKS)
+        self.assertIn("initWithActivityItems:@[image]", HOOKS)
+        self.assertIn("self.snapshotRequested = NO;", HOOKS)
+        self.assertIn("if (!helper.snapshotRequested) return;", HOOKS)
+        self.assertLess(HOOKS.index("if (!helper.snapshotRequested) return;"), HOOKS.index("mxCleanChatSnapshot(vc.view"))
+        self.assertIn("if (animator) [animator addCompletion:finish]", HOOKS)
+        self.assertIn("helper.peerId != helper.snapshotPeer", HOOKS)
+        self.assertIn("confirmedActiveAccountId] != helper.snapshotAccount", HOOKS)
+        self.assertIn("action:@selector(didTapShield:)", HOOKS)
+        self.assertIn("UIContextMenuInteraction alloc", HOOKS)
+
+    def test_redaction_checks_every_album_id_and_scopes_journal_to_chat(self):
+        parser = (SRC / "TLParser.swift").read_text(encoding="utf-8")
+        self.assertIn("func messageIdsForSnapshot", parser)
+        self.assertIn(' $0.label == "group"', parser)
+        self.assertIn("ids.append(id)", parser)
+        self.assertIn("deletedMessagesLogForPeer:peer", HOOKS)
+        self.assertIn("for (NSNumber *messageId in ids)", HOOKS)
+        self.assertIn("isDeleted:messageId peer:nodePeer", HOOKS)
+        self.assertIn("BOOL redact = !ids.count", HOOKS)
+        self.assertIn("nodePeer.longLongValue == peer && [journalIds containsObject:messageId]", HOOKS)
+
+
+if __name__ == "__main__":
+    unittest.main()

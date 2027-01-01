@@ -1399,6 +1399,7 @@ static uint64_t mxCheckAccountVersion;
     @{@"title": TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE"), @"sub": TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE"), @"key": kHideDisappearingLabel, @"icon": @"text.badge.xmark", @"color": [UIColor systemGrayColor]},
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"sub": MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts."), @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Скрывать элементы Mx во время записи", @"Hide Mx controls during recording"), @"sub": MxTxt(@"Для снимка без элементов Mx удерживайте щит в чате.", @"Hold the chat shield to take a snapshot without Mx controls."), @"key": kHideMxDuringCapture, @"icon": @"record.circle", @"color": UIColor.systemIndigoColor},
     @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
     @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
     @{@"title": MxTxt(@"Корзина в чате", @"Trash button in chat"), @"sub": MxTxt(@"Показывать число удалённых сообщений. Нажмите на корзину, чтобы открыть журнал этого чата.", @"Show the deleted message count. Tap the trash button to open this chat’s log."), @"key": kShowDeletedPill, @"icon": @"trash.fill", @"color": [UIColor systemRedColor]},
@@ -1894,7 +1895,7 @@ static uint64_t mxCheckAccountVersion;
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 18 : 0);
+    return 1 + (self.isMessagesExpanded ? 19 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
@@ -2284,6 +2285,11 @@ static uint64_t mxCheckAccountVersion;
       cell.titleLabel.text = MxTxt(@"Сохранять защищённые медиа", @"Save protected media");
       cell.subtitleLabel.text = MxTxt(@"Фото, видео, голосовые и файлы из удаляемых сообщений — локально, до удаления. При выключении сохранённые файлы удаляются.",
                                        @"Photos, videos, voice notes & files from deleted messages saved locally before deletion. Turning this off deletes saved files.");
+    } else if (mIdx == 18) {
+      [cell configureIconSymbol:@"record.circle" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Скрывать элементы Mx во время записи", @"Hide Mx controls during recording");
+      cell.subtitleLabel.text = MxTxt(@"При записи или трансляции кнопки, метки и баннеры Mx исчезают с экрана. Текст сообщений остаётся видимым. Для снимка чата удерживайте щит.",
+                                       @"Mx controls, badges and banners disappear during recording or mirroring. Message text stays visible. Hold the chat shield for a snapshot.");
     } else if (mIdx == 12) {
       [cell configureIconSymbol:@"trash.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
@@ -3895,7 +3901,7 @@ static uint64_t mxCheckAccountVersion;
       MxProtectionReloadCache();
     }
     mxSyncSettingsToSharedGroup();
-    [self markPendingChanges];
+    if (![switchKey isEqualToString:kHideMxDuringCapture]) [self markPendingChanges];
     MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Toggle changed", NULL, NULL, -1.0, sender.isOn ? 1 : 0, NULL);
 
     if (sender.isOn && [[Mx ghostSubFeatureKeys] containsObject:switchKey]) {
@@ -3968,6 +3974,7 @@ static uint64_t mxCheckAccountVersion;
     case 12: return kShowDeletedPill;
     case 16: return kSavePhotoPreviews;
     case 17: return kSaveProtectedMedia;
+    case 18: return kHideMxDuringCapture;
     default: return nil;
     }
   case CONTENT:

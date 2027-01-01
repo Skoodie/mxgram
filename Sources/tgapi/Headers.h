@@ -67,6 +67,7 @@
 + (NSNumber *)findDcIdInObject:(id)obj forPeerId:(NSNumber *)peerId;
 + (NSString *)debugPeerCandidates:(id)node;
 + (NSNumber *)getMessageIdFromNode:(id)node;
++ (NSArray<NSNumber *> *)messageIdsForSnapshot:(id)node;
 + (NSString *)getDebugDumpFromNode:(id)node;
 + (BOOL)isDeleted:(NSNumber *)msgId peer:(NSNumber *)peer;
 + (NSData *)stripAntiSelfDestruct:(NSData *)data;

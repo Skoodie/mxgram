@@ -23,6 +23,42 @@ static atomic_bool sMxShowPeerInfo = false;
 static atomic_bool sMxIsRu = false;
 static atomic_llong sMxLastKnownUserId = 0;
 
+// Keep each overlay's requested visibility separate from its temporary
+// capture state. Weak keys let removed chat nodes and banners deallocate.
+static NSMapTable<UIView *, NSNumber *> *mxCaptureOverlays;
+static atomic_bool sMxHideDuringCapture = false;
+static BOOL mxTakingChatSnapshot;
+
+static BOOL mxRecordingHidesOverlays(UIView *view) {
+    if (!atomic_load(&sMxHideDuringCapture)) return NO;
+    UIScreen *screen = view.window.windowScene.screen ?: UIScreen.mainScreen;
+    return screen.isCaptured;
+}
+
+static void mxApplyOverlayVisibility(UIView *view, BOOL hidden) {
+    BOOL hide = hidden || mxTakingChatSnapshot || mxRecordingHidesOverlays(view);
+    if (view.hidden != hide) [UIView performWithoutAnimation:^{ view.hidden = hide; }];
+}
+
+static void mxSetOverlayHidden(UIView *view, BOOL hidden) {
+    if (!view) return;
+    if (!NSThread.isMainThread) {
+        __weak UIView *weakView = view;
+        dispatch_async(dispatch_get_main_queue(), ^{ mxSetOverlayHidden(weakView, hidden); });
+        return;
+    }
+    if (!mxCaptureOverlays) mxCaptureOverlays = [NSMapTable weakToStrongObjectsMapTable];
+    NSNumber *requested = [mxCaptureOverlays objectForKey:view];
+    if (!requested || requested.boolValue != hidden) [mxCaptureOverlays setObject:@(hidden) forKey:view];
+    mxApplyOverlayVisibility(view, hidden);
+}
+
+static void mxRefreshCaptureVisibility(void) {
+    for (UIView *view in mxCaptureOverlays.keyEnumerator.allObjects) {
+        mxApplyOverlayVisibility(view, [[mxCaptureOverlays objectForKey:view] boolValue]);
+    }
+}
+
 static void mxRefreshUIPrefs(void) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     atomic_store(&sMxDisableAllAds, [defaults boolForKey:kDisableAllAds]);
@@ -31,6 +67,10 @@ static void mxRefreshUIPrefs(void) {
     atomic_store(&sMxAntiEdit, [defaults boolForKey:kAntiEdit]);
     atomic_store(&sMxAntiSelfDestruct, [defaults boolForKey:kAntiSelfDestruct]);
     atomic_store(&sMxHideMxBadge, [defaults boolForKey:kHideMxBadge]);
+    BOOL hideDuringCapture = [defaults boolForKey:kHideMxDuringCapture];
+    if (atomic_exchange(&sMxHideDuringCapture, hideDuringCapture) != hideDuringCapture) {
+        dispatch_async(dispatch_get_main_queue(), ^{ mxRefreshCaptureVisibility(); });
+    }
     atomic_store(&sMxDisableForwardRestriction, [defaults boolForKey:kDisableForwardRestriction]);
     atomic_store(&sMxConfirmCalls, [defaults boolForKey:kConfirmCalls]);
     atomic_store(&sMxDownloadStories, [defaults boolForKey:kDownloadStories]);
@@ -1045,6 +1085,7 @@ static BOOL injectBadgeToNode(ASDisplayNode *textNode, ASDisplayNode *headerNode
                 initWithTarget:_mxGestureTarget
                         action:@selector(handleBadgeTap:)];
             [badge addGestureRecognizer:tap];
+            mxSetOverlayHidden(badge, NO);
             [headerNode.view addSubview:badge];
         }
         
@@ -1064,11 +1105,11 @@ static BOOL injectBadgeToNode(ASDisplayNode *textNode, ASDisplayNode *headerNode
         // out yet, or not on screen at all. Placing the badge there is what put
         // it above the top edge; better to leave it for the next layout pass.
         if (!CGRectContainsRect(headerNode.view.bounds, CGRectInset(badge.frame, -1, -1))) {
-            badge.hidden = YES;
+            mxSetOverlayHidden(badge, YES);
             return NO;
         }
 
-        badge.hidden = NO;
+        mxSetOverlayHidden(badge, NO);
         [headerNode.view bringSubviewToFront:badge];
         return YES;
     } @catch (NSException *e) {}
@@ -1193,7 +1234,7 @@ void MxShowToast(NSString *text) {
     }
 
     UIWindow *window = mxActiveKeyWindow();
-    if (!window) return;
+    if (!window || mxRecordingHidesOverlays(window)) return;
 
     UILabel *toast = [[UILabel alloc] init];
     toast.text = text;
@@ -1215,6 +1256,7 @@ void MxShowToast(NSString *text) {
                              window.bounds.size.height - height - 120,
                              width, height);
 
+    mxSetOverlayHidden(toast, NO);
     [window addSubview:toast];
     [UIView animateWithDuration:0.2 animations:^{ toast.alpha = 1.0; } completion:^(BOOL done) {
         [UIView animateWithDuration:0.3 delay:1.6 options:0 animations:^{
@@ -1247,7 +1289,7 @@ static NSURL *MxChatURLForPeer(int64_t peer, NSString *username) {
 @implementation MxBannerWindow
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *banner = self.banner;
-    return banner && [banner pointInside:[banner convertPoint:point fromView:self] withEvent:event];
+    return banner && !banner.hidden && [banner pointInside:[banner convertPoint:point fromView:self] withEvent:event];
 }
 @end
 
@@ -1391,6 +1433,10 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
     if (!window) {
         MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
         if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"no_window"});
+        return;
+    }
+    if (mxRecordingHidesOverlays(window)) {
+        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"screen_capture"});
         return;
     }
     NSNumber *expectedAccNum = info[@"accountId"];
@@ -1574,6 +1620,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         window = overlay;
         overlay.hidden = NO;
     }
+    mxSetOverlayHidden(banner, NO);
     [window addSubview:banner];
     if (banner.superview == window) {
         mxShownCount++;
@@ -2455,6 +2502,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 [infoBtn addTarget:[MxPeerInfoButtonTarget shared]
                             action:@selector(handleTap:)
                   forControlEvents:UIControlEventTouchUpInside];
+                mxSetOverlayHidden(infoBtn, NO);
                 [container addSubview:infoBtn];
                 if (infoBtn.superview == container) mxInfoButtons++;
             }
@@ -2478,7 +2526,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 infoBtn.alpha = hideOnScroll ? 0.0 : 1.0;
                 infoBtn.transform = hideOnScroll ? CGAffineTransformMakeScale(0.88, 0.88) : CGAffineTransformIdentity;
                 infoBtn.userInteractionEnabled = !hideOnScroll;
-                infoBtn.hidden = NO;
+                mxSetOverlayHidden(infoBtn, NO);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 infoBtn.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonW - rightMargin,
@@ -2487,7 +2535,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 infoBtn.alpha = 1.0;
                 infoBtn.transform = CGAffineTransformIdentity;
                 infoBtn.userInteractionEnabled = YES;
-                infoBtn.hidden = NO;
+                mxSetOverlayHidden(infoBtn, NO);
             }
             [container bringSubviewToFront:infoBtn];
         }
@@ -2509,6 +2557,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 [button addTarget:[MxGhostExceptionButtonTarget shared]
                            action:@selector(handleTap:)
                  forControlEvents:UIControlEventTouchUpInside];
+                mxSetOverlayHidden(button, NO);
                 [container addSubview:button];
             }
             applyGlassPill(button);
@@ -2532,7 +2581,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 button.alpha = hideOnScroll ? 0.0 : 1.0;
                 button.transform = hideOnScroll ? CGAffineTransformMakeScale(0.88, 0.88) : CGAffineTransformIdentity;
                 button.userInteractionEnabled = !hideOnScroll;
-                button.hidden = NO;
+                mxSetOverlayHidden(button, NO);
             } else {
                 CGFloat topInset = container.safeAreaInsets.top > 0 ? container.safeAreaInsets.top : 44.0;
                 button.frame = CGRectMake(CGRectGetWidth(container.bounds) - buttonW - rightMargin,
@@ -2541,7 +2590,7 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
                 button.alpha = 1.0;
                 button.transform = CGAffineTransformIdentity;
                 button.userInteractionEnabled = YES;
-                button.hidden = NO;
+                mxSetOverlayHidden(button, NO);
             }
             updateGhostExceptionButtonAppearance(button, isException);
             if (button.imageView) [button bringSubviewToFront:button.imageView];
@@ -2551,6 +2600,16 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 }
 
 static NSHashTable *activeMessageNodes = nil;
+
+static void mxTrackMessageNode(ASDisplayNode *node) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        activeMessageNodes = [NSHashTable weakObjectsHashTable];
+    });
+    @synchronized (activeMessageNodes) {
+        [activeMessageNodes addObject:node];
+    }
+}
 
 // A journal entry or a deletion marker alone does not prove that the chat still has the message.
 UIView *MxVisibleJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted) {
@@ -2581,6 +2640,7 @@ void MxHighlightJournalMessage(int64_t account, int64_t peer, int32_t messageId,
     highlight.backgroundColor = [UIColor.systemBlueColor colorWithAlphaComponent:0.22];
     highlight.userInteractionEnabled = NO;
     highlight.layer.cornerRadius = 12;
+    mxSetOverlayHidden(highlight, NO);
     [view addSubview:highlight];
     [UIView animateWithDuration:0.45 delay:0.5 options:UIViewAnimationOptionAllowUserInteraction animations:^{
         highlight.alpha = 0;
@@ -2681,6 +2741,7 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
         if (!statusIcon) {
             statusIcon = [[UIImageView alloc] init];
             statusIcon.tag = 8898;
+            mxSetOverlayHidden(statusIcon, NO);
             [node.view addSubview:statusIcon];
             isNewlyCreated = YES;
         }
@@ -2703,8 +2764,8 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
             statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
         }
 
-        BOOL wasHidden = statusIcon.hidden;
-        statusIcon.hidden = NO;
+        BOOL wasHidden = [[mxCaptureOverlays objectForKey:statusIcon] boolValue];
+        mxSetOverlayHidden(statusIcon, NO);
         [node.view bringSubviewToFront:statusIcon];
 
         if (wasHidden || isNewlyCreated) {
@@ -2718,7 +2779,7 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     } else {
         for (UIView *v in node.view.subviews) {
             if (v.tag == 8898) {
-                v.hidden = YES;
+                mxSetOverlayHidden(v, YES);
             }
         }
     }
@@ -2933,7 +2994,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
 #endif
 
     if (!hasHistory) {
-        badge.hidden = YES;
+        mxSetOverlayHidden(badge, YES);
         return;
     }
 
@@ -2950,6 +3011,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
         [badge addTarget:[MxEditHistoryButtonTarget shared]
                   action:@selector(handleTap:)
         forControlEvents:UIControlEventTouchUpInside];
+        mxSetOverlayHidden(badge, NO);
         [node.view addSubview:badge];
     }
     objc_setAssociatedObject(badge, &kMxEditMsgIdKey, msgId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2983,7 +3045,7 @@ static void updateMxEditBadge(ASDisplayNode *node, NSNumber *msgId, NSNumber *pe
         badge.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
     }
 
-    badge.hidden = NO;
+    mxSetOverlayHidden(badge, NO);
     [node.view bringSubviewToFront:badge];
     MX_LOG_VERBOSE(MxLogCatUI, "Edit badge updated");
 }
@@ -3084,11 +3146,18 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
 %hook ASDisplayNode
 - (void)didEnterHierarchy {
     %orig;
-    if (mxNodeFlagsForClass([self class]) & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
+    uint32_t flags = mxNodeFlagsForClass([self class]);
+    if (flags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, YES);
+    // Include visible messages for snapshot masking even with protection off.
+    if (flags & kMxNodeFlagChatMessage) mxTrackMessageNode(self);
 }
 - (void)didExitHierarchy {
     %orig;
-    if (mxNodeFlagsForClass([self class]) & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, NO);
+    uint32_t flags = mxNodeFlagsForClass([self class]);
+    if (flags & kMxNodeFlagPinnedPanel) mxUpdatePinnedPanel(self, NO);
+    if (flags & kMxNodeFlagChatMessage) {
+        @synchronized (activeMessageNodes) { [activeMessageNodes removeObject:self]; }
+    }
 }
 - (void)layout {
     %orig;
@@ -3160,14 +3229,8 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
         return;
     }
 
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        activeMessageNodes = [NSHashTable weakObjectsHashTable];
-    });
-
-    @synchronized(activeMessageNodes) {
-        [activeMessageNodes addObject:self];
-    }
+    // A chat already on screen at hook installation can miss didEnterHierarchy.
+    mxTrackMessageNode(self);
 
     NSNumber *msgId = [TLParser getMessageIdFromNode:self];
     NSNumber *nodePeerKey = msgId ? [TLParser getMessagePeerKeyFromNode:self] : nil;
@@ -3417,7 +3480,76 @@ static NSString *mxDeletedMediaBadge(NSDictionary *item) {
 }
 @end
 
-@interface MxChatDeletedPillHelper : NSObject <UIGestureRecognizerDelegate>
+// Mask whole message rows in the exported bitmap. Never change the message
+// nodes themselves or rely on a trash icon being visible at capture time.
+static NSArray<NSValue *> *mxSnapshotRedactions(UIView *root, int64_t peer) {
+    NSMutableSet<NSNumber *> *journalIds = [NSMutableSet set];
+    for (NSDictionary *entry in [TLParser deletedMessagesLogForPeer:peer]) {
+        NSNumber *messageId = entry[@"id"];
+        if ([messageId isKindOfClass:NSNumber.class]) [journalIds addObject:messageId];
+    }
+    NSArray *nodes;
+    @synchronized (activeMessageNodes) {
+        nodes = activeMessageNodes.allObjects;
+    }
+    NSMutableArray<NSValue *> *regions = [NSMutableArray array];
+    for (ASDisplayNode *node in nodes) {
+        UIView *view = node.view;
+        if (!view.window || view.hidden || ![view isDescendantOfView:root]) continue;
+        CGRect rect = [view convertRect:view.bounds toView:root];
+        if (!CGRectIntersectsRect(root.bounds, rect)) continue;
+        NSArray<NSNumber *> *ids = [TLParser messageIdsForSnapshot:node];
+        NSNumber *nodePeer = [TLParser getMessagePeerKeyFromNode:node] ?: @(peer);
+        BOOL redact = !ids.count;
+        for (NSNumber *messageId in ids) {
+            if (messageId.intValue <= 0 || [TLParser isDeleted:messageId peer:nodePeer] ||
+                (nodePeer.longLongValue == peer && [journalIds containsObject:messageId])) {
+                redact = YES;
+                break;
+            }
+        }
+        if (redact) {
+            CGRect mask = CGRectIntersection(root.bounds, CGRectIntegral(CGRectInset(rect, -2, -2)));
+            [regions addObject:[NSValue valueWithCGRect:mask]];
+        }
+    }
+    return regions;
+}
+
+static UIImage *mxCleanChatSnapshot(UIView *root, int64_t peer) {
+    if (!root.window || CGRectIsEmpty(root.bounds) || mxTakingChatSnapshot) return nil;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = YES;
+    format.scale = root.window.screen.scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:root.bounds format:format];
+    __block BOOL drawn = NO;
+    UIImage *image = nil;
+    mxTakingChatSnapshot = YES;
+    @try {
+        mxRefreshCaptureVisibility();
+        NSArray<NSValue *> *regions = mxSnapshotRedactions(root, peer);
+        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [UIColor.systemBackgroundColor setFill];
+            UIRectFill(root.bounds);
+            drawn = [root drawViewHierarchyInRect:root.bounds afterScreenUpdates:YES];
+            if (!drawn) return;
+            CGContextSetBlendMode(context.CGContext, kCGBlendModeCopy);
+            [UIColor.systemBackgroundColor setFill];
+            for (NSValue *region in regions) UIRectFill(region.CGRectValue);
+        }];
+    } @catch (__unused NSException *exception) {
+        drawn = NO;
+    } @finally {
+        mxTakingChatSnapshot = NO;
+        mxRefreshCaptureVisibility();
+    }
+    return drawn ? image : nil;
+}
+
+@interface MxChatDeletedPillHelper : NSObject <UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate>
+@property (nonatomic, assign) BOOL snapshotRequested;
+@property (nonatomic, assign) int64_t snapshotAccount;
+@property (nonatomic, assign) int64_t snapshotPeer;
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, assign) int64_t peerId;
 @property (nonatomic, copy) NSString *cardEntryKey;
@@ -3429,6 +3561,51 @@ static NSString *mxDeletedMediaBadge(NSDictionary *item) {
 @end
 
 @implementation MxChatDeletedPillHelper
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+                      configurationForMenuAtLocation:(CGPoint)location {
+    self.snapshotRequested = NO;
+    self.snapshotAccount = [TLParser confirmedActiveAccountId];
+    self.snapshotPeer = self.peerId;
+    if (self.snapshotAccount <= 0 || !self.snapshotPeer) return nil;
+    __weak typeof(self) weakSelf = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil
+        actionProvider:^UIMenu *(__unused NSArray<UIMenuElement *> *suggested) {
+            UIAction *shot = [UIAction actionWithTitle:MxHookTxt(@"Снимок без элементов Mx", @"Snapshot without Mx controls")
+                image:[UIImage systemImageNamed:@"camera"] identifier:nil handler:^(__unused UIAction *action) {
+                    weakSelf.snapshotRequested = YES;
+                }];
+            return [UIMenu menuWithTitle:@"" children:@[shot]];
+        }];
+}
+
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+   willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+                  animator:(id<UIContextMenuInteractionAnimating>)animator {
+    // Wait until UIKit has removed the preview and the menu dimming layer.
+    __weak typeof(self) weakSelf = self;
+    void (^finish)(void) = ^{
+        MxChatDeletedPillHelper *helper = weakSelf;
+        if (!helper.snapshotRequested) return;
+        helper.snapshotRequested = NO;
+        UIViewController *vc = helper.hostVC;
+        if (!vc.viewIfLoaded.window || vc.presentedViewController || helper.peerId != helper.snapshotPeer ||
+            [TLParser confirmedActiveAccountId] != helper.snapshotAccount) return;
+        UIImage *image = mxCleanChatSnapshot(vc.view, helper.snapshotPeer);
+        if (!image) {
+            MxShowToast(MxHookTxt(@"Не удалось сделать снимок чата", @"Could not capture this chat"));
+            return;
+        }
+        if (!vc.viewIfLoaded.window || vc.presentedViewController || helper.peerId != helper.snapshotPeer ||
+            [TLParser confirmedActiveAccountId] != helper.snapshotAccount) return;
+        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[image] applicationActivities:nil];
+        share.popoverPresentationController.sourceView = vc.view;
+        share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(vc.view.bounds), CGRectGetMidY(vc.view.bounds), 1, 1);
+        [vc presentViewController:share animated:YES completion:nil];
+    };
+    if (animator) [animator addCompletion:finish];
+    else dispatch_async(dispatch_get_main_queue(), finish);
+}
+
 - (void)didTapShield:(id)sender {
     [MxAccountChatProtectionViewController presentForPeer:self.peerId fromController:self.hostVC];
 }
@@ -3537,7 +3714,10 @@ static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t pe
         helper = [MxChatDeletedPillHelper new];
         helper.hostVC = vc;
         [shield addTarget:helper action:@selector(didTapShield:) forControlEvents:UIControlEventTouchUpInside];
+        [shield addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:helper]];
+        shield.accessibilityHint = MxHookTxt(@"Удерживайте для снимка без элементов Mx", @"Hold for a snapshot without Mx controls");
         objc_setAssociatedObject(shield, @selector(didTapShield:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        mxSetOverlayHidden(shield, NO);
         [vc.view addSubview:shield];
     }
     if (refresh || helper.peerId != peer) {
@@ -3643,6 +3823,7 @@ static void mxUpdateChatDeletedCard(UIViewController *vc, MxChatDeletedPillHelpe
         [close addTarget:helper action:@selector(didTapCardClose:) forControlEvents:UIControlEventTouchUpInside];
         [open addTarget:helper action:@selector(didTapCardOpenLog:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(card, @selector(didTapCard:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        mxSetOverlayHidden(card, NO);
         [vc.view addSubview:card];
     }
     helper.hostVC = vc;
@@ -3784,6 +3965,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:helper action:@selector(didTapPill:)];
         [pill addGestureRecognizer:tap];
         objc_setAssociatedObject(pill, @selector(didTapPill:), helper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        mxSetOverlayHidden(pill, NO);
         [vc.view addSubview:pill];
     }
 
@@ -4163,11 +4345,18 @@ static void hook() {
         kHideDisappearingLabel: @NO,
         kDeleteBanner: @NO,
         kShowDeletedPill: @YES,
+        kHideMxDuringCapture: @NO,
         kConfirmCalls: @YES,
         kHideMxBadge: @YES
     }];
 
     mxRefreshUIPrefs();
+    for (NSNotificationName name in @[UIScreenCapturedDidChangeNotification, UIApplicationDidBecomeActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                                                    usingBlock:^(__unused NSNotification *note) {
+            mxRefreshCaptureVisibility();
+        }];
+    }
     [[NSNotificationCenter defaultCenter]
         addObserverForName:NSUserDefaultsDidChangeNotification
                     object:nil
