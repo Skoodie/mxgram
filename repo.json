@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.90",
-      "versionDate": "2027-01-01T23:12:00+01:00",
-      "versionDescription": "MxGram mx82 (test45, коммит cac4ab1) — полировка UI поверх test44 (13.5.1.89): точная центровка щита по аватару, новый экран «Кнопки вне меню» (InsetGrouped), убрана белая вспышка и исправлен профиль автора в журнале, чёткие круглые аватарки (128 px) в Message Protection / Profile Tracking / Ghost Exceptions, заметный вход Ghost Exceptions, открыть чат/профиль в журнале профилей, единый фон меню.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx82-test45/Swiftgram-13.5.1-Mx-test45.ipa",
-      "size": 95517587,
+      "version": "13.5.1.91",
+      "versionDate": "2027-01-01T23:25:18+00:00",
+      "versionDescription": "MxGram mx82 (test46, коммит 9df07a8) — скрытие кнопок Mx на обычных скриншотах iPhone (опция выключена по умолчанию, «Кнопки вне меню»); удалена плавающая карточка Deleted message / Open log; корзина открывает единый журнал чата с аккуратными карточками и очисткой; центр щита привязан к внутреннему avatarNode с обновлением геометрии навигации. Подписи RU/EN. На физическом iPhone ещё не проверено.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx82-test46/Swiftgram-13.5.1-Mx-test46.ipa",
+      "size": 95512713,
       "versions": [
+        {
+          "version": "13.5.1.91",
+          "date": "2027-01-01T23:25:18+00:00",
+          "localizedDescription": "MxGram mx82 (test46, коммит 9df07a8) — скрытие кнопок Mx на обычных скриншотах iPhone (опция выключена по умолчанию, «Кнопки вне меню»); удалена плавающая карточка Deleted message / Open log; корзина открывает единый журнал чата с аккуратными карточками и очисткой; центр щита привязан к внутреннему avatarNode с обновлением геометрии навигации. Подписи RU/EN. На физическом iPhone ещё не проверено.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx82-test46/Swiftgram-13.5.1-Mx-test46.ipa",
+          "size": 95512713
+        },
         {
           "version": "13.5.1.90",
           "date": "2027-01-01T23:12:00+01:00",
