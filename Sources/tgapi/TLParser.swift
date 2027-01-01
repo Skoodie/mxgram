@@ -1076,6 +1076,17 @@ class TLParser: NSObject {
         return base.appendingPathComponent(savedMediaDirName, isDirectory: true)
     }
 
+    private static func isSafePhotoSizeSpec(_ spec: String) -> Bool {
+        guard !spec.isEmpty, spec.count <= 16 else { return false }
+        for scalar in spec.unicodeScalars {
+            let v = scalar.value
+            let ok = (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x5A) ||
+                     (v >= 0x61 && v <= 0x7A) || v == 0x5F
+            if !ok { return false }
+        }
+        return true
+    }
+
     private static func photoRef(_ media: Api.MessageMedia?) -> [String: Any]? {
         guard case let .messageMediaPhoto(item)? = media, item.ttlSeconds == nil, item.video == nil,
               (item.flags & (1 << 3)) == 0, case let .photo(photo)? = item.photo,
@@ -1084,23 +1095,27 @@ class TLParser: NSObject {
         for size in photo.sizes {
             switch size {
             case let .photoSize(s):
-                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                if isSafePhotoSizeSpec(s.type) && !types.contains(s.type) { types.append(s.type) }
             case let .photoSizeProgressive(s):
-                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                if isSafePhotoSizeSpec(s.type) && !types.contains(s.type) { types.append(s.type) }
             case let .photoCachedSize(s):
-                if !s.type.isEmpty && !types.contains(s.type) { types.append(s.type) }
+                if isSafePhotoSizeSpec(s.type) && !types.contains(s.type) { types.append(s.type) }
             default: break
             }
         }
         return ["id": NSNumber(value: photo.id), "dc": NSNumber(value: photo.dcId), "sizes": types]
     }
 
-    private static func isSupportedImageData(_ data: Data) -> Bool {
-        if data.count >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff { return true } // JPEG
-        if data.count >= 8 && data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return true } // PNG
+    private static func supportedImageExtension(_ data: Data) -> String? {
+        if data.count >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff { return "jpg" } // JPEG
+        if data.count >= 8 && data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return "png" } // PNG
         if data.count >= 12 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46 &&
-           data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 { return true } // WEBP
-        return false
+           data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 { return "webp" } // WEBP
+        return nil
+    }
+
+    private static func isSupportedImageData(_ data: Data) -> Bool {
+        return supportedImageExtension(data) != nil
     }
 
     // Cache of resolved Postbox media directories per account. Guarded by
@@ -1192,18 +1207,21 @@ class TLParser: NSObject {
         let fm = FileManager.default
         let maxBytes = 8 * 1024 * 1024
         for mediaDir in mediaDirs {
-            for spec in preferred {
+            let basePath = mediaDir.standardizedFileURL.path + "/"
+            for spec in preferred where isSafePhotoSizeSpec(spec) {
                 let candidate = mediaDir.appendingPathComponent("telegram-cloud-photo-size-\(dcId)-\(photoId)-\(spec)")
-                guard let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+                guard candidate.standardizedFileURL.path.hasPrefix(basePath),
+                      let attrs = try? fm.attributesOfItem(atPath: candidate.path),
                       let fsize = (attrs[.size] as? NSNumber)?.intValue,
                       fsize > 32, fsize <= maxBytes,
                       (attrs[.type] as? FileAttributeType) == .typeRegular,
                       let data = try? Data(contentsOf: candidate, options: .mappedIfSafe),
+                      let ext = supportedImageExtension(data),
                       isSupportedImageData(data) else { continue }
                 if !fm.fileExists(atPath: dir.path) {
                     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
                 }
-                let fileName = "\(accountId)_\(peer)_\(id)_\(photoId).jpg"
+                let fileName = "\(accountId)_\(peer)_\(id)_\(photoId).\(ext)"
                 let dest = dir.appendingPathComponent(fileName)
                 do {
                     try data.write(to: dest, options: .atomic)
@@ -5443,14 +5461,59 @@ class TLParser: NSObject {
     private static var peerAvatars = mxLoadJSON("peer_avatars.json", udKey: "", as: [String: [String: String]].self, fallback: [:])
     private static var avatarsDirty = false
 
-    @objc static func cachedAvatar(forId id: Int64, accountId: Int64) -> String? {
-        guard accountId > 0, id != 0 else { return nil }
-        return peerNameQueue.sync { peerAvatars["\(accountId):\(id)"]?["preview"] }
+    private static var avatarPostboxPathCache = [String: String]()
+
+    private static func resolvePostboxAvatarPath(accountId: Int64, photoId: Int64, dcId: Int32) -> String? {
+        guard accountId > 0, photoId != 0, dcId > 0 else { return nil }
+        let cacheKey = "\(accountId):\(photoId):\(dcId)"
+        if let cached = peerNameQueue.sync(execute: { avatarPostboxPathCache[cacheKey] }) {
+            return cached.isEmpty ? nil : cached
+        }
+        let fm = FileManager.default
+        let maxBytes = 4 * 1024 * 1024
+        let candidates = [
+            "telegram-peer-photo-size-\(dcId)-\(photoId)-0-0-0",
+            "telegram-peer-photo-size-\(dcId)-\(photoId)-1-0-0",
+        ]
+        var found: String?
+        for mediaDir in postboxMediaDirs(forAccountId: accountId) {
+            let basePath = mediaDir.standardizedFileURL.path + "/"
+            for fname in candidates {
+                let candidate = mediaDir.appendingPathComponent(fname)
+                let stdPath = candidate.standardizedFileURL.path
+                guard stdPath.hasPrefix(basePath),
+                      let attrs = try? fm.attributesOfItem(atPath: stdPath),
+                      let fsize = (attrs[.size] as? NSNumber)?.intValue,
+                      fsize > 32, fsize <= maxBytes,
+                      (attrs[.type] as? FileAttributeType) == .typeRegular else { continue }
+                found = stdPath
+                break
+            }
+            if found != nil { break }
+        }
+        peerNameQueue.async(flags: .barrier) {
+            if avatarPostboxPathCache.count > 500 { avatarPostboxPathCache.removeAll() }
+            avatarPostboxPathCache[cacheKey] = found ?? ""
+        }
+        return found
     }
 
-    private static func updateAvatar(_ batch: inout [Int64: [String: String]], peer: Int64, photoId: Int64, thumbnail: Buffer?) {
+    @objc static func cachedAvatar(forId id: Int64, accountId: Int64) -> String? {
+        guard accountId > 0, id != 0 else { return nil }
+        let info = peerNameQueue.sync { peerAvatars["\(accountId):\(id)"] }
+        guard let info = info else { return nil }
+        if let photoIdStr = info["id"], let photoId = Int64(photoIdStr), photoId != 0,
+           let dcStr = info["dc"], let dcId = Int32(dcStr), dcId > 0,
+           let path = resolvePostboxAvatarPath(accountId: accountId, photoId: photoId, dcId: dcId) {
+            return "postbox:\(path)"
+        }
+        return info["preview"]
+    }
+
+    private static func updateAvatar(_ batch: inout [Int64: [String: String]], peer: Int64, photoId: Int64, dcId: Int32 = 0, thumbnail: Buffer?) {
         guard peer != 0 else { return }
         var info = ["id": String(photoId)]
+        if dcId > 0 { info["dc"] = String(dcId) }
         if let preview = tinyPreview(thumbnail) { info["preview"] = preview }
         batch[peer] = info
     }
@@ -5538,7 +5601,7 @@ class TLParser: NSObject {
                     }
                 }
                 if case let .chatPhoto(photoData) = data.photo {
-                    updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                    updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: photoData.photoId, dcId: photoData.dcId, thumbnail: photoData.strippedThumb)
                 } else {
                     updateAvatar(&avatars, peer: -(1_000_000_000_000 + data.id), photoId: 0, thumbnail: nil)
                 }
@@ -5552,7 +5615,7 @@ class TLParser: NSObject {
                 var info = [String: String]()
                 if !data.title.isEmpty { info["name"] = data.title }
                 if case let .chatPhoto(photoData) = data.photo {
-                    updateAvatar(&avatars, peer: -data.id, photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                    updateAvatar(&avatars, peer: -data.id, photoId: photoData.photoId, dcId: photoData.dcId, thumbnail: photoData.strippedThumb)
                 } else {
                     updateAvatar(&avatars, peer: -data.id, photoId: 0, thumbnail: nil)
                 }
@@ -5593,7 +5656,7 @@ class TLParser: NSObject {
                 }
             }
             if case let .userProfilePhoto(photoData)? = data.photo, (data.flags & (1 << 20)) == 0 {
-                updateAvatar(&avatars, peer: data.id, photoId: photoData.photoId, thumbnail: photoData.strippedThumb)
+                updateAvatar(&avatars, peer: data.id, photoId: photoData.photoId, dcId: photoData.dcId, thumbnail: photoData.strippedThumb)
             } else if case .userProfilePhotoEmpty? = data.photo, (data.flags & (1 << 20)) == 0 {
                 updateAvatar(&avatars, peer: data.id, photoId: 0, thumbnail: nil)
             }
@@ -7034,6 +7097,29 @@ class TLParser: NSObject {
                 }
             default:
                 break
+            }
+        } else if let uf = result as? Api.users.UserFull {
+            switch uf {
+            case let .userFull(outer):
+                var changedUser = false
+                let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
+                                    UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
+                                    UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
+                if stripForwards, case let .userFull(full) = outer.fullUser {
+                    // Layer 236 userFull#12c774ad: noforwards_my_enabled = flags2.23,
+                    // noforwards_peer_enabled = flags2.24 (private chat copy/save protection).
+                    let mask: Int32 = (1 << 23) | (1 << 24)
+                    if (full.flags2 & mask) != 0 {
+                        full.flags2 &= ~mask
+                        recordActivity("forward")
+                        changedUser = true
+                    }
+                }
+                let (newChats, changedChats) = stripNoForwardsFromChats(outer.chats)
+                if changedUser || changedChats {
+                    newResult = Api.users.UserFull.userFull(Api.users.UserFull.Cons_userFull(fullUser: outer.fullUser, chats: newChats, users: outer.users))
+                    modified = true
+                }
             }
         } else if let chatFull = result as? Api.messages.ChatFull {
             switch chatFull {

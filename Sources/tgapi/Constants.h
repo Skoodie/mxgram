@@ -12,7 +12,7 @@
 #define kMessagesReadMessageContents 916930423
 #define kChannelsReadMessageContents -357180360
 #define kMessagesReadDiscussion -147740172
-#define kMessagesReadEncryptedHistory 2135648666
+#define kMessagesReadEncryptedHistory 2135648522
 // upload.getFile#be5335be / upload.getCdnFile#2000bcc3 — file chunk downloads
 #define kUploadGetFile      -1101843010
 #define kUploadGetCdnFile   -1691921240

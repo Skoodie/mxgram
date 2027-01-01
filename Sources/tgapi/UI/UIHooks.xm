@@ -1466,18 +1466,19 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
         return;
     }
     UIWindow *window = mxActiveKeyWindow();
-    NSString *testOpId = MxTestRecorderIsActive() ? MxTestRecorderNewOpId() : nil;
+    BOOL isPreview = [info[@"preview"] boolValue];
+    NSString *testOpId = (!isPreview && MxTestRecorderIsActive()) ? MxTestRecorderNewOpId() : nil;
     if (!window) {
         MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
         if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"no_window"});
         return;
     }
-    if (mxRecordingHidesOverlays(window)) {
+    if (!isPreview && mxRecordingHidesOverlays(window)) {
         if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"screen_capture"});
         return;
     }
     NSNumber *expectedAccNum = info[@"accountId"];
-    if (expectedAccNum && expectedAccNum.longLongValue > 0) {
+    if (!isPreview && expectedAccNum && expectedAccNum.longLongValue > 0) {
         int64_t activeAcc = [TLParser confirmedActiveAccountId];
         if (activeAcc > 0 && activeAcc != expectedAccNum.longLongValue) {
             MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
@@ -1485,7 +1486,7 @@ static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
             return;
         }
     }
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"MxDeleteBanner"]) {
+    if (!isPreview && ![[NSUserDefaults standardUserDefaults] boolForKey:@"MxDeleteBanner"]) {
         MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
         if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"banner_disabled"});
         return;

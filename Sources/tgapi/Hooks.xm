@@ -183,10 +183,11 @@ static void mxRefreshHooksPrefs(void) {
   atomic_store(&sMxAntiRevokeAny, antiRev || antiAuto);
   atomic_store(&sMxAntiSelfDestruct, antiSD);
   atomic_store(&sMxUserIdUnknown, userIdUnknown);
+  BOOL showPeerInfo = [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
   atomic_store(&sMxNeedsPatching,
                userIdUnknown || noFwd || antiSD || antiAuto || antiEdit ||
                antiRev || show18 || showBlocked || hideStories || customStars ||
-               profileLog);
+               profileLog || showPeerInfo);
   [TLParser refreshFeatureFlags];
 }
 
@@ -616,9 +617,9 @@ static NSData *mxDecompressIfGzip(NSData *data) {
     // Returns decompressed NSData, or nil on failure.
     // ============================================================
 
-    static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
-                                     BOOL antiSelfDestruct, id networkContext) {
-  if (!data || data.length < 8)
+    static NSData *neutralizePayloadAtDepth(NSData *data, BOOL antiRevoke,
+                                            BOOL antiSelfDestruct, id networkContext, int depth) {
+  if (!data || data.length < 8 || depth > 4)
     return nil;
 
   // Handle gzip_packed: Telegram compresses large updates to save bandwidth.
@@ -643,8 +644,8 @@ static NSData *mxDecompressIfGzip(NSData *data) {
       }
       if (gzipLen > 0 && offset + gzipLen <= data.length) {
         NSData *inner = decompressGzip(b + offset, gzipLen);
-        NSData *patched = neutralizePayload(inner, antiRevoke,
-                                            antiSelfDestruct, networkContext);
+        NSData *patched = neutralizePayloadAtDepth(inner, antiRevoke,
+                                                   antiSelfDestruct, networkContext, depth + 1);
         // Return the raw decompressed+patched TL — MtProtoKit handles it fine
         return patched ? patched : nil;
       }
@@ -791,6 +792,11 @@ static NSData *mxDecompressIfGzip(NSData *data) {
   }
 
   return modified ? mData : nil;
+}
+
+static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
+                                 BOOL antiSelfDestruct, id networkContext) {
+  return neutralizePayloadAtDepth(data, antiRevoke, antiSelfDestruct, networkContext, 0);
 }
 
 // ============================================================

@@ -1912,6 +1912,29 @@ static uint64_t mxCheckAccountVersion;
   }
 }
 
+- (BOOL)isHiddenDetailsRowAtIndexPath:(NSIndexPath *)indexPath {
+  if (!self.menuRoute) return NO;
+  NSInteger route = self.menuRoute.integerValue;
+  if (route == MESSAGES && indexPath.section == MESSAGES && indexPath.row == 0) return YES;
+  if (route == CONTENT && indexPath.section == CONTENT && indexPath.row == 0) return YES;
+  if (route == MEDIA && indexPath.section == MEDIA && indexPath.row == 0) return YES;
+  if (route == TOOLS && indexPath.section == TOOLS && indexPath.row == 1) return YES;
+  return NO;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+  if ([self isHiddenDetailsRowAtIndexPath:indexPath]) {
+    return 0.0;
+  }
+  return UITableViewAutomaticDimension;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
+  BOOL hide = [self isHiddenDetailsRowAtIndexPath:indexPath];
+  cell.hidden = hide;
+  cell.accessibilityElementsHidden = hide;
+}
+
 - (NSString *)tableView:(UITableView *)tableView
     titleForHeaderInSection:(NSInteger)section {
   if (!self.searchQuery.length && ![self showsMenuSection:section]) return nil;
@@ -2656,6 +2679,7 @@ static uint64_t mxCheckAccountVersion;
 
   if (indexPath.section == MESSAGES) {
     if (indexPath.row == 0) {
+      if ([self isHiddenDetailsRowAtIndexPath:indexPath]) return;
       self.isMessagesExpanded = !self.isMessagesExpanded;
       [[NSUserDefaults standardUserDefaults] setBool:self.isMessagesExpanded forKey:@"MxMessagesExpanded"];
       [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
@@ -2682,10 +2706,24 @@ static uint64_t mxCheckAccountVersion;
       [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Карточка", @"Card") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"MxDeleteBannerStyle"];
         [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MxShowDeleteBanner"
+                                                            object:nil
+                                                          userInfo:@{
+                                                            @"preview": @YES,
+                                                            @"peerName": MxTxt(@"Демо · Предпросмотр", @"Demo · Preview"),
+                                                            @"text": MxTxt(@"Пример удалённого сообщения", @"Sample deleted message"),
+                                                          }];
       }]];
       [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Остров (внутри приложения)", @"Island (in-app)") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [[NSUserDefaults standardUserDefaults] setInteger:1 forKey:@"MxDeleteBannerStyle"];
         [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"MxShowDeleteBanner"
+                                                            object:nil
+                                                          userInfo:@{
+                                                            @"preview": @YES,
+                                                            @"peerName": MxTxt(@"Демо · Предпросмотр", @"Demo · Preview"),
+                                                            @"text": MxTxt(@"Пример удалённого сообщения", @"Sample deleted message"),
+                                                          }];
       }]];
       [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
       if (sheet.popoverPresentationController) {
@@ -2720,6 +2758,7 @@ static uint64_t mxCheckAccountVersion;
 
   if (indexPath.section == CONTENT) {
     if (indexPath.row == 0) {
+      if ([self isHiddenDetailsRowAtIndexPath:indexPath]) return;
       self.isContentExpanded = !self.isContentExpanded;
       [[NSUserDefaults standardUserDefaults] setBool:self.isContentExpanded forKey:@"MxContentExpanded"];
       [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
@@ -2746,6 +2785,7 @@ static uint64_t mxCheckAccountVersion;
 
   if (indexPath.section == MEDIA) {
     if (indexPath.row == 0) {
+      if ([self isHiddenDetailsRowAtIndexPath:indexPath]) return;
       self.isMediaExpanded = !self.isMediaExpanded;
       [[NSUserDefaults standardUserDefaults] setBool:self.isMediaExpanded forKey:@"MxMediaExpanded"];
       [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MEDIA]
@@ -2766,6 +2806,7 @@ static uint64_t mxCheckAccountVersion;
       return;
     }
     if (indexPath.row == 1) {
+      if ([self isHiddenDetailsRowAtIndexPath:indexPath]) return;
       self.isToolsExpanded = !self.isToolsExpanded;
       [[NSUserDefaults standardUserDefaults] setBool:self.isToolsExpanded forKey:@"MxToolsExpanded"];
       [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:TOOLS]
