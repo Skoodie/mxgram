@@ -3,6 +3,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <os/lock.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
 #include <stdatomic.h>
 #include <sys/time.h>
 #import "Logger/Logger.h"
@@ -484,6 +485,73 @@ static void mxNSENewCorrId(char outBuf[9]) {
     outBuf[8] = '\0';
 }
 
+// MX-81 diagnostic only. Presence is NOT proof of a callable Swift ABI.
+// Never loads an image, searches all images, calls a Swift address or installs a
+// trampoline. See docs/MX81_NSE_HOOK.md for the binary evidence and stop reason.
+static BOOL mxNSELoadedSymbolMatchesImage(NSString *imagePath, const char *symbol) {
+    if (!imagePath.length || !symbol) return NO;
+    void *handle = dlopen(imagePath.fileSystemRepresentation, RTLD_LAZY | RTLD_NOLOAD);
+    if (!handle) return NO;
+    void *address = dlsym(handle, symbol);
+    Dl_info info = {};
+    BOOL matches = NO;
+    if (address && dladdr(address, &info) != 0 && info.dli_fname) {
+        NSString *ownerPath = [NSString stringWithUTF8String:info.dli_fname];
+        matches = [ownerPath.stringByStandardizingPath isEqualToString:imagePath.stringByStandardizingPath];
+    }
+    dlclose(handle);
+    return matches;
+}
+
+static NSString *mxNSEPreDeleteDisabledReason(NSUserDefaults *shared) {
+    NSBundle *extension = NSBundle.mainBundle;
+    NSURL *pluginsURL = extension.bundleURL.URLByDeletingLastPathComponent;
+    NSURL *appURL = pluginsURL.URLByDeletingLastPathComponent;
+    if (![extension.bundleURL.lastPathComponent isEqualToString:@"NotificationServiceExtensionv1.appex"] ||
+        ![pluginsURL.lastPathComponent isEqualToString:@"PlugIns"] ||
+        ![appURL.pathExtension isEqualToString:@"app"] ||
+        ![extension.bundleIdentifier isEqualToString:@"app.swiftgram.ios.NotificationService"] ||
+        ![extension.executableURL.lastPathComponent isEqualToString:@"NotificationServiceExtensionv1"]) {
+        return @"unsupported_process";
+    }
+    NSBundle *host = [NSBundle bundleWithURL:appURL];
+    if (![host.bundleIdentifier isEqualToString:@"app.swiftgram.ios"]) return @"unsupported_process";
+    for (NSBundle *bundle in @[extension, host]) {
+        if (![[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"13.5.1"] ||
+            ![[bundle objectForInfoDictionaryKey:@"CFBundleVersion"] isEqual:@"374"]) {
+            return @"unsupported_version";
+        }
+    }
+#if !defined(__arm64__) || defined(__arm64e__)
+    return @"unsupported_arch";
+#endif
+    if (![shared boolForKey:@"MxBackgroundNotificationCache"] ||
+        !([shared boolForKey:@"MxAntiRevoke"] || [shared boolForKey:@"MxAntiAutoDelete"])) {
+        return @"feature_disabled";
+    }
+    // These are exact dlsym names (without Mach-O's extra leading underscore).
+    // A failed lookup remains disabled for the lifetime of this NSE process.
+    static dispatch_once_t symbolsOnce;
+    static NSString *reason = nil;
+    dispatch_once(&symbolsOnce, ^{
+        NSString *frameworks = host.privateFrameworksPath;
+        NSString *deleteImage = [frameworks stringByAppendingPathComponent:@"TelegramCoreFramework.framework/TelegramCoreFramework"];
+        NSString *readImage = [frameworks stringByAppendingPathComponent:@"PostboxFramework.framework/PostboxFramework"];
+        if (!mxNSELoadedSymbolMatchesImage(deleteImage,
+            "$s12TelegramCore24_internal_deleteMessages11transaction8mediaBox3ids0D5Media37manualAddMessageThreadStatsDifferencey7Postbox11TransactionC_AH0jH0CSayAH0M2IdVGSbyAH0mN3KeyV_S2itcSgtF")) {
+            reason = @"delete_symbol_unavailable";
+        } else if (!mxNSELoadedSymbolMatchesImage(readImage,
+            "$s7Postbox11TransactionC10getMessageyAA0D0CSgAA0D2IdVF")) {
+            reason = @"read_symbol_unavailable";
+        } else {
+            // No approved lowered ABI/ownership bridge or Transaction -> owner
+            // mapping exists here. There is intentionally NO enabled state.
+            reason = @"abi_owner_unverified";
+        }
+    });
+    return reason;
+}
+
 // Writes ONLY anonymized technical tokens (never message text, peerId, accountId, or msgId).
 static void mxNSERecordDiagEx(int32_t level, const char *event, const char *reason, double durMs, int64_t count, const char *corrId) {
     if (!mxNSEDiagAllowed()) return;
@@ -494,6 +562,7 @@ static void mxNSERecordDiagEx(int32_t level, const char *event, const char *reas
     NSString *evt = event ? [NSString stringWithUTF8String:event] : @"nse_event";
     NSString *rsn = reason ? [NSString stringWithUTF8String:reason] : @"";
     NSString *op = (corrId && corrId[0]) ? [NSString stringWithUTF8String:corrId] : @"";
+    NSString *preDeleteReason = mxNSEPreDeleteDisabledReason(mxSharedAppGroupDefaults());
 
     NSFileCoordinator *coord = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
     NSError *coordErr = nil;
@@ -508,6 +577,22 @@ static void mxNSERecordDiagEx(int32_t level, const char *event, const char *reas
             if ([obj isKindOfClass:[NSArray class]]) {
                 [entries addObjectsFromArray:obj];
             }
+        }
+        // Reuse this coordinated atomic write; no new I/O or completion path.
+        // Only fixed status tokens, with no correlation to an account/message.
+        BOOL hasPreDeleteStatus = NO;
+        for (id item in entries) {
+            if ([item isKindOfClass:NSDictionary.class] &&
+                [item[@"event"] isEqual:@"NSE pre-delete disabled"] &&
+                [item[@"reason"] isEqual:preDeleteReason]) {
+                hasPreDeleteStatus = YES;
+                break;
+            }
+        }
+        if (!hasPreDeleteStatus) {
+            [entries addObject:@{@"ts": @(tsMs), @"level": @(MxLogLevelDebug),
+                                 @"event": @"NSE pre-delete disabled", @"reason": preDeleteReason,
+                                 @"durMs": @(-1), @"count": @0}];
         }
         NSMutableDictionary *rec = [NSMutableDictionary dictionaryWithDictionary:@{
             @"ts": @(tsMs),
