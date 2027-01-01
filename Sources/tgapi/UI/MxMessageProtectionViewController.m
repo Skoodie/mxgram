@@ -27,6 +27,12 @@ static NSString *mxProtDisplayNameForAccount(int64_t accountId) {
     return [NSString stringWithFormat:@"%@ · ••%04lld", name, (long long)(accountId % 10000)];
 }
 
+// Settings rows display a real Postbox avatar or initials, never an enlarged
+// stripped preview. mxJournalAvatar bounds the decode to 128 pixels.
+static UIImage *mxProtSettingsAvatar(NSString *encoded, NSString *name, int64_t peer) {
+    return mxJournalAvatar([encoded hasPrefix:@"postbox:"] ? encoded : nil, name, peer);
+}
+
 static NSString *mxProtPeerTypeLabel(NSString *ptype) {
     if ([ptype isEqualToString:@"channel"]) return MxPTxt(@"Канал", @"Channel");
     if ([ptype isEqualToString:@"group"]) return MxPTxt(@"Группа", @"Group");
@@ -126,7 +132,10 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     self.categories.selectedSegmentIndex = 0;
     [self.categories addTarget:self action:@selector(filterPeers) forControlEvents:UIControlEventValueChanged];
     self.navigationItem.titleView = self.categories;
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 60.0;
     self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"mxPeerPick"];
 
@@ -143,6 +152,11 @@ static NSString *mxProtSummary(NSDictionary *rule) {
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
                              target:self
                              action:@selector(mxCancel)];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (!self.accountInvalidated) [self.tableView reloadData];
 }
 
 - (void)dealloc {
@@ -190,6 +204,11 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     [self.tableView setContentOffset:CGPointMake(0, -self.tableView.adjustedContentInset.top) animated:NO];
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return [NSString stringWithFormat:[MxLocalization localizedStringForKey:@"MX82_PROTECTION_CHAT_SOURCE"],
+            mxProtDisplayNameForAccount(self.accountId)];
+}
+
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     return MxPTxt(@"Здесь показаны знакомые Swiftgram профили и чаты без отдельного правила. Если чат не найден, откройте его и вернитесь сюда.",
                    @"Known profiles and chats without a custom rule. If a chat is missing, open it in Swiftgram and return here.");
@@ -205,6 +224,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
         empty.textLabel.text = self.searchController.searchBar.text.length
             ? MxPTxt(@"В этой категории ничего не найдено", @"No matches in this category")
             : MxPTxt(@"Нет чатов для добавления", @"No chats to add");
+        empty.backgroundColor = [MXSettingsStyle cardBackgroundColor];
         empty.textLabel.numberOfLines = 0;
         empty.textLabel.textColor = [UIColor secondaryLabelColor];
         empty.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -218,11 +238,12 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     cell.iconView.clipsToBounds = YES;
     cell.iconView.layer.cornerRadius = 15;
     cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
-    cell.iconView.image = mxJournalAvatar([TLParser cachedAvatarForId:peer accountId:self.accountId], p[@"name"], peer);
+    cell.iconView.image = mxProtSettingsAvatar([TLParser cachedAvatarForId:peer accountId:self.accountId], p[@"name"], peer);
     cell.titleLabel.text = p[@"name"] ?: MxPTxt(@"Чат", @"Chat");
     NSString *uname = p[@"username"];
-    cell.subtitleLabel.text = uname.length ? [@"@" stringByAppendingString:uname] : nil;
-    cell.subtitleLabel.hidden = !uname.length;
+    NSString *type = mxProtPeerTypeLabel(p[@"type"]);
+    cell.subtitleLabel.text = uname.length ? [NSString stringWithFormat:@"%@ · %@", [uname hasPrefix:@"@"] ? uname : [@"@" stringByAppendingString:uname], type] : type;
+    cell.subtitleLabel.hidden = NO;
     [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
     return cell;
 }
@@ -335,7 +356,10 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = self.accountDisplayName.length ? self.accountDisplayName : MxPTxt(@"Чаты аккаунта", @"Account Chats");
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 60.0;
     self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     if (@available(iOS 15.0, *)) {
         self.tableView.sectionHeaderTopPadding = 6.0;
@@ -705,7 +729,7 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
     cell.iconView.clipsToBounds = YES;
     cell.iconView.layer.cornerRadius = 13;
     cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
-    cell.iconView.image = mxJournalAvatar([TLParser cachedAvatarForId:peer accountId:self.accountId], entry[@"name"], peer);
+    cell.iconView.image = mxProtSettingsAvatar([TLParser cachedSettingsAvatarForId:peer accountId:self.accountId], entry[@"name"], peer);
     cell.titleLabel.text = entry[@"name"];
     cell.subtitleLabel.text = [NSString stringWithFormat:@"%@ · %@", mxProtPeerTypeLabel(type), status];
     cell.subtitleLabel.hidden = NO;
@@ -848,7 +872,10 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPTxt(@"Защита сообщений", @"Message Protection");
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 60.0;
     self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     if (@available(iOS 15.0, *)) {
         self.tableView.sectionHeaderTopPadding = 6.0;
@@ -904,8 +931,9 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
     if (section == 1) {
         if (!self.accountIds.count)
             return MxPTxt(@"Откройте любой чат в нужном аккаунте и вернитесь сюда.", @"Open a chat in the account you want to configure, then come back.");
-        return MxPTxt(@"Нажмите на имя, чтобы выбрать функции и чаты. Это не переключит аккаунт в Swiftgram. Если аккаунт не появился, откройте в нём чат и вернитесь сюда.",
-                      @"Tap a name to choose features and chats without switching accounts in Swiftgram. If an account is missing, open a chat in it and return here.");
+        NSString *source = [MxLocalization localizedStringForKey:@"MX82_PROTECTION_ACCOUNTS_SOURCE"];
+        return [source stringByAppendingFormat:@"\n%@", MxPTxt(@"Нажмите на имя, чтобы выбрать функции и чаты. Это не переключит аккаунт в Swiftgram. Если аккаунт не появился, откройте в нём чат и вернитесь сюда.",
+                      @"Tap a name to choose features and chats without switching accounts in Swiftgram. If an account is missing, open a chat in it and return here.")];
     }
     if (self.mode == MxAccountProtectionModeOff)
         return MxPTxt(@"Новые удаления и правки не сохраняются. История и настройки останутся.", @"New deletions and edits are not saved. Your history and settings are kept.");
@@ -946,9 +974,11 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
     BOOL current = aid > 0 && aid == [TLParser confirmedActiveAccountId];
     NSString *name = mxProtDisplayNameForAccount(aid);
     MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"protMainRow" forIndexPath:indexPath];
-    [cell configureIconSymbol:(current ? @"person.crop.circle.fill" : @"person.crop.circle")
-                        color:(current ? UIColor.systemBlueColor : UIColor.systemGrayColor)
-                         size:28.0 cornerRadius:7.0 symbolSize:15.0];
+    [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:15.0];
+    cell.iconView.hidden = NO;
+    cell.iconView.clipsToBounds = YES;
+    cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
+    cell.iconView.image = mxProtSettingsAvatar([TLParser cachedSettingsAvatarForId:aid accountId:aid], name, aid);
     [cell setCurrentAccountIndicatorVisible:current];
     cell.accessibilityValue = current ? MxPTxt(@"Текущий аккаунт", @"Current account") : nil;
     cell.titleLabel.text = name;

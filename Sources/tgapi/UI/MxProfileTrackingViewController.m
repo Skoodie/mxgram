@@ -1,5 +1,6 @@
 #import "MxProfileTrackingViewController.h"
 #import "MxDesignSystem.h"
+#import "Headers.h"
 #import "../Headers.h"
 #import "../Constants.h"
 
@@ -68,13 +69,21 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
     self.definesPresentationContext = YES;
 
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 60.0;
     self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"profPickRow"];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
                              target:self
                              action:@selector(mxCancel)];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (!self.accountInvalidated) [self.tableView reloadData];
 }
 
 - (void)dealloc {
@@ -121,6 +130,14 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
     [self.tableView reloadData];
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return [MxLocalization localizedStringForKey:@"MX82_PROFILE_USER_SOURCE"];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return [MxLocalization localizedStringForKey:@"MX82_PROFILE_USER_SOURCE_DETAIL"];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return (NSInteger)MAX(1, self.filteredUsers.count);
 }
@@ -130,6 +147,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
         UITableViewCell *empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         empty.textLabel.text = MxPrTxt(@"Нет доступных локальных пользователей. Откройте чат или список контактов в Swiftgram.",
                                        @"No cached users yet. Open a chat or contacts list in Swiftgram first.");
+        empty.backgroundColor = [MXSettingsStyle cardBackgroundColor];
         empty.textLabel.numberOfLines = 0;
         empty.textLabel.textColor = [UIColor secondaryLabelColor];
         empty.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -137,11 +155,15 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
     }
     MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profPickRow" forIndexPath:indexPath];
     NSDictionary *u = self.filteredUsers[indexPath.row];
-    [cell configureIconSymbol:@"person.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+    int64_t uid = [u[@"peerId"] longLongValue];
+    [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:14.0];
+    cell.iconView.hidden = NO;
+    cell.iconView.clipsToBounds = YES;
+    cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
+    cell.iconView.image = mxJournalAvatar([TLParser cachedSettingsAvatarForId:uid accountId:self.accountId], u[@"name"], uid);
     cell.titleLabel.text = u[@"name"] ?: @"?";
     cell.titleLabel.font = [[UIFontMetrics defaultMetrics] scaledFontForFont:[UIFont systemFontOfSize:15.5 weight:UIFontWeightMedium]];
     NSString *uname = u[@"username"];
-    int64_t uid = [u[@"peerId"] longLongValue];
     cell.subtitleLabel.text = ([uname isKindOfClass:[NSString class]] && uname.length > 0)
         ? [NSString stringWithFormat:@"@%@ · ID %lld", uname, uid]
         : [NSString stringWithFormat:@"ID %lld", uid];
@@ -183,10 +205,11 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPrTxt(@"Отслеживание профилей", @"Profile Tracking");
+    self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
     self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
-    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 56.0;
+    self.tableView.estimatedRowHeight = 60.0;
+    self.tableView.separatorInset = [MXSettingsStyle separatorInset];
     [self.tableView registerClass:MXSettingsRowCell.class forCellReuseIdentifier:@"profRow"];
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(reloadState)
@@ -298,8 +321,12 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
         NSNumber *uidNum = self.selectedUsers[indexPath.row - 1];
         NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum accountId:self.activeAccountId];
         MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
-        [cell configureIconSymbol:@"person.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+        [cell configureIconSymbol:nil color:nil size:34.0 cornerRadius:17.0 symbolSize:14.0];
         NSString *name = info[@"name"];
+        cell.iconView.hidden = NO;
+        cell.iconView.clipsToBounds = YES;
+        cell.iconView.contentMode = UIViewContentModeScaleAspectFill;
+        cell.iconView.image = mxJournalAvatar([TLParser cachedSettingsAvatarForId:uidNum.longLongValue accountId:self.activeAccountId], name, uidNum.longLongValue);
         cell.titleLabel.text = name.length ? name : [NSString stringWithFormat:@"ID %@", uidNum];
         NSString *uname = info[@"username"];
         cell.subtitleLabel.text = (uname.length > 0)

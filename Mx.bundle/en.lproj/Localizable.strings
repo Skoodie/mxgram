@@ -197,3 +197,24 @@
 "CHAT_BUTTON_POSITION" = "Chat button position";
 "CHAT_BUTTON_LEFT" = "Left";
 "CHAT_BUTTON_RIGHT" = "Right";
+
+/* MX82 interface polish */
+"MX_OVERLAYS_TITLE" = "Buttons outside menu";
+"MX_OVERLAYS_VISIBILITY" = "Button visibility";
+"MX_OVERLAYS_LAYOUT" = "Chat size and position";
+"MX_OVERLAYS_HINT" = "Only buttons are hidden. Features keep working.";
+"MX_OVERLAYS_HIDE_ALL" = "Hide all";
+"MX_OVERLAYS_TRASH" = "Trash";
+"MX_OVERLAYS_SHIELD" = "Shield";
+"MX_OVERLAYS_PROFILE_ID" = "Profile # ID";
+"MX_OVERLAYS_PROFILE_GHOST" = "Profile Ghost eye";
+"MX_OVERLAYS_HIDDEN_ALL" = "Hide all takes priority. Other switches control button visibility; their choices are preserved.";
+"MX82_OPEN_CHANNEL" = "Open channel";
+"MX82_OPEN_GROUP" = "Open group";
+"MX82_OPEN_CHAT" = "Open chat";
+"MX82_GHOST_EXCEPTIONS" = "Ghost Exceptions";
+"MX82_GHOST_EXCEPTIONS_HINT" = "Who can see read receipts and typing in this account";
+"MX82_PROTECTION_CHAT_SOURCE" = "Local chats from %@";
+"MX82_PROTECTION_ACCOUNTS_SOURCE" = "Confirmed accounts on this device. Features and chats are configured separately.";
+"MX82_PROFILE_USER_SOURCE" = "Local users from the selected account";
+"MX82_PROFILE_USER_SOURCE_DETAIL" = "Known profiles in this account. Open a chat in Swiftgram if someone is missing.";

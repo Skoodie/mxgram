@@ -199,3 +199,24 @@
 "CHAT_BUTTON_POSITION" = "Позиция кнопок чата";
 "CHAT_BUTTON_LEFT" = "Слева";
 "CHAT_BUTTON_RIGHT" = "Справа";
+
+/* MX82 interface polish */
+"MX_OVERLAYS_TITLE" = "Кнопки вне меню";
+"MX_OVERLAYS_VISIBILITY" = "Видимость кнопок";
+"MX_OVERLAYS_LAYOUT" = "Размер и позиция в чате";
+"MX_OVERLAYS_HINT" = "Скрываются только кнопки. Функции продолжают работать.";
+"MX_OVERLAYS_HIDE_ALL" = "Скрыть все";
+"MX_OVERLAYS_TRASH" = "Корзина";
+"MX_OVERLAYS_SHIELD" = "Щит";
+"MX_OVERLAYS_PROFILE_ID" = "# ID в профиле";
+"MX_OVERLAYS_PROFILE_GHOST" = "Глаз Ghost в профиле";
+"MX_OVERLAYS_HIDDEN_ALL" = "«Скрыть все» имеет приоритет. Остальные переключатели показывают видимость кнопок; их настройки сохраняются.";
+"MX82_OPEN_CHANNEL" = "Открыть канал";
+"MX82_OPEN_GROUP" = "Открыть группу";
+"MX82_OPEN_CHAT" = "Открыть чат";
+"MX82_GHOST_EXCEPTIONS" = "Исключения Ghost";
+"MX82_GHOST_EXCEPTIONS_HINT" = "Кому разрешены прочтение и набор текста в этом аккаунте";
+"MX82_PROTECTION_CHAT_SOURCE" = "Локальные чаты аккаунта %@";
+"MX82_PROTECTION_ACCOUNTS_SOURCE" = "Подтверждённые аккаунты на этом устройстве. Функции и чаты настраиваются отдельно.";
+"MX82_PROFILE_USER_SOURCE" = "Локальные пользователи выбранного аккаунта";
+"MX82_PROFILE_USER_SOURCE_DETAIL" = "Известные профили в этом аккаунте. Если человека нет в списке, откройте чат в Swiftgram.";

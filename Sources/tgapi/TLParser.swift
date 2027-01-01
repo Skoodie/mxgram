@@ -5707,13 +5707,16 @@ class TLParser: NSObject {
         }
         let maxBytes = 4 * 1024 * 1024
         let candidates = [
-            "telegram-peer-photo-size-\(dcId)-\(photoId)-0-0-0",
+            // Prefer the large Postbox resource; a stripped thumbnail is never
+            // promoted to a settings avatar.
             "telegram-peer-photo-size-\(dcId)-\(photoId)-1-0-0",
+            "telegram-peer-photo-size-\(dcId)-\(photoId)-0-0-0",
         ]
         var found: String?
-        for mediaDir in postboxMediaDirs(forAccountId: accountId) {
-            let basePath = mediaDir.standardizedFileURL.path + "/"
-            for fname in candidates {
+        let mediaDirs = postboxMediaDirs(forAccountId: accountId)
+        for fname in candidates {
+            for mediaDir in mediaDirs {
+                let basePath = mediaDir.standardizedFileURL.path + "/"
                 let candidate = mediaDir.appendingPathComponent(fname)
                 let stdPath = candidate.standardizedFileURL.path
                 guard stdPath.hasPrefix(basePath),
@@ -5727,7 +5730,9 @@ class TLParser: NSObject {
             if found != nil { break }
         }
         // Do not cache misses: Postbox may download the image after this lookup.
-        if let path = found {
+        // Only cache the large resource. A small hit must be retried so a
+        // subsequently downloaded large avatar can replace it immediately.
+        if let path = found, path.hasSuffix("-1-0-0") {
             peerNameQueue.async(flags: .barrier) {
                 guard avatarPostboxCacheEpoch == state.1 else { return }
                 if avatarPostboxPathCache.count >= 500 { avatarPostboxPathCache.removeAll() }
@@ -5739,14 +5744,20 @@ class TLParser: NSObject {
 
     @objc static func cachedAvatar(forId id: Int64, accountId: Int64) -> String? {
         guard accountId > 0, id != 0 else { return nil }
+        if let full = cachedSettingsAvatar(forId: id, accountId: accountId) { return full }
+        return peerNameQueue.sync { peerAvatars["\(accountId):\(id)"]?["preview"] }
+    }
+
+    /// Settings lists use a real account-scoped Postbox resource or initials.
+    /// A miss is not cached: a later local download can satisfy the same lookup.
+    @objc static func cachedSettingsAvatar(forId id: Int64, accountId: Int64) -> String? {
+        guard accountId > 0, id != 0 else { return nil }
         let info = peerNameQueue.sync { peerAvatars["\(accountId):\(id)"] }
-        guard let info = info else { return nil }
-        if let photoIdStr = info["id"], let photoId = Int64(photoIdStr), photoId != 0,
-           let dcStr = info["dc"], let dcId = Int32(dcStr), dcId > 0,
-           let path = resolvePostboxAvatarPath(accountId: accountId, photoId: photoId, dcId: dcId) {
-            return "postbox:\(path)"
-        }
-        return info["preview"]
+        guard let info = info,
+              let photoIdStr = info["id"], let photoId = Int64(photoIdStr), photoId != 0,
+              let dcStr = info["dc"], let dcId = Int32(dcStr), dcId > 0,
+              let path = resolvePostboxAvatarPath(accountId: accountId, photoId: photoId, dcId: dcId) else { return nil }
+        return "postbox:\(path)"
     }
 
     private static func updateAvatar(_ batch: inout [Int64: [String: String]], peer: Int64, photoId: Int64, dcId: Int32 = 0, thumbnail: Buffer?) {
@@ -5763,10 +5774,17 @@ class TLParser: NSObject {
             var changed = false
             for (peer, info) in batch {
                 let key = "\(account):\(peer)"
-                if info["preview"] != nil {
-                    if peerAvatars[key] != info { peerAvatars[key] = info; changed = true }
-                } else if peerAvatars[key]?["id"] != info["id"] {
-                    if peerAvatars.removeValue(forKey: key) != nil { changed = true }
+                // Photo metadata is useful even when Telegram omits strippedThumb:
+                // the sharp resource may already exist in this owner's Postbox.
+                if info["id"] != "0" {
+                    var merged = info
+                    if let previous = peerAvatars[key], previous["id"] == info["id"] {
+                        if merged["dc"] == nil { merged["dc"] = previous["dc"] }
+                        if merged["preview"] == nil { merged["preview"] = previous["preview"] }
+                    }
+                    if peerAvatars[key] != merged { peerAvatars[key] = merged; changed = true }
+                } else if peerAvatars.removeValue(forKey: key) != nil {
+                    changed = true
                 }
             }
             guard changed else { return }

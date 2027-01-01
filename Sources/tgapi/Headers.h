@@ -27,6 +27,7 @@ BOOL mxIsSafeModeThisLaunch(void);
 + (NSNumber *)getCurrentUserId;
 + (int64_t)confirmedActiveAccountId;
 + (NSString *)cachedAvatarForId:(int64_t)peerId accountId:(int64_t)accountId;
++ (NSString *)cachedSettingsAvatarForId:(int64_t)peerId accountId:(int64_t)accountId;
 + (void)clearPhotoPreviews;
 + (void)clearSavedMedia;
 + (NSString *)savedMediaPathForFileRef:(NSString *)fileRef;
