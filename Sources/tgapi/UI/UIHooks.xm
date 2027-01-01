@@ -1068,11 +1068,16 @@ static ASDisplayNode *findNodeByClassNamePrefix(ASDisplayNode *root, NSString *p
     return nil;
 }
 
+static BOOL mxHideAllOverlaysEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kHideAllOverlays];
+}
+
 static BOOL injectBadgeToNode(ASDisplayNode *textNode, ASDisplayNode *headerNode, long long peerId) {
     @try {
         if (!textNode.view || !headerNode.view) return NO;
 
-        if (atomic_load(&sMxHideMxBadge)) {
+        if (atomic_load(&sMxHideMxBadge) || mxHideAllOverlaysEnabled() ||
+            [[NSUserDefaults standardUserDefaults] boolForKey:kHideProfileIdBadge]) {
             UIView *oldBadge = [headerNode.view viewWithTag:9988];
             if (oldBadge) [oldBadge removeFromSuperview];
             return NO;
@@ -2320,6 +2325,19 @@ static void injectGhostExceptionButton(ASDisplayNode *headerNode, long long peer
 
         UIButton *existing = (UIButton *)[container viewWithTag:kMxGhostExceptionButtonTag];
         UIButton *existingInfo = (UIButton *)[container viewWithTag:kMxPeerInfoButtonTag];
+
+        BOOL hideAll = mxHideAllOverlaysEnabled();
+        BOOL hideGhostBtn = hideAll || [[NSUserDefaults standardUserDefaults] boolForKey:kHideProfileGhostButton];
+        BOOL hideInfoBtn = hideAll || [[NSUserDefaults standardUserDefaults] boolForKey:kHideProfileIdBadge];
+        if (hideGhostBtn && existing) {
+            [existing removeFromSuperview];
+            existing = nil;
+        }
+        if (hideInfoBtn && existingInfo) {
+            [existingInfo removeFromSuperview];
+            existingInfo = nil;
+        }
+        if (hideGhostBtn && hideInfoBtn) return;
 
         // Users only — GhostExceptions.h explains why groups and channels are
         // out of scope. Your own profile gets nothing either.
@@ -3738,7 +3756,8 @@ static int64_t mxExtractChatPeerId(UIViewController *vc) {
 
 static void mxUpdateChatShield(UIViewController *vc, int64_t account, int64_t peer, BOOL refresh) {
     UIButton *shield = (UIButton *)[vc.view viewWithTag:kMxChatProtectionTag];
-    if (account <= 0 || !peer) {
+    BOOL hideShield = mxHideAllOverlaysEnabled() || [[NSUserDefaults standardUserDefaults] boolForKey:kHideChatShieldButton];
+    if (account <= 0 || !peer || hideShield) {
         [shield removeFromSuperview];
         return;
     }
@@ -3919,6 +3938,7 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
     // Layout-only refreshes (viewDidLayoutSubviews) must not re-read the
     // deleted journal when account/peer/feature state has not changed.
     BOOL showPill = mxBoolDefaultTrue(kShowDeletedPill);
+    if (mxHideAllOverlaysEnabled()) showPill = NO;
     static char kMxPillCacheKey;
     if (!refresh) {
         NSArray *cached = objc_getAssociatedObject(vc, &kMxPillCacheKey);
@@ -4346,6 +4366,9 @@ static void hook() {
     // ShareExtension, WidgetExtension, etc.) so we never hook MTProto, load
     // Intents.framework, or touch mx_data/ inside the 24 MB extension sandbox.
     if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+        return;
+    }
+    if (mxIsSafeModeThisLaunch()) {
         return;
     }
 

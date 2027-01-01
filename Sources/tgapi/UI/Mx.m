@@ -1021,6 +1021,8 @@ static uint64_t mxCheckAccountVersion;
     case MXJournal: [self showDeletedMessagesLog]; return;
     case MXDebug: [self showDebugLogScreen]; return;
     case LANGUAGE: [self showLanguageSelector]; return;
+    case MXOverlays: [self showOverlayButtonsMenu]; return;
+    case MXSafeMode: [self showSafeModePrompt]; return;
     default: break;
   }
   Mx *page = [Mx new];
@@ -1029,6 +1031,77 @@ static uint64_t mxCheckAccountVersion;
   page.hasPendingChanges = self.hasPendingChanges;
   page.title = title;
   [self.navigationController pushViewController:page animated:YES];
+}
+
+- (void)showOverlayButtonsMenu {
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  BOOL hideAll = [d boolForKey:kHideAllOverlays];
+  BOOL showPill = [d objectForKey:kShowDeletedPill] == nil ? YES : [d boolForKey:kShowDeletedPill];
+  BOOL hideShield = [d boolForKey:kHideChatShieldButton];
+  BOOL hideId = [d boolForKey:kHideProfileIdBadge];
+  BOOL hideGhost = [d boolForKey:kHideProfileGhostButton];
+
+  UIAlertController *sheet = [UIAlertController
+      alertControllerWithTitle:MxTxt(@"Кнопки и значки вне меню", @"Buttons Outside Menu")
+                       message:MxTxt(@"Скрывает только кнопки на экране. Все функции продолжают работать.", @"Hides buttons only. All features keep working.")
+                preferredStyle:UIAlertControllerStyleActionSheet];
+  __weak typeof(self) weakSelf = self;
+  void (^toggleAndReopen)(void (^)(void)) = ^(void (^work)(void)) {
+    work();
+    [d synchronize];
+    MxHapticLight();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [weakSelf showOverlayButtonsMenu];
+    });
+  };
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideAll ? @"✓" : @"○", MxTxt(@"Скрыть все кнопки вне меню", @"Hide all buttons outside menu")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!hideAll forKey:kHideAllOverlays]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", !showPill ? @"✓" : @"○", MxTxt(@"Скрыть корзину в чате", @"Hide chat trash button")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!showPill forKey:kShowDeletedPill]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideShield ? @"✓" : @"○", MxTxt(@"Скрыть щит в чате", @"Hide chat shield button")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!hideShield forKey:kHideChatShieldButton]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideId ? @"✓" : @"○", MxTxt(@"Скрыть кнопку # в профиле", @"Hide # badge in profile")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!hideId forKey:kHideProfileIdBadge]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ %@", hideGhost ? @"✓" : @"○", MxTxt(@"Скрыть глаз Невидимки в профиле", @"Hide Ghost eye in profile")]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *a) {
+    toggleAndReopen(^{ [d setBool:!hideGhost forKey:kHideProfileGhostButton]; });
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"OK") style:UIAlertActionStyleCancel handler:nil]];
+  if (sheet.popoverPresentationController) {
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+  }
+  [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)showSafeModePrompt {
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:MxTxt(@"Выключить Mx до перезапуска?", @"Disable Mx Until Restart?")
+                       message:MxTxt(@"Приложение закроется. Следующий запуск откроет чистый Swiftgram без хуков Mx. Настройки и журналы сохранятся — при следующем перезапуске Mx вернётся сам.", @"The app will close. The next launch opens clean Swiftgram without Mx hooks. Settings and logs stay safe and Mx returns automatically on the launch after that.")
+                preferredStyle:UIAlertControllerStyleAlert];
+  [alert addAction:[UIAlertAction actionWithTitle:MxTxt(@"Выключить и закрыть", @"Disable & Close")
+                                            style:UIAlertActionStyleDestructive
+                                          handler:^(UIAlertAction *a) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setBool:YES forKey:kSafeModeOnce];
+    [d synchronize];
+    exit(0);
+  }]];
+  [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+  [self presentViewController:alert animated:YES completion:nil];
 }
 
 // Standalone Tools cards share the same rows, defaults keys and actions

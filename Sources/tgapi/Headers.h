@@ -3,6 +3,14 @@
 #import "Logger/Logger.h"
 #import "Constants.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+BOOL mxIsSafeModeThisLaunch(void);
+#ifdef __cplusplus
+}
+#endif
+
 @interface TLParser : NSObject
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios;
 + (NSData *)handleResponse:(NSData *)data functionID:(NSNumber *)ios didParse:(BOOL *)didParse;

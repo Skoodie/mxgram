@@ -738,6 +738,9 @@ static void mxUpdateVoiceButton(UIView *interfaceView) {
     if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
         return;
     }
+    if (mxIsSafeModeThisLaunch()) {
+        return;
+    }
 
     mxRefreshV2VPrefs();
     [[NSNotificationCenter defaultCenter]

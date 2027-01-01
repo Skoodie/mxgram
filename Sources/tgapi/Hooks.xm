@@ -898,8 +898,25 @@ static NSData *neutralizePayload(NSData *data, BOOL antiRevoke,
 
 %end // MainAppHooks
 
+BOOL mxIsSafeModeThisLaunch(void) {
+  static BOOL sSafe = NO;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d boolForKey:kSafeModeOnce]) {
+      sSafe = YES;
+      [d setBool:NO forKey:kSafeModeOnce];
+      [d synchronize];
+    }
+  });
+  return sSafe;
+}
+
 %ctor {
   if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
+    return;
+  }
+  if (mxIsSafeModeThisLaunch()) {
     return;
   }
   mxRefreshHooksPrefs();

@@ -305,6 +305,9 @@ static void initLocationHooks() {
     if ([NSBundle.mainBundle.bundlePath hasSuffix:@".appex"]) {
         return;
     }
+    if (mxIsSafeModeThisLaunch()) {
+        return;
+    }
     mxRefreshFakeLocationCache();
     %init(LocationHooks,
           DeviceLocationManager = objc_getClass("DeviceLocationManager.DeviceLocationManager"));
