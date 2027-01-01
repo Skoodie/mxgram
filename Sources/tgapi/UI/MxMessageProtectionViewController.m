@@ -1,5 +1,6 @@
 #import "MxMessageProtectionViewController.h"
 #import "MxDesignSystem.h"
+#import "Headers.h"
 #import "../Headers.h"
 #import "../MxProtectionPolicy.h"
 #import "../Constants.h"
