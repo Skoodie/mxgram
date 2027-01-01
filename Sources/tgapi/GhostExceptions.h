@@ -42,12 +42,19 @@ extern NSString *const kMxGhostExceptionsChangedNotification;
          username:(NSString *)username;
 
 + (void)removePeerId:(int64_t)peerId;
+// UI actions carry the account that owned their displayed snapshot. Stale or
+// off-main actions fail closed instead of mutating the new foreground account.
++ (void)removePeerId:(int64_t)peerId accountId:(int64_t)accountId;
 
 // Passing nil or an empty string clears the rename and falls back to the
 // profile name.
 + (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId;
++ (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId accountId:(int64_t)accountId;
 
 + (NSArray<NSDictionary *> *)all;
+// Immutable snapshot for an explicit owner; the caller retains this account
+// alongside the rows and invalidates them when the UI account changes.
++ (NSArray<NSDictionary *> *)allForAccountId:(int64_t)accountId;
 
 // Clears both the in-memory cache and persisted NSUserDefaults entry.
 + (void)resetAll;

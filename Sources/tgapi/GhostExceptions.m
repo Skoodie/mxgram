@@ -24,6 +24,10 @@ static int64_t mxGhostUIAccountId(void) {
   return NSThread.isMainThread ? [TLParser confirmedActiveAccountId] : 0;
 }
 
+static BOOL mxGhostCanMutateUIAccount(int64_t accountId) {
+  return accountId > 0 && accountId == mxGhostUIAccountId();
+}
+
 static NSString *mxGhostKey(int64_t accountId, int64_t peerId) {
   return [NSString stringWithFormat:@"%lld:%lld", (long long)accountId, (long long)peerId];
 }
@@ -144,8 +148,11 @@ static NSUInteger indexOfPeerId(int64_t accountId, int64_t peerId) {
 }
 
 + (void)removePeerId:(int64_t)peerId {
-  int64_t accountId = mxGhostUIAccountId();
-  if (accountId <= 0) return;
+  [self removePeerId:peerId accountId:mxGhostUIAccountId()];
+}
+
++ (void)removePeerId:(int64_t)peerId accountId:(int64_t)accountId {
+  if (peerId <= 0 || !mxGhostCanMutateUIAccount(accountId)) return;
   NSUInteger count = 0;
   BOOL removed = NO;
   @synchronized(sLock) {
@@ -164,8 +171,11 @@ static NSUInteger indexOfPeerId(int64_t accountId, int64_t peerId) {
 }
 
 + (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId {
-  int64_t accountId = mxGhostUIAccountId();
-  if (accountId <= 0) return;
+  [self setCustomName:customName forPeerId:peerId accountId:mxGhostUIAccountId()];
+}
+
++ (void)setCustomName:(NSString *)customName forPeerId:(int64_t)peerId accountId:(int64_t)accountId {
+  if (peerId <= 0 || !mxGhostCanMutateUIAccount(accountId)) return;
   @synchronized(sLock) {
     loadIfNeeded();
     NSUInteger index = indexOfPeerId(accountId, peerId);
@@ -188,7 +198,10 @@ static NSUInteger indexOfPeerId(int64_t accountId, int64_t peerId) {
 }
 
 + (NSArray<NSDictionary *> *)all {
-  int64_t accountId = mxGhostUIAccountId();
+  return [self allForAccountId:mxGhostUIAccountId()];
+}
+
++ (NSArray<NSDictionary *> *)allForAccountId:(int64_t)accountId {
   if (accountId <= 0) return @[];
   @synchronized(sLock) {
     loadIfNeeded();

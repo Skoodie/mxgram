@@ -69,6 +69,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 @property(nonatomic, strong) UILabel *statusBadgeLabel;
 @property(nonatomic, copy) NSString *searchQuery;
 @property(nonatomic, strong) NSArray<NSDictionary *> *filteredRows;
+@property(nonatomic, copy) NSArray<NSDictionary *> *ghostExceptionsSnapshot;
+@property(nonatomic, assign) int64_t ghostExceptionsAccountId;
+@property(nonatomic, weak) UIAlertController *ghostRenameAlert;
 - (NSString *)switchKeyForIndexPath:(NSIndexPath *)indexPath;
 - (NSString *)sizeOfUglyFileFixDirectory;
 - (NSString *)downloadBoostSubtitle;
@@ -76,6 +79,9 @@ static NSString *const kMxTweakVersion = @"1.2.0";
 - (NSString *)customStarsSubtitle;
 - (void)showCustomStarsPrompt;
 - (void)reloadGhostExceptions;
+- (void)ghostExceptionsChanged:(NSNotification *)note;
+- (BOOL)canUseGhostException:(NSDictionary *)entry;
+- (void)showProfileTrackingScreen;
 - (void)openProfileForException:(NSDictionary *)entry;
 - (void)showRenamePromptForException:(NSDictionary *)entry;
 - (void)showLocationSelectorEnablingAfterSelection:(BOOL)enableAfterSelection;
@@ -298,7 +304,9 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
   if (self.searchBar) {
     self.searchBar.text = @"";
   }
-  if ([self.presentedViewController.viewIfLoaded.accessibilityIdentifier isEqualToString:@"MxJournalPhotoPreview"]) {
+  NSString *mediaPresentation = self.presentedViewController.viewIfLoaded.accessibilityIdentifier;
+  if ([mediaPresentation isEqualToString:@"MxJournalPhotoPreview"] ||
+      [mediaPresentation isEqualToString:@"MxJournalSavedMediaShare"]) {
     [self.presentedViewController dismissViewControllerAnimated:NO completion:nil];
   }
   self.navigationItem.rightBarButtonItem = nil;
@@ -732,7 +740,7 @@ static NSURL *MxLogProfileURLForEntry(NSDictionary *entry) {
     return;
   }
   if (entry[@"mediaFile"] && [NSUserDefaults.standardUserDefaults boolForKey:kSaveProtectedMedia]) {
-    if (mxPresentSavedMedia(self, entry[@"mediaFile"], entry[@"mediaKind"])) return;
+    if (mxPresentSavedMediaForAccount(self, entry[@"mediaFile"], entry[@"mediaKind"], self.scopedAccountId)) return;
   }
   [self openChatForEntry:entry];
 }
@@ -1157,6 +1165,7 @@ static uint64_t mxCheckAccountVersion;
 
 - (void)viewDidLoad {
   [super viewDidLoad];
+  [TLParser reconcileProfileTrackingSettings];
   if (!self.menuRoute) {
     [self setupHome];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(didChangeLanguage) name:@"LanguageChangedNotification" object:nil];
@@ -1176,6 +1185,8 @@ static uint64_t mxCheckAccountVersion;
   if (route == MEDIA) self.isMediaExpanded = YES;
   if (route == TOOLS) self.isToolsExpanded = YES;
   self.menuFocusSearch = route == MXSearch;
+  self.ghostExceptionsAccountId = [TLParser confirmedActiveAccountId];
+  self.ghostExceptionsSnapshot = [MxGhostExceptions allForAccountId:self.ghostExceptionsAccountId];
   [self setupTableView];
   if (route == MXAll || route == MXSearch) [self setupIconAsHeader];
   if (route == MXAll) [self setupFooterView];
@@ -1211,6 +1222,8 @@ static uint64_t mxCheckAccountVersion;
          selector:@selector(didChangeProfileTracking:)
              name:@"MxProfileTrackingDidChange"
            object:nil];
+  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(ghostExceptionsChanged:)
+      name:kMxGhostExceptionsChangedNotification object:nil];
   MX_LOG_DEBUG(MxLogCatUI, "Mx settings opened");
 }
 
@@ -1247,15 +1260,12 @@ static uint64_t mxCheckAccountVersion;
     }
     self.lastAccountStateVersion = ver;
   }
-  if (self.searchQuery.length > 0) {
-    [self rebuildSearchResults];
-    [self.tableView reloadData];
-  } else {
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES]
-                  withRowAnimation:UITableViewRowAnimationNone];
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:CONTENT]
-                  withRowAnimation:UITableViewRowAnimationNone];
-  }
+  [self.ghostRenameAlert dismissViewControllerAnimated:NO completion:nil];
+  self.ghostRenameAlert = nil;
+  self.ghostExceptionsAccountId = [note.userInfo[@"invalidated"] boolValue] ? 0 : [TLParser confirmedActiveAccountId];
+  self.ghostExceptionsSnapshot = [MxGhostExceptions allForAccountId:self.ghostExceptionsAccountId];
+  [self rebuildSearchResults];
+  [self.tableView reloadData];
   MX_LOG_INFO(MxLogCatUI, "Account UI refreshed");
 }
 
@@ -1494,7 +1504,7 @@ static uint64_t mxCheckAccountVersion;
     @{@"title": MxTxt(@"Скрытые App Store чаты", @"Show Blocked Chats"), @"sub": MxTxt(@"Открывает каналы и посты, скрытые на iOS правилами App Store.", @"Opens channels and posts hidden by App Store rules."), @"key": kShowBlockedChats, @"icon": @"lock.shield.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": MxTxt(@"Скрыть панель историй", @"Hide Stories Bar"), @"sub": MxTxt(@"Убирает полосу историй сверху списка чатов.", @"Hide the stories strip at the top of the chat list."), @"key": kHideStories, @"icon": @"eye.slash.circle.fill", @"color": [UIColor systemGrayColor]},
     @{@"title": MxTxt(@"ID и год регистрации", @"ID & Sign-up Year"), @"sub": MxTxt(@"Добавляет кнопку # в профиле: копирование ID и примерный год создания.", @"Adds # button in profiles: copy ID and estimated sign-up year."), @"key": kShowPeerInfo, @"icon": @"number", @"color": [UIColor systemBlueColor]},
-    @{@"title": MxTxt(@"Отслеживать профили", @"Track Profile Changes"), @"sub": MxTxt(@"Запоминать смену имени, @username и фото пользователей.", @"Record changes to users' name, @username, and photo."), @"key": kProfileChangesLog, @"icon": @"person.text.rectangle.fill", @"color": [UIColor systemGreenColor]},
+    @{@"title": MxTxt(@"Отслеживать профили", @"Track Profile Changes"), @"sub": MxTxt(@"Запоминать смену имени, @username и фото пользователей.", @"Record changes to users' name, @username, and photo."), @"action": @"profileTracking", @"icon": @"person.text.rectangle.fill", @"color": [UIColor systemGreenColor]},
     @{@"title": MxTxt(@"Журнал изменений профиля", @"Profile Changes Log"), @"sub": MxTxt(@"История смены имени, @username и фото", @"Name, @username & photo change history"), @"action": @"profileLog", @"icon": @"person.crop.circle.badge.clock", @"color": [UIColor systemTealColor]},
     @{@"title": TGLoc(@"DOWNLOAD_BOOST_TITLE"), @"sub": [self downloadBoostSubtitle], @"action": @"downloadBoost", @"icon": @"arrow.down.circle.fill", @"color": [UIColor systemBlueColor]},
     @{@"title": TGLoc(@"VIDEO_TO_VOICE_TITLE"), @"sub": TGLoc(@"VIDEO_TO_VOICE_SUBTITLE"), @"key": kVideoToVoice, @"icon": @"waveform.circle.fill", @"color": [UIColor systemIndigoColor]},
@@ -1979,7 +1989,7 @@ static uint64_t mxCheckAccountVersion;
   case GHOST_MODE:
     return 4 + (self.isGhostModeExpanded ? 19 : 0);
   case GHOST_EXCEPTIONS:
-    return MAX((NSInteger)[MxGhostExceptions all].count, 1);
+    return MAX((NSInteger)self.ghostExceptionsSnapshot.count, 1);
   case MESSAGES:
     return 1 + (self.isMessagesExpanded ? 20 : 0);
   case CONTENT:
@@ -2223,7 +2233,7 @@ static uint64_t mxCheckAccountVersion;
     cell.subtitleLabel.numberOfLines = 0;
     cell.subtitleLabel.textColor = [UIColor secondaryLabelColor];
 
-    NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
+    NSArray<NSDictionary *> *exceptions = self.ghostExceptionsSnapshot;
     if (exceptions.count == 0) {
       [cell configureIconSymbol:@"eye.slash.fill" color:[UIColor systemGrayColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = TGLoc(@"GHOST_EXCEPTIONS_EMPTY_TITLE");
@@ -2237,13 +2247,12 @@ static uint64_t mxCheckAccountVersion;
     NSString *name = entry[kMxGhostExceptionName];
     NSString *username = entry[kMxGhostExceptionUsername];
     if (!name.length && !username.length) {
-      NSDictionary *cached = [TLParser cachedPeerInfoForId:peerId];
+      NSDictionary *cached = [TLParser cachedPeerInfoForId:peerId accountId:self.ghostExceptionsAccountId];
       if (cached) {
-        [MxGhostExceptions addPeerId:peerId.longLongValue
-                                name:cached[@"name"]
-                            username:cached[@"username"]];
-        NSArray<NSDictionary *> *refreshed = [MxGhostExceptions all];
-        if (indexPath.row < (NSInteger)refreshed.count) entry = refreshed[indexPath.row];
+        NSMutableDictionary *displayEntry = [entry mutableCopy];
+        if ([cached[@"name"] isKindOfClass:NSString.class]) displayEntry[kMxGhostExceptionName] = cached[@"name"];
+        if ([cached[@"username"] isKindOfClass:NSString.class]) displayEntry[kMxGhostExceptionUsername] = cached[@"username"];
+        entry = displayEntry;
       }
     }
 
@@ -2446,7 +2455,7 @@ static uint64_t mxCheckAccountVersion;
       cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
-    if (cRow == 7) {
+    if (cRow == 5 || cRow == 7) {
       cell = [self mxNormalRowFromTableView:tableView];
       [cell configureIconSymbol:@"person.2.circle.fill" color:[UIColor systemTealColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Отслеживание профилей", @"Profile Tracking");
@@ -2730,6 +2739,7 @@ static uint64_t mxCheckAccountVersion;
     NSDictionary *item = self.filteredRows[indexPath.row];
     NSString *act = item[@"action"];
     if ([act isEqualToString:@"profileLog"]) [self showProfileChangesLog];
+    else if ([act isEqualToString:@"profileTracking"]) [self showProfileTrackingScreen];
     else if ([act isEqualToString:@"deletedLog"]) [self showDeletedMessagesLog];
     else if ([act isEqualToString:@"deletedScope"]) [self showDeletedScopeSelector];
     else if ([act isEqualToString:@"fakeDevice"]) [self showFakeDevicePrompt];
@@ -2755,9 +2765,10 @@ static uint64_t mxCheckAccountVersion;
   }
 
   if (indexPath.section == GHOST_EXCEPTIONS) {
-    NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
+    NSArray<NSDictionary *> *exceptions = self.ghostExceptionsSnapshot;
     if (indexPath.row < (NSInteger)exceptions.count) {
-      [self openProfileForException:exceptions[indexPath.row]];
+      NSDictionary *entry = exceptions[indexPath.row];
+      if ([self canUseGhostException:entry]) [self openProfileForException:entry];
     }
     return;
   }
@@ -2852,18 +2863,8 @@ static uint64_t mxCheckAccountVersion;
     }
     if (indexPath.row == 7) {
       [self showProfileChangesLog];
-    } else if (indexPath.row == 8) {
-      MxProfileTrackingViewController *vc = [[MxProfileTrackingViewController alloc] init];
-      __weak typeof(self) weakSelf = self;
-      vc.onOpenProfileLog = ^{
-        [weakSelf showProfileChangesLog];
-      };
-      if (self.navigationController) {
-        [self.navigationController pushViewController:vc animated:YES];
-      } else {
-        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-        [self presentViewController:nav animated:YES completion:nil];
-      }
+    } else if (indexPath.row == 6 || indexPath.row == 8) {
+      [self showProfileTrackingScreen];
     }
     return;
   }
@@ -2940,7 +2941,8 @@ static uint64_t mxCheckAccountVersion;
 - (BOOL)tableView:(UITableView *)tableView
     canEditRowAtIndexPath:(NSIndexPath *)indexPath {
   return indexPath.section == GHOST_EXCEPTIONS &&
-         [MxGhostExceptions all].count > 0;
+         self.ghostExceptionsAccountId == [TLParser confirmedActiveAccountId] &&
+         self.ghostExceptionsSnapshot.count > 0;
 }
 
 - (UITableViewCellEditingStyle)tableView:(UITableView *)tableView
@@ -2956,11 +2958,13 @@ static uint64_t mxCheckAccountVersion;
   if (editingStyle != UITableViewCellEditingStyleDelete) return;
   if (indexPath.section != GHOST_EXCEPTIONS) return;
 
-  NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
+  NSArray<NSDictionary *> *exceptions = self.ghostExceptionsSnapshot;
   if (indexPath.row >= (NSInteger)exceptions.count) return;
 
-  NSNumber *peerId = exceptions[indexPath.row][kMxGhostExceptionId];
-  [MxGhostExceptions removePeerId:peerId.longLongValue];
+  NSDictionary *entry = exceptions[indexPath.row];
+  if (![self canUseGhostException:entry]) return;
+  NSNumber *peerId = entry[kMxGhostExceptionId];
+  [MxGhostExceptions removePeerId:peerId.longLongValue accountId:self.ghostExceptionsAccountId];
   [self markPendingChanges];
   // Removing the last entry swaps the row for the empty-state row rather than
   // deleting it, so the section is reloaded instead of the row animated out.
@@ -2971,19 +2975,38 @@ static uint64_t mxCheckAccountVersion;
     accessoryButtonTappedForRowWithIndexPath:(NSIndexPath *)indexPath {
   if (indexPath.section != GHOST_EXCEPTIONS) return;
 
-  NSArray<NSDictionary *> *exceptions = [MxGhostExceptions all];
+  NSArray<NSDictionary *> *exceptions = self.ghostExceptionsSnapshot;
   if (indexPath.row >= (NSInteger)exceptions.count) return;
 
   [self showRenamePromptForException:exceptions[indexPath.row]];
 }
 
+- (BOOL)canUseGhostException:(NSDictionary *)entry {
+  return self.ghostExceptionsAccountId > 0 &&
+      self.ghostExceptionsAccountId == [TLParser confirmedActiveAccountId] &&
+      [entry[@"accountId"] longLongValue] == self.ghostExceptionsAccountId;
+}
+
+- (void)ghostExceptionsChanged:(NSNotification *)note {
+  if (!NSThread.isMainThread) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf ghostExceptionsChanged:note]; });
+    return;
+  }
+  [self reloadGhostExceptions];
+}
+
 - (void)reloadGhostExceptions {
-  [self.tableView
-        reloadSections:[NSIndexSet indexSetWithIndex:GHOST_EXCEPTIONS]
-      withRowAnimation:UITableViewRowAnimationAutomatic];
+  self.ghostExceptionsAccountId = [TLParser confirmedActiveAccountId];
+  self.ghostExceptionsSnapshot = [MxGhostExceptions allForAccountId:self.ghostExceptionsAccountId];
+  if (self.searchQuery.length) [self.tableView reloadData];
+  else [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:GHOST_EXCEPTIONS]
+                    withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)showRenamePromptForException:(NSDictionary *)entry {
+  if (![self canUseGhostException:entry]) return;
+  int64_t ownerAccount = self.ghostExceptionsAccountId;
   NSNumber *peerId = entry[kMxGhostExceptionId];
 
   UIAlertController *alert = [UIAlertController
@@ -3006,23 +3029,27 @@ static uint64_t mxCheckAccountVersion;
                        actionWithTitle:TGLoc(@"SAVE")
                                  style:UIAlertActionStyleDefault
                                handler:^(UIAlertAction *action) {
-                                 NSString *newName = alert.textFields.firstObject.text;
+                                 NSString *newName = weakSelf.ghostRenameAlert.textFields.firstObject.text;
                                  // An empty field clears the rename and falls
                                  // back to the profile name.
-                                 [MxGhostExceptions setCustomName:newName
-                                                          forPeerId:peerId.longLongValue];
+                                 if (weakSelf.ghostExceptionsAccountId != ownerAccount ||
+                                      ![weakSelf canUseGhostException:entry]) return;
+                                  [MxGhostExceptions setCustomName:newName forPeerId:peerId.longLongValue accountId:ownerAccount];
                                  [weakSelf reloadGhostExceptions];
                                }]];
 
+  self.ghostRenameAlert = alert;
   [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)openProfileForException:(NSDictionary *)entry {
+  if (![self canUseGhostException:entry]) return;
+  int64_t ownerAccount = self.ghostExceptionsAccountId;
   NSString *username = entry[kMxGhostExceptionUsername];
   NSNumber *peerId = entry[kMxGhostExceptionId];
 
   if (!username.length && peerId && peerId.longLongValue != 0) {
-    NSDictionary *cached = [TLParser cachedPeerInfoForId:peerId];
+    NSDictionary *cached = [TLParser cachedPeerInfoForId:peerId accountId:ownerAccount];
     username = cached[@"username"];
   }
   if ([username hasPrefix:@"@"]) {
@@ -3043,16 +3070,16 @@ static uint64_t mxCheckAccountVersion;
     [self dismissViewControllerAnimated:YES
                              completion:^{
                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                                 MxOpenTelegramURL(url);
+                                 if (ownerAccount == [TLParser confirmedActiveAccountId]) MxOpenTelegramURL(url);
                                });
                              }];
   } else if (self.navigationController) {
     [self.navigationController popToRootViewControllerAnimated:YES];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      MxOpenTelegramURL(url);
+      if (ownerAccount == [TLParser confirmedActiveAccountId]) MxOpenTelegramURL(url);
     });
   } else {
-    MxOpenTelegramURL(url);
+    if (ownerAccount == [TLParser confirmedActiveAccountId]) MxOpenTelegramURL(url);
   }
 }
 
@@ -3898,6 +3925,17 @@ static uint64_t mxCheckAccountVersion;
   [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)showProfileTrackingScreen {
+  MxProfileTrackingViewController *vc = [MxProfileTrackingViewController new];
+  __weak typeof(self) weakSelf = self;
+  vc.onOpenProfileLog = ^{ [weakSelf showProfileChangesLog]; };
+  if (self.navigationController) [self.navigationController pushViewController:vc animated:YES];
+  else {
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+  }
+}
+
 - (void)showProfileChangesLog {
   [self showUnifiedMessageLogWithInitialTab:2];
 }
@@ -4132,7 +4170,6 @@ static uint64_t mxCheckAccountVersion;
     case 2: return kShowBlockedChats;
     case 3: return kHideStories;
     case 4: return kShowPeerInfo;
-    case 5: return kProfileChangesLog;
     default: return nil;
     }
   case MEDIA:

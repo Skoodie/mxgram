@@ -34,6 +34,8 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 @property (nonatomic, strong) NSArray<NSDictionary *> *allUsers;
 @property (nonatomic, strong) NSArray<NSDictionary *> *filteredUsers;
 @property (nonatomic, strong) UISearchController *searchController;
+@property (nonatomic, assign) uint64_t accountStateVersion;
+@property (nonatomic, assign) BOOL accountInvalidated;
 @end
 
 @implementation MxProfileUserPickerViewController
@@ -45,7 +47,10 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPrTxt(@"Добавить пользователя", @"Add User");
-    NSArray<NSDictionary *> *peers = [TLParser cachedPeersList] ?: @[];
+    self.accountStateVersion = [TLParser accountStateVersion];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mxAccountDidChange:)
+                                                 name:@"MxAccountDidChange" object:nil];
+    NSArray<NSDictionary *> *peers = [TLParser cachedPeersListForAccountId:self.accountId] ?: @[];
     NSMutableArray<NSDictionary *> *users = [NSMutableArray array];
     for (NSDictionary *p in peers) {
         if ([p[@"peerId"] longLongValue] > 0) {
@@ -72,7 +77,28 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
                              action:@selector(mxCancel)];
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)mxAccountDidChange:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf mxAccountDidChange:note]; });
+        return;
+    }
+    self.accountInvalidated = YES;
+    self.onPickUser = nil;
+    self.allUsers = @[];
+    self.filteredUsers = @[];
+    self.searchController.searchBar.text = @"";
+    [self.tableView reloadData];
+    [self.navigationController dismissViewControllerAnimated:NO completion:nil];
+}
+
 - (void)mxCancel {
+    self.accountInvalidated = YES;
+    self.onPickUser = nil;
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -127,7 +153,10 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row >= (NSInteger)self.filteredUsers.count) return;
+    if (self.accountInvalidated || self.accountId <= 0 ||
+        self.accountId != [TLParser confirmedActiveAccountId] ||
+        self.accountStateVersion != [TLParser accountStateVersion] ||
+        indexPath.row >= (NSInteger)self.filteredUsers.count) return;
     int64_t uid = [self.filteredUsers[indexPath.row][@"peerId"] longLongValue];
     if (uid <= 0) return;
     if (self.onPickUser) self.onPickUser(uid);
@@ -267,7 +296,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
             return empty;
         }
         NSNumber *uidNum = self.selectedUsers[indexPath.row - 1];
-        NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum];
+        NSDictionary *info = [TLParser cachedPeerInfoForId:uidNum accountId:self.activeAccountId];
         MXSettingsRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"profRow" forIndexPath:indexPath];
         [cell configureIconSymbol:@"person.fill" color:UIColor.systemTealColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
         NSString *name = info[@"name"];
@@ -302,7 +331,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
     if (editingStyle == UITableViewCellEditingStyleDelete &&
-        self.activeAccountId > 0 &&
+        self.activeAccountId > 0 && self.activeAccountId == [TLParser confirmedActiveAccountId] &&
         self.trackingMode == 2 &&
         indexPath.section == 1 &&
         indexPath.row > 0 &&
@@ -314,7 +343,7 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (self.activeAccountId <= 0) return;
+    if (self.activeAccountId <= 0 || self.activeAccountId != [TLParser confirmedActiveAccountId]) return;
 
     if (indexPath.section == 0) {
         [TLParser setProfileTrackingMode:indexPath.row forAccountId:self.activeAccountId];
@@ -326,7 +355,12 @@ static NSString *mxProfModeSubtitle(NSInteger mode) {
             MxProfileUserPickerViewController *picker = [[MxProfileUserPickerViewController alloc] init];
             picker.accountId = self.activeAccountId;
             int64_t acc = self.activeAccountId;
+            uint64_t version = [TLParser accountStateVersion];
+            __weak typeof(self) weakSelf = self;
             picker.onPickUser = ^(int64_t userId) {
+                MxProfileTrackingViewController *owner = weakSelf;
+                if (!owner || owner.activeAccountId != acc || acc != [TLParser confirmedActiveAccountId] ||
+                    version != [TLParser accountStateVersion]) return;
                 [TLParser addProfileSelectedUser:userId forAccountId:acc];
             };
             UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];

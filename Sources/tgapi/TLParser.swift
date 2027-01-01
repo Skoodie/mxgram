@@ -5892,43 +5892,72 @@ class TLParser: NSObject {
     private static var _profileSnapshotsCache: [String: [String: String]] = [:]
     private static var _profileChangesCache: [[String: Any]] = []
 
+    private static let profileSettingsLock = NSLock()
+
+    // Caller holds profileSettingsLock. Legacy settings can be attributed only
+    // to the confirmed foreground owner, once, before a per-account map exists.
+    private static func profileModeMapLocked(_ defaults: UserDefaults) -> [String: NSNumber] {
+        if defaults.object(forKey: kProfileModeByAccountKey) != nil {
+            return (defaults.dictionary(forKey: kProfileModeByAccountKey) as? [String: NSNumber]) ?? [:]
+        }
+        let owner = confirmedActiveAccountId()
+        guard owner > 0 else { return [:] }
+        var map: [String: NSNumber] = [:]
+        if defaults.object(forKey: "MxProfileChangesLog") != nil {
+            var legacy = defaults.bool(forKey: "MxProfileChangesLog") ? 0 : 3
+            if legacy != 3, defaults.object(forKey: "MxProfileChangesMode") != nil {
+                let value = defaults.integer(forKey: "MxProfileChangesMode")
+                if (0...3).contains(value) { legacy = value }
+            }
+            map["\(owner)"] = NSNumber(value: legacy)
+        }
+        defaults.set(map, forKey: kProfileModeByAccountKey)
+        updateProfileTrackingGateLocked(map, defaults: defaults)
+        return map
+    }
+
+    private static func updateProfileTrackingGateLocked(_ map: [String: NSNumber], defaults: UserDefaults) {
+        let enabled = map.values.contains { (0...2).contains($0.intValue) }
+        if defaults.bool(forKey: "MxProfileChangesLog") != enabled {
+            defaults.set(enabled, forKey: "MxProfileChangesLog")
+        }
+    }
+
     /// Per-account profile tracking mode:
     ///   0 = all users, 1 = contacts only, 2 = selected users, 3 = off.
-    /// Migrates legacy global `MxProfileChangesLog` / `MxProfileChangesMode` when no
-    /// per-account entry exists yet, avoiding any contradiction between old switch and mode.
+    /// An absent entry in an established map always means off.
     @objc static func profileTrackingMode(forAccountId accountId: Int64) -> Int {
         guard accountId > 0 else { return 3 }
-        let defaults = UserDefaults.standard
-        if let map = defaults.dictionary(forKey: kProfileModeByAccountKey) as? [String: NSNumber],
-           let v = map["\(accountId)"]?.intValue, (0...3).contains(v) {
-            return v
-        }
-        if defaults.object(forKey: "MxProfileChangesLog") != nil {
-            if !defaults.bool(forKey: "MxProfileChangesLog") { return 3 }
-            if defaults.object(forKey: "MxProfileChangesMode") != nil {
-                let legacy = defaults.integer(forKey: "MxProfileChangesMode")
-                if (0...3).contains(legacy) { return legacy }
-            }
-            return 0
-        }
-        // Unconfigured accounts are off by default (privacy); enabling one
-        // account must not turn tracking on for every other account.
-        return 3
+        profileSettingsLock.lock()
+        defer { profileSettingsLock.unlock() }
+        let map = profileModeMapLocked(UserDefaults.standard)
+        guard let value = map["\(accountId)"]?.intValue, (0...3).contains(value) else { return 3 }
+        return value
     }
 
     @objc static func setProfileTrackingMode(_ mode: Int, forAccountId accountId: Int64) {
         guard accountId > 0, (0...3).contains(mode) else { return }
         let defaults = UserDefaults.standard
-        var map = (defaults.dictionary(forKey: kProfileModeByAccountKey) as? [String: NSNumber]) ?? [:]
+        profileSettingsLock.lock()
+        var map = profileModeMapLocked(defaults)
         map["\(accountId)"] = NSNumber(value: mode)
         defaults.set(map, forKey: kProfileModeByAccountKey)
-        // Ensure legacy global gate stays enabled when any account enables tracking.
-        if mode != 3 && !defaults.bool(forKey: "MxProfileChangesLog") {
-            defaults.set(true, forKey: "MxProfileChangesLog")
-        }
+        // This compatibility gate is derived from the map, never a second switch.
+        updateProfileTrackingGateLocked(map, defaults: defaults)
+        profileSettingsLock.unlock()
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: NSNotification.Name("MxProfileTrackingDidChange"), object: nil)
         }
+    }
+
+    @objc static func reconcileProfileTrackingSettings() {
+        let defaults = UserDefaults.standard
+        profileSettingsLock.lock()
+        defer { profileSettingsLock.unlock() }
+        let map = profileModeMapLocked(defaults)
+        // Keep legacy state intact until a foreground owner can be established.
+        guard defaults.object(forKey: kProfileModeByAccountKey) != nil else { return }
+        updateProfileTrackingGateLocked(map, defaults: defaults)
     }
 
     @objc static func profileSelectedUsers(forAccountId accountId: Int64) -> [NSNumber] {
@@ -6259,17 +6288,23 @@ class TLParser: NSObject {
     }
 
     @objc static func cachedPeerInfo(forId id: NSNumber) -> [String: String]? {
+        return cachedPeerInfo(forId: id, accountId: currentAccountId())
+    }
+
+    @objc static func cachedPeerInfo(forId id: NSNumber, accountId: Int64) -> [String: String]? {
+        guard accountId > 0 else { return nil }
         var result: [String: String]?
-        let account = currentAccountId()
-        guard account > 0 else { return nil }
-        peerNameQueue.sync { result = _peerNames["\(account):\(id.int64Value)"] }
+        peerNameQueue.sync { result = _peerNames["\(accountId):\(id.int64Value)"] }
         return result
     }
 
     @objc static func cachedPeersList() -> [[String: Any]] {
-        let account = currentAccountId()
-        guard account > 0 else { return [] }
-        let prefix = "\(account):"
+        return cachedPeersList(forAccountId: currentAccountId())
+    }
+
+    @objc static func cachedPeersList(forAccountId accountId: Int64) -> [[String: Any]] {
+        guard accountId > 0 else { return [] }
+        let prefix = "\(accountId):"
         var out = [[String: Any]]()
         peerNameQueue.sync {
             out.reserveCapacity(_peerNames.count)

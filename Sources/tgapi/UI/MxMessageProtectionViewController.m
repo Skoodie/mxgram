@@ -14,7 +14,7 @@ static inline BOOL mxProtIsRu(void) {
 #define MxPTxt(ru, en) (mxProtIsRu() ? (ru) : (en))
 
 static NSString *mxProtDisplayNameForAccount(int64_t accountId) {
-    NSDictionary *info = [TLParser cachedPeerInfoForId:@(accountId)];
+    NSDictionary *info = [TLParser cachedPeerInfoForId:@(accountId) accountId:accountId];
     NSString *name = info[@"name"];
     NSString *handle = info[@"username"];
     if (![name isKindOfClass:NSString.class]) name = nil;
@@ -95,6 +95,8 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 @property (nonatomic, strong) UISegmentedControl *categories;
 @property (nonatomic, strong) NSArray<NSDictionary *> *filteredPeers;
 @property (nonatomic, strong) UISearchController *searchController;
+@property (nonatomic, assign) uint64_t accountStateVersion;
+@property (nonatomic, assign) BOOL accountInvalidated;
 @end
 
 @implementation MxChatPickerViewController
@@ -106,9 +108,12 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = MxPTxt(@"Добавить чат", @"Add Chat");
+    self.accountStateVersion = [TLParser accountStateVersion];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(mxAccountDidChange:)
+                                                 name:@"MxAccountDidChange" object:nil];
     NSDictionary *rules = MxProtectionGetAccountRule(self.accountId)[@"peers"];
     NSMutableArray *available = [NSMutableArray array];
-    for (NSDictionary *peer in [TLParser cachedPeersList]) {
+    for (NSDictionary *peer in [TLParser cachedPeersListForAccountId:self.accountId]) {
         int64_t pid = [peer[@"peerId"] longLongValue];
         if (!pid || rules[MxProtectionPeerNamespaceKey(pid)]) continue;
         [available addObject:peer];
@@ -139,7 +144,28 @@ static NSString *mxProtSummary(NSDictionary *rule) {
                              action:@selector(mxCancel)];
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)mxAccountDidChange:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf mxAccountDidChange:note]; });
+        return;
+    }
+    self.accountInvalidated = YES;
+    self.onPickPeer = nil;
+    self.allPeers = @[];
+    self.filteredPeers = @[];
+    self.searchController.searchBar.text = @"";
+    [self.tableView reloadData];
+    [self.navigationController dismissViewControllerAnimated:NO completion:nil];
+}
+
 - (void)mxCancel {
+    self.accountInvalidated = YES;
+    self.onPickPeer = nil;
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -202,7 +228,9 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row >= (NSInteger)self.filteredPeers.count) return;
+    if (self.accountInvalidated || self.accountId <= 0 ||
+        self.accountStateVersion != [TLParser accountStateVersion] ||
+        indexPath.row >= (NSInteger)self.filteredPeers.count) return;
     NSDictionary *p = self.filteredPeers[indexPath.row];
     int64_t pid = [p[@"peerId"] longLongValue];
     if (pid == 0) return;
@@ -219,6 +247,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
 @property (nonatomic) int64_t editingPeer;
 @property (nonatomic) BOOL openedFromChat;
 @property (nonatomic, strong) NSMutableDictionary *draftRule;
+@property (nonatomic, assign) uint64_t draftAccountStateVersion;
 @property (nonatomic, assign) BOOL hasLoadedOnce;
 @property (nonatomic, assign) MxChatProtectionMode lastRenderedChatMode;
 @property (nonatomic, copy) NSString *activeTestOpId;
@@ -233,7 +262,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     detail.accountId = account;
     detail.openedFromChat = YES;
     detail.editingPeer = peer;
-    detail.accountDisplayName = [TLParser cachedPeerInfoForId:@(peer)][@"name"] ?: MxPTxt(@"Защита сообщений", @"Message protection");
+    detail.accountDisplayName = [TLParser cachedPeerInfoForId:@(peer) accountId:account][@"name"] ?: MxPTxt(@"Защита сообщений", @"Message protection");
     detail.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
         target:detail action:@selector(closeChatProtection)];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:detail];
@@ -383,7 +412,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
         if (![pr isKindOfClass:[NSDictionary class]]) continue;
         int64_t pid = [pr[@"peerId"] longLongValue];
         if (pid == 0) continue;
-        NSDictionary *info = [TLParser cachedPeerInfoForId:@(pid)];
+        NSDictionary *info = [TLParser cachedPeerInfoForId:@(pid) accountId:self.accountId];
         NSString *name = info[@"name"];
         name = [[name stringByReplacingOccurrencesOfString:@"&nbsp;" withString:@" "]
                       stringByReplacingOccurrencesOfString:@"&ndsp;" withString:@" "];
@@ -666,7 +695,8 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
 }
 
 - (void)saveDraftRule {
-    if (!self.draftRule || !self.editingPeer || self.accountId <= 0) return;
+    if (!self.draftRule || !self.editingPeer || self.accountId <= 0 ||
+        self.draftAccountStateVersion != [TLParser accountStateVersion]) return;
     if (!MxProtectionGetPeerRule(self.accountId, self.editingPeer)) {
         MxProtectionSetPeerRule(self.accountId, self.editingPeer, [self.draftRule[@"antiDelete"] boolValue],
                                 [self.draftRule[@"antiEdit"] boolValue]);
@@ -736,9 +766,13 @@ static NSUInteger mxCountSwitchesInView(UIView *view) {
         __weak MxChatPickerViewController *weakPicker = picker;
         picker.onPickPeer = ^(int64_t peerId, NSString *name, NSString *ptype) {
             MxAccountChatProtectionViewController *owner = weakSelf;
-            if (!owner || MxProtectionGetPeerRule(owner.accountId, peerId)) return;
+            MxChatPickerViewController *source = weakPicker;
+            if (!owner || !source || source.accountInvalidated || owner.accountId != source.accountId ||
+                source.accountStateVersion != [TLParser accountStateVersion] ||
+                MxProtectionGetPeerRule(owner.accountId, peerId)) return;
             MxAccountChatProtectionViewController *detail = [MxAccountChatProtectionViewController new];
             detail.accountId = owner.accountId;
+            detail.draftAccountStateVersion = source.accountStateVersion;
             detail.accountDisplayName = name;
             detail.editingPeer = peerId;
             BOOL defaultOn = owner.chatMode != MxChatProtectionModeAllExcept;

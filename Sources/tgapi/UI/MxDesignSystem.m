@@ -99,13 +99,42 @@ UIImage *mxJournalSavedMediaThumbnail(NSString *fileRef) {
     return result;
 }
 
+@interface MxAccountMediaActivityController : UIActivityViewController
+@property(nonatomic, assign) int64_t ownerAccountId;
+@property(nonatomic, strong) id accountObserver;
+@end
+@implementation MxAccountMediaActivityController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.accessibilityIdentifier = @"MxJournalSavedMediaShare";
+    __weak typeof(self) weakSelf = self;
+    self.accountObserver = [NSNotificationCenter.defaultCenter addObserverForName:@"MxAccountDidChange"
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            MxAccountMediaActivityController *owner = weakSelf;
+            if (owner && ([note.userInfo[@"invalidated"] boolValue] ||
+                          owner.ownerAccountId != [TLParser confirmedActiveAccountId])) {
+                [owner dismissViewControllerAnimated:NO completion:nil];
+            }
+        }];
+}
+- (void)dealloc {
+    if (_accountObserver) [NSNotificationCenter.defaultCenter removeObserver:_accountObserver];
+}
+@end
+
 BOOL mxPresentSavedMedia(UIViewController *presenter, NSString *fileRef, NSString *kind) {
+    return mxPresentSavedMediaForAccount(presenter, fileRef, kind, [TLParser confirmedActiveAccountId]);
+}
+
+BOOL mxPresentSavedMediaForAccount(UIViewController *presenter, NSString *fileRef, NSString *kind, int64_t accountId) {
+    if (!NSThread.isMainThread || accountId <= 0 || accountId != [TLParser confirmedActiveAccountId]) return NO;
     if (!presenter || ![fileRef isKindOfClass:NSString.class] || !fileRef.length) return NO;
     NSString *path = [TLParser savedMediaPathForFileRef:fileRef];
     if (!path.length) return NO;
     NSURL *url = [NSURL fileURLWithPath:path];
     (void)kind;
-    UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    MxAccountMediaActivityController *activity = [[MxAccountMediaActivityController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    activity.ownerAccountId = accountId;
     if (activity.popoverPresentationController) {
         activity.popoverPresentationController.sourceView = presenter.view;
         activity.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(presenter.view.bounds),

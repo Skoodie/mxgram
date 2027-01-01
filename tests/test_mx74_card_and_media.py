@@ -150,7 +150,7 @@ class SettingsAndJournalSurface(unittest.TestCase):
         self.assertIn('@"mediaFile": savedMediaFile', mx)
         self.assertIn('@"mediaKind": savedMediaFile.length ? (entry[@"mediaKind"] ?: @"") : @""', mx)
         self.assertIn('boolForKey:kSaveProtectedMedia', mx)
-        self.assertIn('mxPresentSavedMedia(self, entry[@"mediaFile"], entry[@"mediaKind"])', mx)
+        self.assertIn('mxPresentSavedMediaForAccount(self, entry[@"mediaFile"], entry[@"mediaKind"], self.scopedAccountId)', mx)
 
     def test_journal_card_and_design_system_expose_saved_media(self):
         card = read(CARD)
