@@ -152,8 +152,8 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
     [_eventBadge.heightAnchor constraintEqualToConstant:16],
     [_eventBadge.trailingAnchor constraintEqualToAnchor:_icon.trailingAnchor constant:3],
     [_eventBadge.bottomAnchor constraintEqualToAnchor:_icon.bottomAnchor constant:3],
-    [_panel.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:16],
-    [_panel.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-16],
+    [_panel.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
+    [_panel.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
     [_panel.topAnchor constraintEqualToAnchor:v.topAnchor constant:5],
     [_panel.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-5],
     [body.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor constant:16],
@@ -180,7 +180,7 @@ static UILabel *MXJournalLabel(CGFloat size, UIFontWeight weight, UIColor *color
   }
   self.photoPreview.hidden = self.photoPreview.image == nil;
   self.icon.backgroundColor = UIColor.clearColor;
-  self.peer.text = entry ? (entry[@"displayName"] ?: entry[@"peerName"] ?: entry[@"title"]) : MxTxt(@"Журнал", @"Journal");
+  self.peer.text = entry ? (entry[@"displayName"] ?: entry[@"peerName"] ?: entry[@"title"]) : TGLoc(@"MX82_JOURNAL_EMPTY_TITLE");
   NSString *type = entry[@"type"];
   NSMutableArray *info = [NSMutableArray array];
   if (type.length) {

@@ -5159,6 +5159,26 @@ class TLParser: NSObject {
         return nil
     }
 
+    /// 25c6e3b6 ChatControllerImpl stores its own navigation avatar in
+    /// `avatarNode`. UIKit can reparent that node without an ASDisplayNode layout.
+    /// Read only this controller's declared property, never a global visible node.
+    @objc(getChatAvatarNavigationNodeFromController:)
+    static func getChatAvatarNavigationNode(fromController controller: Any) -> NSObject? {
+        guard Thread.isMainThread else { return nil }
+        var currentMirror: Mirror? = Mirror(reflecting: controller)
+        var depth = 0
+        while let mirror = currentMirror, depth < 4 {
+            if let child = mirror.children.first(where: { $0.label == "avatarNode" }) {
+                let value = unwrapOptional(child.value)
+                guard String(reflecting: type(of: value)).hasSuffix(".ChatAvatarNavigationNode") else { return nil }
+                return value as? NSObject
+            }
+            currentMirror = mirror.superclassMirror
+            depth += 1
+        }
+        return nil
+    }
+
     private static func findChatPeerKeyDeep(_ value: Any, depth: Int) -> Int64? {
         guard depth <= 5 else { return nil }
         let u = unwrapOptional(value)

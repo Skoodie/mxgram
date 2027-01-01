@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mx74 regression checks: local deleted-message card in chat and opt-in
+"""mx74 media regressions + MX82 retirement of the floating chat card. Opt-in
 local saving of protected media (photo/video/voice/document/TTL).
 
 Static source invariants + small model checks only. These do NOT replace a
@@ -27,29 +27,24 @@ def read(path):
 
 
 class DeletedCardInvariants(unittest.TestCase):
-    def test_card_is_local_scoped_and_dismissible(self):
+    def test_trash_opens_scoped_journal_without_a_floating_message_card(self):
         ui = read(UIHOOKS)
-        self.assertIn("kMxChatDeletedCardTag = 998813", ui)
-        self.assertIn("mxLayoutChatDeletedCardContent", ui)
-        self.assertIn("mxUpdateChatDeletedCard(vc, helper, activeAcc, peerId, items)", ui)
-        self.assertIn("mxDeletedMediaKindLabel", ui)
-        self.assertIn("mxDeletedMediaBadge", ui)
-        self.assertIn("mxChatCardDismissedKey", ui)
-        self.assertIn("didTapCardClose:", ui)
-        self.assertIn("didTapCardOpenLog:", ui)
-        self.assertIn("didTapCard:", ui)
+        for obsolete in ("kMxChatDeletedCardTag", "mxLayoutChatDeletedCardContent",
+                         "mxUpdateChatDeletedCard", "mxChatCardDismissedKey", "cardEntryKey",
+                         "didTapCardClose:", "didTapCardOpenLog:", "didTapCard:",
+                         "MxChatDeletedSheetController", '@"MxDeletedCell"'):
+            self.assertNotIn(obsolete, ui)
         self.assertIn("mxPresentDeletedSheet", ui)
+        self.assertIn("MxPresentJournalForChat(account, self.peerId, title)", ui)
         self.assertIn("deletedMessagesLogForPeer:peerId", ui)
-        self.assertIn("[[s.view viewWithTag:kMxChatDeletedCardTag] removeFromSuperview]", ui)
-        # Card is removed in every empty/disabled/unresolved path.
-        pill_fn = ui[ui.index("static void mxUpdateChatDeletedPill("):]
-        pill_fn = pill_fn[:pill_fn.index("%hook _TtC10TelegramUI18ChatControllerImpl")]
-        self.assertGreaterEqual(pill_fn.count("[existingCard removeFromSuperview]"), 4)
-        self.assertIn("cardEntryKey", ui)
-        # The sheet exposes saved media and falls back to text copy.
-        self.assertIn('mxPresentSavedMedia(self, mediaFile, item[@"mediaKind"])', ui)
-        self.assertIn("cell.imageView.image = nil", ui)
-        self.assertIn("mxJournalSavedMediaThumbnail(item[@\"mediaFile\"])", ui)
+        mx = read(MXM)
+        # The same scoped journal exposes saved media and a guarded Copy action.
+        self.assertIn('mxPresentSavedMediaForAccount(self, entry[@"mediaFile"], entry[@"mediaKind"], self.scopedAccountId)', mx)
+        self.assertIn("UIPasteboard.generalPasteboard.string = text", mx)
+        self.assertIn("canUseJournalMenuForAccount:account", mx)
+        card = read(CARD)
+        self.assertIn('mxJournalSavedMediaThumbnail(entry[@"mediaFile"])', card)
+        self.assertIn("self.photoPreview.image = nil", card)
 
 
 class SavedMediaInvariants(unittest.TestCase):

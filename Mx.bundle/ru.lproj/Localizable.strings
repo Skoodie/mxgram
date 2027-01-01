@@ -204,6 +204,9 @@
 "MX_OVERLAYS_TITLE" = "Кнопки вне меню";
 "MX_OVERLAYS_VISIBILITY" = "Видимость кнопок";
 "MX_OVERLAYS_LAYOUT" = "Размер и позиция в чате";
+"MX_OVERLAYS_CAPTURE" = "Скриншоты и запись экрана";
+"MX_OVERLAYS_CAPTURE_BUTTONS" = "Скрывать кнопки Mx на скриншотах";
+"MX_OVERLAYS_CAPTURE_BUTTONS_HINT" = "Экспериментально. Кнопки остаются видимыми на экране, но исключаются из обычных скриншотов iPhone и записи экрана. Проверьте результат на своём устройстве.";
 "MX_OVERLAYS_HINT" = "Скрываются только кнопки. Функции продолжают работать.";
 "MX_OVERLAYS_HIDE_ALL" = "Скрыть все";
 "MX_OVERLAYS_TRASH" = "Корзина";
@@ -220,3 +223,9 @@
 "MX82_PROTECTION_ACCOUNTS_SOURCE" = "Подтверждённые аккаунты на этом устройстве. Функции и чаты настраиваются отдельно.";
 "MX82_PROFILE_USER_SOURCE" = "Локальные пользователи выбранного аккаунта";
 "MX82_PROFILE_USER_SOURCE_DETAIL" = "Известные профили в этом аккаунте. Если человека нет в списке, откройте чат в Swiftgram.";
+"MX82_JOURNAL_EMPTY_TITLE" = "Записей пока нет";
+"MX82_JOURNAL_EMPTY_CHAT_DELETED" = "В этом чате пока нет сохранённых удалённых сообщений.";
+"MX82_JOURNAL_EMPTY_CHAT_EDITED" = "В этом чате пока нет сохранённых правок сообщений.";
+"MX82_JOURNAL_CLEAR_CHAT" = "Очистить журнал этого чата";
+"MX82_JOURNAL_CLEAR_CHAT_HINT" = "Удалить из Mx локально сохранённые удалённые сообщения и историю правок этого чата?";
+"MX82_JOURNAL_CLEAR_CONFIRM" = "Очистить";

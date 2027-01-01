@@ -95,15 +95,13 @@ class Mx79UIAndCacheTests(unittest.TestCase):
         self.assertIn('containsString:@"GalleryController"', gallery)
         self.assertIn("responder.nextResponder", gallery)
         self.assertIn("insertSubview:control belowSubview:gallery", gallery)
-        card = section(ui, "static void mxUpdateChatDeletedCard", "static void mxUpdateChatDeletedPill")
-        self.assertNotRegex(card, r"zPosition\s*=\s*890")
-        self.assertNotIn("bringSubviewToFront:", card)
-        self.assertIn("mxRaiseChatControl(vc, card)", card)
+        self.assertNotIn("mxUpdateChatDeletedCard", ui)
+        self.assertNotIn("kMxChatDeletedCardTag", ui)
         pill = section(ui, "static void mxUpdateChatDeletedPill", "@interface UIViewController (MxChatObserversPrivate)")
         self.assertIn("mxRaiseChatControl(vc, pill)", pill)
         # Sibling-order contract after repeated refresh and fresh control creation.
-        order = ["messages", "shield", "gallery", "pill", "card"]
-        for control in ("card", "pill", "shield"):
+        order = ["messages", "shield", "gallery", "pill"]
+        for control in ("pill", "shield"):
             order.remove(control)
             order.insert(order.index("gallery"), control)
         self.assertEqual(order[-1], "gallery")

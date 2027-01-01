@@ -202,6 +202,9 @@
 "MX_OVERLAYS_TITLE" = "Buttons outside menu";
 "MX_OVERLAYS_VISIBILITY" = "Button visibility";
 "MX_OVERLAYS_LAYOUT" = "Chat size and position";
+"MX_OVERLAYS_CAPTURE" = "Screenshots and screen recording";
+"MX_OVERLAYS_CAPTURE_BUTTONS" = "Hide Mx buttons in screenshots";
+"MX_OVERLAYS_CAPTURE_BUTTONS_HINT" = "Experimental. Buttons stay visible on your screen but are excluded from ordinary iPhone screenshots and screen recordings. Check the result on your device.";
 "MX_OVERLAYS_HINT" = "Only buttons are hidden. Features keep working.";
 "MX_OVERLAYS_HIDE_ALL" = "Hide all";
 "MX_OVERLAYS_TRASH" = "Trash";
@@ -218,3 +221,9 @@
 "MX82_PROTECTION_ACCOUNTS_SOURCE" = "Confirmed accounts on this device. Features and chats are configured separately.";
 "MX82_PROFILE_USER_SOURCE" = "Local users from the selected account";
 "MX82_PROFILE_USER_SOURCE_DETAIL" = "Known profiles in this account. Open a chat in Swiftgram if someone is missing.";
+"MX82_JOURNAL_EMPTY_TITLE" = "No entries yet";
+"MX82_JOURNAL_EMPTY_CHAT_DELETED" = "No deleted messages have been saved for this chat yet.";
+"MX82_JOURNAL_EMPTY_CHAT_EDITED" = "No message edits have been saved for this chat yet.";
+"MX82_JOURNAL_CLEAR_CHAT" = "Clear this chat’s journal";
+"MX82_JOURNAL_CLEAR_CHAT_HINT" = "Delete the locally saved deleted messages and edit history for this chat from Mx?";
+"MX82_JOURNAL_CLEAR_CONFIRM" = "Clear";

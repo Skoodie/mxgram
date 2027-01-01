@@ -55,8 +55,18 @@ class TestMx46(unittest.TestCase):
         ui = UIHOOKS_XM.read_text(encoding="utf-8")
         self.assertNotIn("mxUpdateChatInlineDeletedStrip", ui)
         self.assertIn("deletedMessagesLogForPeer:peerId", ui)
-        self.assertIn("sheet.peerId = self.peerId;", ui)
-        self.assertIn("deletedMessagesLogForPeer:self.peerId", ui)
+        route = ui.split("- (void)mxPresentDeletedSheet", 1)[1].split("- (void)didTapPill:", 1)[0]
+        self.assertIn("int64_t account = self.accountId", route)
+        self.assertIn("account <= 0 || account != [TLParser confirmedActiveAccountId]", route)
+        self.assertIn("MxPresentJournalForChat(account, self.peerId, title)", route)
+        menu = UIHOOKS_XM.with_name("Mx.m").read_text(encoding="utf-8")
+        presentation = menu.split("void MxPresentJournalForChat(", 1)[1]
+        self.assertIn("journal.journalPeer = peerId", presentation)
+        self.assertIn("accountId != [TLParser confirmedActiveAccountId]", presentation)
+        self.assertIn("version != [TLParser accountStateVersion]", presentation)
+        self.assertIn('[item[@"peer"] longLongValue] != self.journalPeer', menu)
+        self.assertIn("deletedMessagesLogForAccountId:accId", menu)
+        self.assertNotIn("MxChatDeletedSheetController", ui)
         self.assertIn("action:@selector(didTapPill:)", ui)
         self.assertIn("(unsigned long)items.count", ui)
 

@@ -168,6 +168,7 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             kHideProfileGhostButton: @(MxSettingTypeBool),
             kHideMxDuringCapture: @(MxSettingTypeBool),
             kProtectMxMenuCapture: @(MxSettingTypeBool),
+            kProtectMxButtonsCapture: @(MxSettingTypeBool),
             kSavePhotoPreviews: @(MxSettingTypeBool),
             kSaveProtectedMedia: @(MxSettingTypeBool),
 

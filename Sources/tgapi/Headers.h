@@ -60,6 +60,7 @@ BOOL mxIsSafeModeThisLaunch(void);
 + (void)reconcileLiveAccountsFromDisk;
 + (NSNumber *)getPeerIdFromNode:(id)node;
 + (NSNumber *)getChatPeerKeyFromController:(id)controller;
++ (id)getChatAvatarNavigationNodeFromController:(id)controller;
 + (NSArray<NSDictionary *> *)allDeletedMessagesLog;
 + (NSArray<NSDictionary *> *)deletedMessagesLogForAccountId:(int64_t)accountId;
 + (NSArray<NSDictionary *> *)deletedMessagesLogForPeer:(int64_t)peer;

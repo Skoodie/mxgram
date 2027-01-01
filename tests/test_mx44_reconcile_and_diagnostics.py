@@ -390,7 +390,25 @@ class TestMx44All20(unittest.TestCase):
             "Reconciliation completed",
         ):
             self.assertIn(evt, tl)
-        self.assertIn("Local preview displayed", ui)
+        menu = (ROOT / "Sources/tgapi/UI/Mx.m").read_text(encoding="utf-8")
+        journal = menu.split("@implementation MxSearchableLogViewController", 1)[1].split("@end", 1)[0]
+        preview = journal.split("- (void)viewDidAppear:", 1)[1].split("- (void)dealloc", 1)[0]
+        self.assertIn("Local preview displayed", preview)
+        self.assertNotIn("Local preview displayed", ui)
+        self.assertIn("scoped_journal_visible", preview)
+        self.assertIn("self.tableView.indexPathsForVisibleRows", preview)
+        self.assertIn("self.journalPeer == 0", preview)
+        self.assertIn("self.sourceControl.selectedSegmentIndex != 0", preview)
+        self.assertIn('[entry[@"accountId"] longLongValue] != account', preview)
+        self.assertIn('[record[@"accountId"] longLongValue] != account', preview)
+        self.assertIn('[record[@"peer"] longLongValue] != self.journalPeer', preview)
+        self.assertIn("version != [TLParser accountStateVersion]", preview)
+        self.assertIn("!cell.window || cell.hidden", preview)
+        event = preview.split("MxDebugLogNSECorrelationEvent(", 1)[1].split(");", 1)[0]
+        self.assertNotIn("entry[", event)
+        self.assertNotIn("record[", event)
+        self.assertNotIn("UTF8String", event)
+        self.assertIn("snapshotAvailable, notificationPreviewAvailable, NO, NO, YES", event)
         self.assertNotIn("Local message rendered", ui)
         self.assertNotIn("Local message render failed", ui)
         self.assertNotIn("kMxChatInlineDeletedStripTag", ui)

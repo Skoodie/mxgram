@@ -6,6 +6,9 @@ static inline NSDictionary *GetAllTranslations(NSString *code) {
             @"MX_OVERLAYS_TITLE": @"Buttons outside menu",
             @"MX_OVERLAYS_VISIBILITY": @"Button visibility",
             @"MX_OVERLAYS_LAYOUT": @"Chat size and position",
+            @"MX_OVERLAYS_CAPTURE": @"Screenshots and screen recording",
+            @"MX_OVERLAYS_CAPTURE_BUTTONS": @"Hide Mx buttons in screenshots",
+            @"MX_OVERLAYS_CAPTURE_BUTTONS_HINT": @"Experimental. Buttons stay visible on your screen but are excluded from ordinary iPhone screenshots and screen recordings. Check the result on your device.",
             @"MX_OVERLAYS_HINT": @"Only buttons are hidden. Features keep working.",
             @"MX_OVERLAYS_HIDE_ALL": @"Hide all",
             @"MX_OVERLAYS_TRASH": @"Trash",
@@ -174,6 +177,12 @@ static inline NSDictionary *GetAllTranslations(NSString *code) {
             @"WELCOME_HOWTO_IME": @"Open Settings and long-press the \"%@\" row.\n\nIn iMe the \"%@\" row will not work — iMe opens its own menu on it.",
             @"WELCOME_HOWTO_TURRIT": @"Open Settings and long-press the \"About Turrit\" row.",
             @"WELCOME_JOIN_CHANNEL": @"Join Channel →",
+            @"MX82_JOURNAL_EMPTY_TITLE": @"No entries yet",
+            @"MX82_JOURNAL_EMPTY_CHAT_DELETED": @"No deleted messages have been saved for this chat yet.",
+            @"MX82_JOURNAL_EMPTY_CHAT_EDITED": @"No message edits have been saved for this chat yet.",
+            @"MX82_JOURNAL_CLEAR_CHAT": @"Clear this chat’s journal",
+            @"MX82_JOURNAL_CLEAR_CHAT_HINT": @"Delete the locally saved deleted messages and edit history for this chat from Mx?",
+            @"MX82_JOURNAL_CLEAR_CONFIRM": @"Clear",
         };
     }
     if ([code isEqualToString:@"ru"]) {
@@ -181,6 +190,9 @@ static inline NSDictionary *GetAllTranslations(NSString *code) {
             @"MX_OVERLAYS_TITLE": @"Кнопки вне меню",
             @"MX_OVERLAYS_VISIBILITY": @"Видимость кнопок",
             @"MX_OVERLAYS_LAYOUT": @"Размер и позиция в чате",
+            @"MX_OVERLAYS_CAPTURE": @"Скриншоты и запись экрана",
+            @"MX_OVERLAYS_CAPTURE_BUTTONS": @"Скрывать кнопки Mx на скриншотах",
+            @"MX_OVERLAYS_CAPTURE_BUTTONS_HINT": @"Экспериментально. Кнопки остаются видимыми на экране, но исключаются из обычных скриншотов iPhone и записи экрана. Проверьте результат на своём устройстве.",
             @"MX_OVERLAYS_HINT": @"Скрываются только кнопки. Функции продолжают работать.",
             @"MX_OVERLAYS_HIDE_ALL": @"Скрыть все",
             @"MX_OVERLAYS_TRASH": @"Корзина",
@@ -349,6 +361,12 @@ static inline NSDictionary *GetAllTranslations(NSString *code) {
             @"WELCOME_HOWTO_IME": @"Откройте Настройки и нажмите и удерживайте строку «%@».\n\nВ iMe строка «%@» не сработает — iMe открывает на ней собственное меню.",
             @"WELCOME_HOWTO_TURRIT": @"Откройте Настройки и нажмите и удерживайте строку «About Turrit».",
             @"WELCOME_JOIN_CHANNEL": @"Перейти в канал →",
+            @"MX82_JOURNAL_EMPTY_TITLE": @"Записей пока нет",
+            @"MX82_JOURNAL_EMPTY_CHAT_DELETED": @"В этом чате пока нет сохранённых удалённых сообщений.",
+            @"MX82_JOURNAL_EMPTY_CHAT_EDITED": @"В этом чате пока нет сохранённых правок сообщений.",
+            @"MX82_JOURNAL_CLEAR_CHAT": @"Очистить журнал этого чата",
+            @"MX82_JOURNAL_CLEAR_CHAT_HINT": @"Удалить из Mx локально сохранённые удалённые сообщения и историю правок этого чата?",
+            @"MX82_JOURNAL_CLEAR_CONFIRM": @"Очистить",
         };
     }
     return nil;

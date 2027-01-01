@@ -59,8 +59,12 @@ class MenuTests(unittest.TestCase):
         self.assertIn("BOOL keptDeleted = deleted && account == [TLParser confirmedActiveAccountId]", source)
         self.assertIn("BOOL canOpenPost = (!deleted || keptDeleted) && peer < -1000000000000LL;", source)
         self.assertIn("if (!visible && !canOpenPost) jump.attributes = UIMenuElementAttributesDisabled", source)
-        self.assertIn("MxHighlightJournalMessage(account, peer, messageId, YES)", hooks)
-        self.assertIn("sheet.accountId = [TLParser confirmedActiveAccountId]", hooks)
+        self.assertIn("MxHighlightJournalMessage(account, peer, messageId, YES)", source)
+        route = hooks.split("- (void)mxPresentDeletedSheet", 1)[1].split("- (void)didTapPill:", 1)[0]
+        self.assertIn("int64_t account = self.accountId", route)
+        self.assertIn("account != [TLParser confirmedActiveAccountId]", route)
+        self.assertIn("account <= 0", route)
+        self.assertIn("MxPresentJournalForChat(account, self.peerId, title)", route)
 
     def test_chat_filter_is_scoped_and_resets_on_account_change(self):
         self.assertIn('[item[@"peer"] longLongValue] != self.journalPeer', source)

@@ -198,7 +198,7 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
   [super viewDidLoad];
   self.view.backgroundColor = [MXSettingsStyle pageBackgroundColor];
 
-  self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+  self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
   self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
   self.tableView.dataSource = self;
   self.tableView.delegate = self;
@@ -206,6 +206,7 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
   self.tableView.estimatedRowHeight = 118.0;
   self.tableView.backgroundColor = [MXSettingsStyle pageBackgroundColor];
   self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+  self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
   [self.tableView registerClass:MXJournalCard.class forCellReuseIdentifier:@"mx.journal"];
   self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
   self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -289,6 +290,35 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
                                            selector:@selector(didChangeAccount:)
                                                name:@"MxAccountDidChange"
                                              object:nil];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  // This event describes a local deleted-message preview actually visible in
+  // the unified, chat-scoped journal. Creating/reloading a hidden table is not
+  // evidence that UIKit presented it, nor that native chat history rendered it.
+  int64_t account = self.scopedAccountId;
+  uint64_t version = [TLParser accountStateVersion];
+  if (!self.unifiedMode || self.journalPeer == 0 || self.sourceControl.selectedSegmentIndex != 0 ||
+      account <= 0 || account != [TLParser confirmedActiveAccountId] || !self.view.window) return;
+  [self.tableView layoutIfNeeded];
+  for (NSIndexPath *path in self.tableView.indexPathsForVisibleRows) {
+    NSDictionary *entry = [self journalEntryAtIndexPath:path];
+    NSDictionary *record = entry[@"journalRecord"];
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:path];
+    if (![record isKindOfClass:NSDictionary.class] || ![entry[@"journalKind"] isEqualToString:@"deleted"] ||
+        [entry[@"accountId"] longLongValue] != account || [record[@"accountId"] longLongValue] != account ||
+        [entry[@"peer"] longLongValue] != self.journalPeer || [record[@"peer"] longLongValue] != self.journalPeer ||
+        !cell.window || cell.hidden || !CGRectIntersectsRect(cell.frame, self.tableView.bounds)) continue;
+    if (account != [TLParser confirmedActiveAccountId] || version != [TLParser accountStateVersion]) return;
+    BOOL messageMatches = [entry[@"msgId"] intValue] > 0 && [entry[@"msgId"] intValue] == [record[@"id"] intValue];
+    BOOL snapshotAvailable = [entry[@"subtitle"] length] > 0 || [entry[@"photoPreview"] length] > 0 || [entry[@"mediaFile"] length] > 0;
+    BOOL notificationPreviewAvailable = [record[@"source"] isEqualToString:@"notification"];
+    MxDebugLogNSECorrelationEvent(MxLogLevelDebug, MxLogCatAntiDelete, "Local preview displayed", "scoped_journal_visible",
+                                  YES, YES, YES, YES, YES, messageMatches,
+                                  snapshotAvailable, notificationPreviewAvailable, NO, NO, YES);
+    break;
+  }
 }
 
 - (void)dealloc {
@@ -510,10 +540,20 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
       [items addObject:export];
     }
   }
-  if (src.count > 0 && ![self hasJournalPeerFilter] && (self.clearTabHandler || self.clearHandler)) {
+  BOOL hasPeerEntries = NO;
+  if ([self hasJournalPeerFilter]) {
+    for (NSDictionary *entry in src) {
+      if ([entry[@"peer"] longLongValue] == self.journalPeer) { hasPeerEntries = YES; break; }
+    }
+  }
+  BOOL canClear = [self hasJournalPeerFilter]
+      ? hasPeerEntries && [self canUseJournalMenuForAccount:self.scopedAccountId]
+      : src.count > 0 && (self.clearTabHandler || self.clearHandler);
+  if (canClear) {
     UIBarButtonItem *clear = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemTrash
         target:self action:@selector(mxClearTapped)];
-    clear.accessibilityLabel = MxTxt(@"Очистить журнал", @"Clear journal");
+    clear.accessibilityLabel = [self hasJournalPeerFilter] ? TGLoc(@"MX82_JOURNAL_CLEAR_CHAT")
+                                                        : MxTxt(@"Очистить журнал", @"Clear journal");
     clear.tintColor = UIColor.systemRedColor;
     [items addObject:clear];
   }
@@ -537,6 +577,26 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
 }
 
 - (void)mxClearTapped {
+  if ([self hasJournalPeerFilter]) {
+    int64_t account = self.scopedAccountId;
+    int64_t peer = self.journalPeer;
+    uint64_t version = [TLParser accountStateVersion];
+    if (![self canUseJournalMenuForAccount:account] || self.presentedViewController) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:TGLoc(@"MX82_JOURNAL_CLEAR_CHAT")
+        message:TGLoc(@"MX82_JOURNAL_CLEAR_CHAT_HINT") preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:TGLoc(@"MX82_JOURNAL_CLEAR_CONFIRM")
+        style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+      typeof(self) owner = weakSelf;
+      if (![owner canUseJournalMenuForAccount:account] || owner.journalPeer != peer ||
+          version != [TLParser accountStateVersion]) return;
+      [TLParser clearMessageJournalForPeer:peer accountId:account];
+    }]];
+    mxProtectMenuController(alert);
+    [self presentViewController:alert animated:YES completion:nil];
+    return;
+  }
   if (self.unifiedMode && self.clearTabHandler) {
     NSInteger tab = self.sourceControl ? self.sourceControl.selectedSegmentIndex : 0;
     int64_t expectedAcc = self.scopedAccountId;
@@ -669,15 +729,17 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
       if (self.scopedAccountId <= 0) {
         empty = MxTxt(@"Определяем аккаунт. Журнал появится после подтверждения.", @"Identifying this account. The log will appear once confirmed.");
       } else if (tab == 1) {
-        empty = MxTxt(@"Изменённых сообщений пока нет.", @"No edited messages yet.");
+        empty = [self hasJournalPeerFilter] ? TGLoc(@"MX82_JOURNAL_EMPTY_CHAT_EDITED")
+                                            : MxTxt(@"Изменённых сообщений пока нет.", @"No edited messages yet.");
       } else if (tab == 2) {
         empty = MxTxt(@"Изменений профилей пока нет.", @"No profile changes yet.");
       } else {
-        empty = MxTxt(@"Удалённых сообщений пока нет.", @"No deleted messages yet.");
+        empty = [self hasJournalPeerFilter] ? TGLoc(@"MX82_JOURNAL_EMPTY_CHAT_DELETED")
+                                            : MxTxt(@"Удалённых сообщений пока нет.", @"No deleted messages yet.");
       }
     }
     BOOL visibleFilter = self.typeControl && !self.typeControl.hidden && self.journalType != 0;
-    BOOL filtered = self.searchBar.text.length > 0 || visibleFilter || [self hasJournalPeerFilter];
+    BOOL filtered = self.searchBar.text.length > 0 || visibleFilter;
     if (filtered && (!self.unifiedMode || self.scopedAccountId > 0)) {
       empty = MxTxt(@"Ничего не найдено. Измените запрос или фильтр.", @"No results. Try another search or filter.");
       cell.resetFiltersButton.hidden = NO;
@@ -1578,6 +1640,7 @@ static uint64_t mxCheckAccountVersion;
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"sub": MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts."), @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
     @{@"title": MxTxt(@"Скрывать меню Mx на скриншотах", @"Hide Mx menu in screenshots"), @"sub": MxTxt(@"Экспериментальная защита меню при снимке и записи экрана.", @"Experimental menu protection for screenshots and screen recordings."), @"key": kProtectMxMenuCapture, @"icon": @"eye.slash.fill", @"color": UIColor.systemPurpleColor},
+    @{@"title": TGLoc(@"MX_OVERLAYS_CAPTURE_BUTTONS"), @"sub": TGLoc(@"MX_OVERLAYS_CAPTURE_BUTTONS_HINT"), @"key": kProtectMxButtonsCapture, @"icon": @"camera.badge.ellipsis", @"color": UIColor.systemPurpleColor},
     @{@"title": MxTxt(@"Скрывать элементы Mx во время записи", @"Hide Mx controls during recording"), @"sub": MxTxt(@"Для снимка без элементов Mx удерживайте щит в чате.", @"Hold the chat shield to take a snapshot without Mx controls."), @"key": kHideMxDuringCapture, @"icon": @"record.circle", @"color": UIColor.systemIndigoColor},
     @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
     @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
@@ -4212,13 +4275,17 @@ static uint64_t mxCheckAccountVersion;
 
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
-    if ([switchKey isEqualToString:kProtectMxMenuCapture]) {
-      // The menu controller can reject unsupported secure canvases.
+    if ([switchKey isEqualToString:kProtectMxButtonsCapture]) {
+      [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification
+          object:NSUserDefaults.standardUserDefaults];
+    }
+    if ([switchKey isEqualToString:kProtectMxMenuCapture] || [switchKey isEqualToString:kProtectMxButtonsCapture]) {
+      // Capture protection can reject unsupported secure canvases.
       __weak UISwitch *weakToggle = sender;
       dispatch_async(dispatch_get_main_queue(), ^{
         UISwitch *toggle = weakToggle;
-        if ([objc_getAssociatedObject(toggle, kMxSwitchKeyAssoc) isEqualToString:kProtectMxMenuCapture]) {
-          [toggle setOn:[NSUserDefaults.standardUserDefaults boolForKey:kProtectMxMenuCapture] animated:YES];
+        if ([objc_getAssociatedObject(toggle, kMxSwitchKeyAssoc) isEqualToString:switchKey]) {
+          [toggle setOn:[NSUserDefaults.standardUserDefaults boolForKey:switchKey] animated:YES];
         }
       });
     }
@@ -4230,7 +4297,9 @@ static uint64_t mxCheckAccountVersion;
       MxProtectionReloadCache();
     }
     mxSyncSettingsToSharedGroup();
-    if (![switchKey isEqualToString:kHideMxDuringCapture] && ![switchKey isEqualToString:kProtectMxMenuCapture]) {
+    if (![switchKey isEqualToString:kHideMxDuringCapture] &&
+        ![switchKey isEqualToString:kProtectMxMenuCapture] &&
+        ![switchKey isEqualToString:kProtectMxButtonsCapture]) {
       [self markPendingChanges];
     }
     MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Toggle changed", NULL, NULL, -1.0, sender.isOn ? 1 : 0, NULL);

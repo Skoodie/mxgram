@@ -40,13 +40,15 @@
     [self.tableView reloadData];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == 2) return 1;
     return section == 0 ? 5 : 4;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 2) return MxOverlayLoc(@"MX_OVERLAYS_CAPTURE");
     return MxOverlayLoc(section == 0 ? @"MX_OVERLAYS_VISIBILITY" : @"MX_OVERLAYS_LAYOUT");
 }
 
@@ -60,6 +62,20 @@
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     cell.titleLabel.textColor = UIColor.labelColor;
     cell.titleLabel.alpha = 1.0;
+    if (path.section == 2) {
+        cell.titleLabel.text = MxOverlayLoc(@"MX_OVERLAYS_CAPTURE_BUTTONS");
+        cell.subtitleLabel.text = MxOverlayLoc(@"MX_OVERLAYS_CAPTURE_BUTTONS_HINT");
+        cell.subtitleLabel.hidden = NO;
+        [cell configureIconSymbol:@"camera.badge.ellipsis" color:UIColor.systemPurpleColor
+            size:[MXSettingsStyle iconSizeRegular] cornerRadius:[MXSettingsStyle iconRadiusRegular]
+            symbolSize:[MXSettingsStyle iconSymbolRegular]];
+        [cell showToggleAccessory];
+        [cell.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
+        [cell.toggleSwitch setOn:[defaults boolForKey:kProtectMxButtonsCapture] animated:NO];
+        cell.toggleSwitch.enabled = YES;
+        [cell.toggleSwitch addTarget:self action:@selector(mxCaptureChanged:) forControlEvents:UIControlEventValueChanged];
+        return cell;
+    }
     if (path.section == 0) {
         NSArray *titles = @[@"MX_OVERLAYS_HIDE_ALL", @"MX_OVERLAYS_TRASH", @"MX_OVERLAYS_SHIELD", @"MX_OVERLAYS_PROFILE_ID", @"MX_OVERLAYS_PROFILE_GHOST"];
         NSArray *symbols = @[@"eye.slash", @"trash", @"shield", @"number", @"eye"];
@@ -97,6 +113,14 @@
     BOOL selected = [defaults boolForKey:(size ? kChatButtonsCompact : kChatButtonsOnLeft)] == alternate;
     [cell showCheckmarkAccessory:selected];
     return cell;
+}
+
+- (void)mxCaptureChanged:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:kProtectMxButtonsCapture];
+    [self mxPublishChanges];
+    // Unsupported secure canvases can roll the preference back during refresh.
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf.tableView reloadData]; });
 }
 
 - (void)mxVisibilityChanged:(UISwitch *)sender {

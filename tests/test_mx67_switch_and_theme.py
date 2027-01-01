@@ -36,7 +36,21 @@ class TestMx67SwitchAndTheme(unittest.TestCase):
         self.assertIn("mxColorLuminance", impl)
         self.assertIn("overrideUserInterfaceStyle", impl)
         self.assertIn("preferredStatusBarStyle", impl)
-        self.assertEqual(hooks.count("mxApplyClientThemeToViewController("), 3)
+        # Follow each real presentation route. Trash now shares Mx.m's journal
+        # rather than creating a third navigation controller in UIHooks.
+        home = hooks.split("void showUI() {", 1)[1].split("\n}", 1)[0]
+        self.assertLess(home.index("mxApplyClientThemeToViewController(navVC, topVC)"),
+                        home.index("[topVC presentViewController:navVC"))
+        peer = hooks.split("@implementation MxPeerInfoButtonTarget", 1)[1].split("\n@end", 1)[0]
+        self.assertLess(peer.index("mxApplyClientThemeToViewController(navigation, presenter)"),
+                        peer.index("[presenter presentViewController:navigation"))
+        route = hooks.split("- (void)mxPresentDeletedSheet", 1)[1].split("- (void)didTapPill:", 1)[0]
+        self.assertIn("MxPresentJournalForChat(account, self.peerId, title)", route)
+        main = read("Sources/tgapi/UI/Mx.m")
+        journal = main.split("void MxPresentJournalForChat(", 1)[1]
+        self.assertLess(journal.index("mxApplyClientThemeToViewController(nav, presenter)"),
+                        journal.index("[presenter presentViewController:nav"))
+        self.assertIn("journal.journalPeer = peerId", journal)
 
 
 if __name__ == "__main__":

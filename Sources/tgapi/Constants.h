@@ -154,6 +154,7 @@
 #define kSafeModeOnce @"MxSafeModeOnce"
 #define kHideMxDuringCapture @"MxHideDuringCapture"
 #define kProtectMxMenuCapture @"MxProtectMenuCapture"
+#define kProtectMxButtonsCapture @"MxProtectButtonsCapture"
 #define kSavePhotoPreviews @"MxSavePhotoPreviews"
 #define kSaveProtectedMedia @"MxSaveProtectedMedia"
 

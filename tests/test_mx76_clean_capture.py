@@ -50,8 +50,10 @@ class CaptureChecks(unittest.TestCase):
     def test_overlay_states_survive_capture_and_new_views_are_registered(self):
         self.assertIn("weakToStrongObjectsMapTable", HOOKS)
         self.assertIn("hidden || mxTakingChatSnapshot || mxRecordingHidesOverlays(view)", HOOKS)
-        for view in ("shield", "pill", "card", "badge", "statusIcon", "infoBtn", "button", "banner"):
+        for view in ("shield", "pill", "badge", "statusIcon", "infoBtn", "button", "banner"):
             self.assertIn(f"mxSetOverlayHidden({view}, NO)", HOOKS)
+        self.assertNotIn("mxSetOverlayHidden(card, NO)", HOOKS)
+        self.assertNotIn("kMxChatDeletedCardTag", HOOKS)
         self.assertIn("mxSetOverlayHidden(badge, YES)", HOOKS)
         self.assertIn("mxApplyOverlayVisibility(view, [[mxCaptureOverlays objectForKey:view] boolValue])", HOOKS)
         self.assertNotIn("view.hidden = NO", HOOKS.split("static void mxRefreshCaptureVisibility", 1)[1].split("static void mxRefreshUIPrefs", 1)[0])
