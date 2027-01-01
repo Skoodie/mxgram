@@ -1,8 +1,8 @@
 # MX-81: verified Swift ABI evidence and fail-closed boundary
 
 Scope: supplied Swiftgram 13.5.1 (374) IPA and upstream `25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f`.
-Reviewed: exact exports/bindings, selected arm64 instructions and corresponding source paths.
-Not reviewed: runtime execution, compiled replacement thunk, complete object/collection/String layout and ownership graph, Transaction-to-account binding.
+Reviewed: initial exports/bindings and callsites; follow-up owner path, exported text/path getters, String bridge and synthetic Clang arm64 lowering.
+Not validated: live interception, integrated Apple Clang/ARC replacement, complete Array/ownership handling and runtime Transaction-to-account binding. Follow-up source pairing and compiler evidence appear below.
 Completeness: partial; sufficient to reject installing an unverified hook, not evidence of intrinsic impossibility.
 Inventory complete: yes for this evidence slice.
 
@@ -18,7 +18,7 @@ IPA Info.plist confirms:
 - Extension: `app.swiftgram.ios.NotificationService`, `13.5.1`, `374`, executable `NotificationServiceExtensionv1`.
 - Extension path: `Payload/Swiftgram.app/PlugIns/NotificationServiceExtensionv1.appex`.
 
-Tools: Python `zipfile`, `plistlib`, installed LIEF, local scratch Capstone 5.0.9. No Swift compiler/iOS SDK, Theos native build or iPhone runtime validation was available in this investigation.
+Initial tools: Python `zipfile`, `plistlib`, LIEF and scratch Capstone 5.0.9. The follow-up also cross-compiles a synthetic fixture using Zig 0.14.1 / Clang 19.1.7. No Apple SDK, Swift compiler, native Theos build or iPhone runtime validation is available.
 
 | Image relative to Payload/Swiftgram.app | arm64 LC_UUID | SHA-256 |
 | --- | --- | --- |
@@ -148,14 +148,116 @@ No hidden generic metadata or witness argument was observed at these selected no
 
 ## Why production interception remains disabled
 
-1. A compiled Swift-compatible replacement/trampoline has not been built or exercised against the pinned image. An ordinary C function pointer declaration is insufficient for Transaction.getMessage because its self arrives in `x20`, and a Swift thick closure is not an Objective-C block.
-2. Complete, usable Swift Array/Message/Swift String ownership and layout compatibility from this tweak's separate module/toolchain has not been verified. Message.text is a Swift String ([Message.swift:705](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/Postbox/Sources/Message.swift#L705)), not an exposed Objective-C NSString selector. No raw pointer casts or guessed field offsets should be installed.
-3. Delete receives no AccountRecordId or userId. [NotificationService.swift:962](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/Telegram/NotificationService/Sources/NotificationService.swift#L962) resolves a record by matching the push notification key, then passes that record to standaloneStateManager at line 1012. The delete closure captures mediaBox and ids, not that record. A trustworthy Transaction/MediaBox -> record binding has not been established. Existing record->user mapping cannot create the missing binding.
+1. An integrated Swift-compatible replacement/trampoline has not been built or exercised against the pinned image. The follow-up synthetic compiler fixture proves the scalar calling-convention form only. An ordinary C function pointer declaration is insufficient for Transaction.getMessage because its self arrives in `x20`, and a Swift thick closure is not an Objective-C block.
+2. Bounded Swift Array enumeration and native ownership transfers remain unvalidated. The follow-up below narrows the earlier Message/String-layout concern: exported getters plus the standard String bridge avoid raw Message field access and String content decoding. No guessed offsets should be installed.
+3. Delete receives no AccountRecordId or userId. [NotificationService.swift:962](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/Telegram/NotificationService/Sources/NotificationService.swift#L962) resolves a record by matching the push notification key, then passes that record to standaloneStateManager at line 1012. The delete closure captures mediaBox and ids, not that record. The follow-up establishes the selected NSE source pairing and exact directory-to-record conversion, but no runtime-validated generic Transaction/MediaBox -> record bridge. Existing record->user mapping cannot create that missing runtime proof.
 4. No real iPhone tests established runtime hit coverage, expiry interaction, sync/pts behavior or safe database retention.
 
 Therefore the defensible implementation is a bounded, image-scoped, presence-only diagnostic probe that always reports disabled. It must never invoke or cast the function addresses, read Postbox, install hooks, infer an owner, write deletion events or ACK imports. A no-op probe does not fulfill pre-deletion journaling, and that limitation must be explicit.
 
 This is a verification gap and a reason to stop short of a hook; it is not a claim that safe interception is impossible. A source-level change at NotificationService.swift:2557 has exact record context available in its lexical scope and could take a snapshot through a typed Transaction before deletion, but requires a separately built and validated upstream integration.
+
+## Follow-up from c1bac58: account path and synchronous ABI
+
+This continuation reuses the original delete/read symbol evidence above. No new branch or production interception was added. The results distinguish the selected NSE source path, compiler lowering, and a live injected bridge.
+
+| Question | Result |
+| --- | --- |
+| Which account owns the inspected NSE deletion transaction? | The source uses the same selected record's `stateManager.postbox` for Transaction and MediaBox; actual binary path construction agrees |
+| How does its media directory encode the record? | Exact unsigned decimal `UInt64(bitPattern: recordId)`; reverse with `Int64(bitPattern:)` before signed mapping lookup |
+| Can Message text/path be read without guessed fields or String decoding? | Exported getters and the existing Swift String-to-NSString bridge provide that narrower interface |
+| Can the observed registers be expressed without assembly/new Swift closures? | Yes, synthetic Clang `swiftcall`/`swift_context` cross-compilation proves this machine-call form |
+| Is a fully safe injected Transaction/account/ARC/trampoline integration established? | **No.** Missing checks below keep production `abi_owner_unverified`; no new deletion/text is captured |
+
+### Exact selected-record and directory chain
+
+All upstream links below use `25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f`:
+
+1. [NotificationService.swift:70](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/Telegram/NotificationService/Sources/NotificationService.swift#L70) appends `/telegram-data` to the actual App Group container. At lines 973-981 the notification-key match selects a record; lines 1009-1015 pass its exact ID to `standaloneStateManager`. The displayed/last account is not the owner input.
+2. [Account.swift:1864](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/TelegramCore/Sources/Account/Account.swift#L1864) forms `rootPath/accountRecordIdPathName(id)` and opens its `/postbox` with `useCopy: false`. [Account.swift:301](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/TelegramCore/Sources/Account/Account.swift#L301) spells the component as `account-\(UInt64(bitPattern: id.int64))`. AccountRecordId itself stores signed Int64.
+3. [Postbox.swift:5620](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/Postbox/Sources/Postbox.swift#L5620) creates `MediaBox(basePath: basePath + "/media")`. [MediaBox.swift:143](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/Postbox/Sources/MediaBox.swift#L143) exposes `public let basePath: String`.
+4. At the inspected [NSE delete case:2555](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/Telegram/NotificationService/Sources/NotificationService.swift#L2555), both `mediaBox` and the transaction come from the **same** `stateManager.postbox`.
+
+Thus the selected source relation is:
+
+```text
+actual App Group container
+  /telegram-data/account-<UInt64 decimal>/postbox/media
+                              |
+                 Int64(bitPattern: unsigned)
+                              |
+        MxAccountMappingTable[decimal signed record]
+```
+
+Actual TelegramCore instructions corroborate the path, beyond the source declaration: formatter at image VA `0x5578c` stores input bits unchanged and uses UInt64 metadata/witness imports through GOT `0xfbc9f8`/`0xfbca10`; `0x557cc` calls UInt64 description. `standaloneStateManager` saves its record `x2` in `x23`, calls this formatter at `0x63364`, appends `/postbox`, and calls `openPostbox` via helper `0x758f4`. These addresses are offline evidence, never hook offsets.
+
+`TLParser.swift` already persists signed record keys. `SideloadAppGroupFix.xm::mxSyncSettingsToSharedGroup` copies/removes the table in the shared suite; `MxProtectionPolicy.m::MxProtectionResolveMappedUserId` uses the signed record lookup. Mapping may be missing or stale in NSE: absence, inconsistency or unconfirmed ownership must skip capture. Merely sharing a container does not make a mapping complete.
+
+The tests use a stricter **candidate lexical model**, not a runtime owner resolver: require the actual root and exact four-component suffix, ASCII canonical unsigned decimal in 1...UInt64.max, no sign/leading zero/extra ancestor/dot/traversal, then signed bit-pattern conversion and an exact positive integer mapping. Unsupported path aliases fail closed. It performs no directory scanning. A future native implementation must safely obtain the path, validate canonical container identity and Transaction pairing; string parsing alone establishes neither.
+
+**Scope limit:** `_internal_deleteMessages` accepts Transaction and MediaBox independently. The selected NSE case proves their source pairing for that case, not for every caller reached by a process-wide function replacement. A safe implementation must restrict itself to a validated callsite/context or independently verify the Transaction account. No caller-address filter or pointer-to-owner registry was installed here.
+
+Transaction's `postbox` is private **weak** storage ([Postbox.swift:24](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/Postbox/Sources/Postbox.swift#L24)). Actual `Transaction.getState` calls helper `0x1d0690`, which passes `self + 0x18` to `_swift_weakLoadStrong`; direct raw/Objective-C ivar reads are not valid substitutes. A typed upstream implementation could inspect `transaction.getState() as? AuthorizedAccountState`, but the injected tweak has no validated optional-existential/dynamic-cast bridge for that identity check. Retaining Transaction cannot strengthen the weak Postbox reference or extend its valid transaction: [Postbox.swift:4155](https://github.com/Swiftgram/Telegram-iOS/blob/25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f/submodules/Postbox/Sources/Postbox.swift#L4155) runs the closure, marks Transaction disposed, then commits.
+
+### New getter and String bridge evidence
+
+| Interface (Mach-O symbol) | Owning image / VA | Observed contract |
+| --- | --- | --- |
+| `_$s7Postbox7MessageC4textSSvg` | PostboxFramework / `0xd5c64` | `x20` Message self; owned two-word String in `x0/x1` |
+| `_$s7Postbox8MediaBoxC8basePathSSvg` | PostboxFramework / `0x7c3e0` | `x20` MediaBox self; owned two-word String in `x0/x1` |
+| `_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF` | NSE import from libswiftFoundation; stub `0x100047348` | String register words `x0/x1` to NSString reference `x0` |
+
+The text getter loads its own field internally and calls a helper that retains the second String word with `swift_bridgeObjectRetain`. Helpers return the words in `x0/x1` and restore caller `x20`. The path getter follows the same pattern. The tweak need not dereference the observed fields (`+0xf8`, `+0x10`) or understand small/native/foreign String content representation.
+
+An existing NSE caller at `0x100018778..0x100018790` calls a String getter, preserves `x1`, bridges the words, releases that Swift String word via `swift_bridgeObjectRelease`, then returns the Foundation object. This is evidence consistent with owned NSString return; the actual ObjC ARC transfer remains untested. The native Message result from getMessage requires Swift release, not objc_release. Conversely, bridged NSString requires the validated Foundation ownership transfer. `void *` declarations provide no automatic ownership.
+
+### Reproducible compiler-only proof
+
+`tests/fixtures/mx81_swiftcall_probe.c` is a freestanding synthetic fixture, excluded from the Theos source glob. It contains no target symbol lookup, hook installation, Foundation code or executable entrypoint. Its pointer callbacks are **not linked or run**. It tests these forms:
+
+```c
+typedef void * __attribute__((swiftcall)) (*ReadMessage)(
+    U32 peerNamespace, U64 peerId, U64 packedMessageNamespaceAndId,
+    void *transaction __attribute__((swift_context)));
+typedef StringWords __attribute__((swiftcall)) (*GetString)(
+    void *instance __attribute__((swift_context)));
+```
+
+Official Zig 0.14.1's bundled Clang 19.1.7 cross-compiled the fixture with:
+
+```text
+zig cc -target aarch64-ios.14.0 -ffreestanding -fno-stack-protector
+    -O2 -g0 -Wall -Wextra -Werror -S <fixture> -o <temporary assembly>
+zig cc <same flags> -S -emit-llvm <fixture> -o <temporary LLVM IR>
+```
+
+The actual output has `.build_version ios, 14, 0`, `swiftcc` and `swiftself`. It moves self to `x20`, passes the observed MessageId scalar envelope in `w0/x1/x2`, preserves caller `x20`, returns the 16-byte String envelope in `x0/x1` without `sret/x8`, and preserves all six delete arguments across an ordinary observer call before forwarding them. This verifies an expressible machine-call form, without assembly or C MessageId layout assumptions. The untouched callback function/context words can be forwarded; there is no need to construct, retain or invoke a new Swift thick closure.
+
+Compiler archive: [official download](https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip), SHA-256 `554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c`, checked against the official download index. Compiler/caches stay outside the repository and no PATH/SDK installation was performed. An earlier scratch lowering used Zig's default iOS 12; the committed test uses explicit `aarch64-ios.14.0` and checks the emitted deployment version. This is **not** an Apple Clang, ObjC ARC, Swift linker or Theos build.
+
+### What the synchronous design can avoid, and what is still missing
+
+Read-only capture can in principle borrow Transaction only for the current call, fetch bounded messages synchronously, use getters plus the platform String bridge, release temporary Swift results, and let only Foundation copies/primitive identities escape. The original deletion receives all six original arguments unchanged once. Retaining Transaction or constructing a thick closure is unnecessary for this design.
+
+The following remain explicit enable blockers:
+
+- Exact runtime Transaction/account identity for **all covered calls**, or a verified restriction to the proven NSE case; parsing an arbitrary MediaBox argument does not prove it belongs to Transaction.
+- Real bounded `[MessageId]` enumeration. The original binary has count/24-byte-stride evidence, but no validated Swift Array reader/module bridge is implemented. Getter availability does not close this boundary.
+- Actual Apple Clang/ARC integration and runtime nil/non-nil Message, empty/small/long/non-ASCII String ownership checks. Compiler lowering alone does not validate retains, releases, Foundation transfers or lifetime.
+- A validated function interception/trampoline engine. The current Logos `internal` backend lacks `%hookf`; the synthetic fixture installs no trampoline and tests no instruction relocation.
+- An atomic **preview plus marker** producer with durable-success reporting, bounded NSE latency/memory, failure/expiry behavior and MX-10 replay. The old void writer/independent timeout cannot promise a new pre-delete capture succeeded. Blocking disk coordination inside the Postbox transaction would need its own bounded failure design.
+
+Consequently the production code is unchanged from `c1bac58`, always disabled, with no new queue producer or deletion/text capture. No setting advertises an available interception: there is no enabled state to roll back. A future enabled implementation must add the requested default-off kill switch before integration. No Postbox deletion is canceled, delayed by a new hook or filtered.
+
+### Follow-up validation
+
+`tests/test_mx81_nse_boundary.py` adds 11 checks: signed/unsigned conversion boundaries, exact-root/path rejection, missing-owner behavior, App Group mapping sync, disabled production boundary, new artifact observations and synthetic compiler lowering. The lexical owner resolver exists **only in the test model**. It must not be cited as an implemented production identity bridge.
+
+`tests/fixtures/mx81_nse_boundary.json` holds 11 short instruction slices across the previously identified three images. With `MX81_IPA_PATH` set, the test reads the supplied ZIP, rejects encrypted images, checks its thin arm64 layout, image hashes/UUIDs and those new bytes. It neither executes the IPA nor repeats delete/read symbol discovery; hashes/bytes are offline observations, not runtime authorization.
+
+The optional compiler test uses `MX81_ZIG_EXE`, writes assembly/IR and both compiler caches only in a temporary directory, and removes them on completion. Neither optional check downloads anything. When inputs are absent these two tests are explicitly skipped.
+
+Validation results and device requirements are recorded in the validation section below.
 
 ## Implementation in feat/mx81-nse-hook
 
@@ -191,9 +293,11 @@ Postbox retention is intentionally absent. No deletion argument/vector is filter
 
 ## Validation and physical iPhone checks
 
-`python -B -m unittest discover -s tests -p "test_*.py"`: 399 tests, OK (1 skipped because Swift is unavailable), including 13 new MX-81 source-contract/host-model tests. `git diff --check`: clean. The unchanged base also ran successfully: 386 tests, 1 skipped. The pre-existing Python invalid-escape SyntaxWarning in `test_mx79_audit.py` is unchanged.
+At `c1bac58`: `python -B -m unittest discover -s tests -p "test_*.py"` ran 399 tests, OK (1 skipped because Swift is unavailable), including 13 initial MX-81 source-contract/host-model tests. `git diff --check`: clean. The unchanged base also ran successfully: 386 tests, 1 skipped. The pre-existing Python invalid-escape SyntaxWarning in `test_mx79_audit.py` is unchanged.
 
 The new tests cover process/version/symbol failure guards, disabled-only behavior, the delete-feature OR gate, signed owner mapping, separate preview/marker rows, MX-10 checkpoint-before-ACK/replay, diagnostic privacy, and the existing once-only/deadline/expiry contract. They do not execute the iOS probe, compile Logos or prove native ABI/runtime behavior. No Xcode/iOS SDK/Theos toolchain is available on this Windows host; native compilation remains required before device use. No release or deployment was performed.
+
+Follow-up suite: **410 tests, OK**. Default environment skips 3 (Swift, supplied IPA, optional compiler); with `MX81_IPA_PATH` and `MX81_ZIG_EXE` supplied locally, only the pre-existing Swift test is skipped. The supplied-IPA byte checks and iOS 14 compiler/IR/assembly checks ran successfully. `git diff --check` is clean. No Apple native build or runtime capture was performed.
 
 On a physical iPhone, after a native build of this branch:
 
@@ -201,7 +305,8 @@ On a physical iPhone, after a native build of this branch:
 2. Check an unsupported version/build and disabled feature combinations: no new symbol lookup after the applicable guard; no Swift interception on any configuration. Main-app execution never installs a new hook. AntiAutoDelete-only must pass the feature gate; AntiEdit-only must not.
 3. Exercise normal delivery and `serviceExtensionTimeWillExpire`, including duplicate/late content callbacks, device locked before/after first unlock, and slow/full storage. Delivery should retain the existing exactly-once behavior. This branch adds no stronger guarantee for blocked disk I/O.
 4. With two accounts and colliding peer/message IDs, verify existing scoped cache/import behavior and unknown/unmapped ownership. Check checkpoint failure/restart replay and concurrent NSE additions. Inspect exported diagnostics for absence of content and real IDs.
-5. A closed-app deletion is still allowed to remove its Postbox message; this branch must not be presented as working pre-delete retention or guaranteed journaling. A future enabled implementation requires a separately reviewed typed ABI bridge, exact Transaction-to-record binding and runtime tests before any capture; database retention additionally requires a proved pts/sync contract.
+5. Before enabling a future capture, validate exact selected-callsite/Transaction identity, unknown/mismatched owners, signed records, bounded array batches, nil messages, and empty/small/long/non-ASCII text with synthetic fixtures. Verify ownership cleanup and original argument forwarding under the actual Apple build; no real IDs, paths or text belong in diagnostics. The disabled branch by itself cannot run these capture checks.
+6. A closed-app deletion is still allowed to remove its Postbox message; this branch must not be presented as working pre-delete retention or guaranteed journaling. A future enabled implementation requires a separately reviewed typed ABI bridge, exact Transaction-to-record binding and runtime tests before any capture; database retention additionally requires a proved pts/sync contract.
 
 ## Reference Files
 

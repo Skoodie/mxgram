@@ -1,0 +1,82 @@
+{
+  "scope": "Offline observations of newly inspected owner/text accessors; not a runtime guard, callable ABI or device proof.",
+  "upstream": "25c6e3b6c59b5cbb08cbcfbc848c3bdc62e0008f",
+  "images": [
+    {
+      "ipa_path": "Payload/Swiftgram.app/Frameworks/PostboxFramework.framework/PostboxFramework",
+      "sha256": "e2c6676be4bf77305835312b0d035081eef377c38fa195162114a0eb55014905",
+      "uuid": "59a2fa8ca84f3df0b6f6a574ba9b67a0",
+      "slices": [
+        {
+          "label": "message_text_getter",
+          "va": "0xd5c64",
+          "expected_hex": "f44fbea9fd7b01a9fd43009193d24fa92412009400130094fd7b41a962120014"
+        },
+        {
+          "label": "message_text_retain_helper",
+          "va": "0xda504",
+          "expected_hex": "e00314aab2270a14"
+        },
+        {
+          "label": "message_text_return_helper",
+          "va": "0xda878",
+          "expected_hex": "e00313aae10314aac0035fd6"
+        },
+        {
+          "label": "mediabox_basePath_getter",
+          "va": "0x7c3e0",
+          "expected_hex": "f44fbea9fd7b01a9fd430091935241a9c07700946d770094fd7b41a907770014"
+        },
+        {
+          "label": "mediabox_basePath_retain_helper",
+          "va": "0x9a2f0",
+          "expected_hex": "e00314aa37280b14"
+        },
+        {
+          "label": "mediabox_basePath_return_helper",
+          "va": "0x9a1a8",
+          "expected_hex": "e00313aae10314aac0035fd6"
+        }
+      ]
+    },
+    {
+      "ipa_path": "Payload/Swiftgram.app/PlugIns/NotificationServiceExtensionv1.appex/NotificationServiceExtensionv1",
+      "sha256": "f01d848eb827a4b059c7e3f735a12b178b7105fe540e0f7559e81918648cd0f0",
+      "uuid": "b764c7fe9e49376f9eb8f2ae364adbee",
+      "slices": [
+        {
+          "label": "getter_to_nsstring_existing_caller",
+          "va": "0x10001876c",
+          "expected_hex": "f44fbea9fd7b01a9fd430091fdba0094f30301aaf2ba0094f40300aae00313aae4bc0094e00314aafd7b41a9f44fc2a8c0035fd6"
+        },
+        {
+          "label": "nsstring_bridge_import_stub",
+          "va": "0x100047348",
+          "expected_hex": "500000f010b246f900021fd6"
+        }
+      ]
+    },
+    {
+      "ipa_path": "Payload/Swiftgram.app/Frameworks/TelegramCoreFramework.framework/TelegramCoreFramework",
+      "sha256": "070f09596133b826fa7901f25d6e92256d784c86b93af363baad9e7d661af4ff",
+      "uuid": "042abc7fd18b364293b3708615e619a9",
+      "slices": [
+        {
+          "label": "accountRecordIdPathName",
+          "va": "0x5578c",
+          "expected_hex": "ff0301d1f44f02a9fd7b03a9fdc30091286c8cd268ecadf2a8cecdf288aee5f20900fdd2e82701a9e00700f9207b00f000fc44f9217b00f0210845f9f4230091f1c42f94f30301aaf44300916cc22f94e17d0094e00741a9fd7b43a9f44f42a9ff030191c0035fd6"
+        },
+        {
+          "label": "standalone_path_calls",
+          "va": "0x6334c",
+          "expected_hex": "e41701a9e00305aa9f912f94f443009170490094e00317aa0ac9ff97f60301aaf4430091868b2f94e00316aa90912f94e86741a9e8a300a9f90f00f9e00319aa91912f94e1490094f44300910100fdd27b8b2f94f65341a9"
+        },
+        {
+          "label": "postbox_suffix",
+          "va": "0x75b14",
+          "expected_hex": "e0058ed2e06daef2804eccf2e00deff2c0035fd6"
+        }
+      ]
+    }
+  ]
+}
