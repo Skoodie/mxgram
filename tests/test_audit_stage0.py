@@ -58,6 +58,12 @@ class TestAuditStage0Fixes(unittest.TestCase):
         self.assertIn("newMessageText.removeFirst(oldPrefix.count)", swift)
         self.assertIn("mediaChanged", swift)
 
+    def test_user_full_private_chat_noforwards_cleared(self):
+        swift = (ROOT / "TLParser.swift").read_text(encoding="utf-8")
+        self.assertIn("noforwards_my_enabled = flags2.23", swift)
+        self.assertIn("let mask: Int32 = (1 << 23) | (1 << 24)", swift)
+        self.assertIn("full.flags2 &= ~mask", swift)
+
 
 if __name__ == "__main__":
     unittest.main()

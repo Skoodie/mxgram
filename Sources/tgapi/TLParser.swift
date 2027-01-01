@@ -5712,6 +5712,29 @@ class TLParser: NSObject {
             default:
                 break
             }
+        } else if let uf = result as? Api.users.UserFull {
+            switch uf {
+            case let .userFull(outer):
+                var changedUser = false
+                let stripForwards = UserDefaults.standard.bool(forKey: "disableForwardRestriction") ||
+                                    UserDefaults.standard.bool(forKey: "MxAntiSelfDestruct") ||
+                                    UserDefaults.standard.bool(forKey: "MxAntiAutoDelete")
+                if stripForwards, case let .userFull(full) = outer.fullUser {
+                    // Layer 236 userFull#12c774ad: noforwards_my_enabled = flags2.23,
+                    // noforwards_peer_enabled = flags2.24 (private chat copy/save protection).
+                    let mask: Int32 = (1 << 23) | (1 << 24)
+                    if (full.flags2 & mask) != 0 {
+                        full.flags2 &= ~mask
+                        recordActivity("forward")
+                        changedUser = true
+                    }
+                }
+                let (newChats, changedChats) = stripNoForwardsFromChats(outer.chats)
+                if changedUser || changedChats {
+                    newResult = Api.users.UserFull.userFull(Api.users.UserFull.Cons_userFull(fullUser: outer.fullUser, chats: newChats, users: outer.users))
+                    modified = true
+                }
+            }
         } else if let chatFull = result as? Api.messages.ChatFull {
             switch chatFull {
             case let .chatFull(data):
