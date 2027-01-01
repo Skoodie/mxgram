@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.85",
-      "versionDate": "2027-01-01T15:23:00+01:00",
-      "versionDescription": "MxGram mx78 (test40, коммит aa8b750) — объединённая сборка: всё из mx77-test39 (13.5.1.84) + снятие защиты копирования в личных чатах (userFull flags2.23/24), чёткие аватары профилей из Postbox, скрыта кнопка «Детализация» в разделах, живой предпросмотр стиля баннера, фиксы Buffer/gzip/readEncryptedHistory/spec whitelist/расширений jpg/png/webp.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test40/Swiftgram-13.5.1-Mx-test40.ipa",
-      "size": 95459985,
+      "version": "13.5.1.86",
+      "versionDate": "2027-01-01T15:42:00+01:00",
+      "versionDescription": "MxGram mx78 (test41, коммит 463054b) — всё из test40 (13.5.1.85) + «Кнопки вне меню» (скрыть все кнопки или отдельно: корзина, щит, # ID и глаз Ghost в профиле) + «Выключить до перезапуска» (однократный безопасный запуск без хуков Mx).",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test41/Swiftgram-13.5.1-Mx-test41.ipa",
+      "size": 95463011,
       "versions": [
+        {
+          "version": "13.5.1.86",
+          "date": "2027-01-01T15:42:00+01:00",
+          "localizedDescription": "MxGram mx78 (test41, коммит 463054b) — всё из test40 (13.5.1.85) + «Кнопки вне меню» (скрыть все кнопки или отдельно: корзина, щит, # ID и глаз Ghost в профиле) + «Выключить до перезапуска» (однократный безопасный запуск без хуков Mx).",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx78-test41/Swiftgram-13.5.1-Mx-test41.ipa",
+          "size": 95463011
+        },
         {
           "version": "13.5.1.85",
           "date": "2027-01-01T15:23:00+01:00",
