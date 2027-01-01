@@ -4246,7 +4246,8 @@ static void mxUpdateChatDeletedPill(UIViewController *vc, BOOL refresh) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     @try { [self mxRemoveChatObservers]; } @catch (NSException *e) {}
-    UIView *v = self.isViewLoaded ? self.view : nil;
+    UIViewController *vc = (UIViewController *)self;
+    UIView *v = vc.isViewLoaded ? vc.view : nil;
     if (v) {
         UIView *shield = [v viewWithTag:kMxChatProtectionTag];
         UIView *pill = [v viewWithTag:kMxChatDeletedPillTag];
