@@ -12,12 +12,19 @@
       "localizedDescription": "Swiftgram 13.5.1 с Pro, рабочими уведомлениями и встроенным Mx (Ghost Mode, Анти-удаление, Баннер при удалении, Журнал сообщений, ID/регистрация).",
       "iconURL": "https://raw.githubusercontent.com/Swiftgram/Swiftgram/main/Telegram/Telegram-iOS/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60%403x.png",
       "tintColor": "#0A84FF",
-      "version": "13.5.1.89",
-      "versionDate": "2027-01-01T21:16:00+01:00",
-      "versionDescription": "MxGram mx80 (test44, коммит bbc9310) — 8 новых функций поверх test43 (13.5.1.88): удаление одной записи из журнала, экспорт чата в .txt/.json, подсветка изменённых слов «Было → Стало», группировка удалений в баннере (2,5с), тап по баннеру → журнал чата, тихий режим для чата, копирование из карточки # (иконки + «Скопировать всё»), размер и позиция щита/корзины.",
-      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx80-test44/Swiftgram-13.5.1-Mx-test44.ipa",
-      "size": 95510855,
+      "version": "13.5.1.90",
+      "versionDate": "2027-01-01T23:12:00+01:00",
+      "versionDescription": "MxGram mx82 (test45, коммит cac4ab1) — полировка UI поверх test44 (13.5.1.89): точная центровка щита по аватару, новый экран «Кнопки вне меню» (InsetGrouped), убрана белая вспышка и исправлен профиль автора в журнале, чёткие круглые аватарки (128 px) в Message Protection / Profile Tracking / Ghost Exceptions, заметный вход Ghost Exceptions, открыть чат/профиль в журнале профилей, единый фон меню.",
+      "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx82-test45/Swiftgram-13.5.1-Mx-test45.ipa",
+      "size": 95517587,
       "versions": [
+        {
+          "version": "13.5.1.90",
+          "date": "2027-01-01T23:12:00+01:00",
+          "localizedDescription": "MxGram mx82 (test45, коммит cac4ab1) — полировка UI поверх test44 (13.5.1.89): точная центровка щита по аватару, новый экран «Кнопки вне меню» (InsetGrouped), убрана белая вспышка и исправлен профиль автора в журнале, чёткие круглые аватарки (128 px) в Message Protection / Profile Tracking / Ghost Exceptions, заметный вход Ghost Exceptions, открыть чат/профиль в журнале профилей, единый фон меню.",
+          "downloadURL": "https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx82-test45/Swiftgram-13.5.1-Mx-test45.ipa",
+          "size": 95517587
+        },
         {
           "version": "13.5.1.89",
           "date": "2027-01-01T21:16:00+01:00",
