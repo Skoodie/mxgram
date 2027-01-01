@@ -66,7 +66,7 @@ class TestMx46(unittest.TestCase):
         self.assertIn("kShowDeletedPill: @YES", ui)
         self.assertIn("BOOL showPill = mxBoolDefaultTrue(kShowDeletedPill)", ui)
         self.assertIn("if (!enabled || !showPill)", ui)
-        self.assertIn("self.isMessagesExpanded ? 19", menu)
+        self.assertIn("self.isMessagesExpanded ? 20", menu)
         self.assertIn("case 12: return kShowDeletedPill;", menu)
         self.assertIn('@"key": kShowDeletedPill', menu)
         self.assertIn("duration * NSEC_PER_SEC", ui)

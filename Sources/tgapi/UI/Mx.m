@@ -1399,6 +1399,7 @@ static uint64_t mxCheckAccountVersion;
     @{@"title": TGLoc(@"HIDE_DISAPPEARING_LABEL_TITLE"), @"sub": TGLoc(@"HIDE_DISAPPEARING_LABEL_SUBTITLE"), @"key": kHideDisappearingLabel, @"icon": @"text.badge.xmark", @"color": [UIColor systemGrayColor]},
     @{@"title": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_TITLE"), @"sub": TGLoc(@"ENABLE_SAVING_PROTECTED_CONTENT_SUBTITLE"), @"key": kDisableForwardRestriction, @"icon": @"lock.open.fill", @"color": [UIColor systemOrangeColor]},
     @{@"title": MxTxt(@"Пересылка без автора", @"Forward Without Author"), @"sub": MxTxt(@"Убирать имя автора при пересылке сообщений и постов.", @"Hide original author when forwarding messages or posts."), @"key": kForwardDropAuthor, @"icon": @"arrowshape.turn.up.right.fill", @"color": [UIColor systemTealColor]},
+    @{@"title": MxTxt(@"Скрывать меню Mx на скриншотах", @"Hide Mx menu in screenshots"), @"sub": MxTxt(@"Экспериментальная защита меню при снимке и записи экрана.", @"Experimental menu protection for screenshots and screen recordings."), @"key": kProtectMxMenuCapture, @"icon": @"eye.slash.fill", @"color": UIColor.systemPurpleColor},
     @{@"title": MxTxt(@"Скрывать элементы Mx во время записи", @"Hide Mx controls during recording"), @"sub": MxTxt(@"Для снимка без элементов Mx удерживайте щит в чате.", @"Hold the chat shield to take a snapshot without Mx controls."), @"key": kHideMxDuringCapture, @"icon": @"record.circle", @"color": UIColor.systemIndigoColor},
     @{@"title": TGLoc(@"ANTI_SCREENSHOT_TITLE"), @"sub": TGLoc(@"ANTI_SCREENSHOT_SUBTITLE"), @"key": kDisableScreenshotNotification, @"icon": @"camera.fill", @"color": [UIColor systemTealColor]},
     @{@"title": MxTxt(@"Баннер при удалении", @"Delete Banner"), @"sub": MxTxt(@"Показывать имя и текст удалённого сообщения на 3 секунды.", @"Show the name and deleted text for 3 seconds."), @"key": kDeleteBanner, @"icon": @"bell.badge.fill", @"color": [UIColor systemRedColor]},
@@ -1895,7 +1896,7 @@ static uint64_t mxCheckAccountVersion;
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)[MxGhostExceptions all].count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 19 : 0);
+    return 1 + (self.isMessagesExpanded ? 20 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
@@ -2285,6 +2286,11 @@ static uint64_t mxCheckAccountVersion;
       cell.titleLabel.text = MxTxt(@"Сохранять защищённые медиа", @"Save protected media");
       cell.subtitleLabel.text = MxTxt(@"Фото, видео, голосовые и файлы из удаляемых сообщений — локально, до удаления. При выключении сохранённые файлы удаляются.",
                                        @"Photos, videos, voice notes & files from deleted messages saved locally before deletion. Turning this off deletes saved files.");
+    } else if (mIdx == 19) {
+      [cell configureIconSymbol:@"eye.slash.fill" color:UIColor.systemPurpleColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = MxTxt(@"Скрывать меню Mx на скриншотах", @"Hide Mx menu in screenshots");
+      cell.subtitleLabel.text = MxTxt(@"Экспериментально. Меню остаётся видимым на экране. Проверьте результат на снимке и записи экрана.",
+                                       @"Experimental. The menu stays visible on your screen. Check the result in a screenshot and a screen recording.");
     } else if (mIdx == 18) {
       [cell configureIconSymbol:@"record.circle" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Скрывать элементы Mx во время записи", @"Hide Mx controls during recording");
@@ -3893,6 +3899,16 @@ static uint64_t mxCheckAccountVersion;
 
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
                                             forKey:switchKey];
+    if ([switchKey isEqualToString:kProtectMxMenuCapture]) {
+      // The menu controller can reject unsupported secure canvases.
+      __weak UISwitch *weakToggle = sender;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        UISwitch *toggle = weakToggle;
+        if ([objc_getAssociatedObject(toggle, kMxSwitchKeyAssoc) isEqualToString:kProtectMxMenuCapture]) {
+          [toggle setOn:[NSUserDefaults.standardUserDefaults boolForKey:kProtectMxMenuCapture] animated:YES];
+        }
+      });
+    }
     if ([switchKey isEqualToString:kSavePhotoPreviews] && !sender.isOn) [TLParser clearPhotoPreviews];
     if ([switchKey isEqualToString:kSaveProtectedMedia] && !sender.isOn) [TLParser clearSavedMedia];
     if ([switchKey isEqualToString:kAntiRevoke] ||
@@ -3901,7 +3917,9 @@ static uint64_t mxCheckAccountVersion;
       MxProtectionReloadCache();
     }
     mxSyncSettingsToSharedGroup();
-    if (![switchKey isEqualToString:kHideMxDuringCapture]) [self markPendingChanges];
+    if (![switchKey isEqualToString:kHideMxDuringCapture] && ![switchKey isEqualToString:kProtectMxMenuCapture]) {
+      [self markPendingChanges];
+    }
     MX_LOG(MxLogLevelInfo, MxLogCatSettings, "Toggle changed", NULL, NULL, -1.0, sender.isOn ? 1 : 0, NULL);
 
     if (sender.isOn && [[Mx ghostSubFeatureKeys] containsObject:switchKey]) {
@@ -3975,6 +3993,7 @@ static uint64_t mxCheckAccountVersion;
     case 16: return kSavePhotoPreviews;
     case 17: return kSaveProtectedMedia;
     case 18: return kHideMxDuringCapture;
+    case 19: return kProtectMxMenuCapture;
     default: return nil;
     }
   case CONTENT:

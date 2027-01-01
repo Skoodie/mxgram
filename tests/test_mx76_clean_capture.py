@@ -9,6 +9,34 @@ MENU = (SRC / "UI/Mx.m").read_text(encoding="utf-8")
 
 
 class CaptureChecks(unittest.TestCase):
+    def test_menu_capture_is_opt_in_and_scoped_to_mx_navigation(self):
+        self.assertIn("kProtectMxMenuCapture: @NO", HOOKS)
+        self.assertIn("case 19: return kProtectMxMenuCapture;", MENU)
+        self.assertIn('@"key": kProtectMxMenuCapture', MENU)
+        self.assertIn("kProtectMxMenuCapture: @(MxSettingTypeBool)",
+                      (SRC / "MxSettingsHelpers.m").read_text(encoding="utf-8"))
+        nav = HOOKS.split("@implementation MxMenuNavigationController", 1)[1].split("@end", 1)[0]
+        self.assertIn("mxSetMenuCaptureProtection(self.view.layer, enabled)", nav)
+        self.assertNotIn("window.layer", nav)
+        self.assertIn("removeObserver:_captureSettingsObserver", nav)
+        self.assertIn("[[MxMenuNavigationController alloc] initWithRootViewController:ui]", HOOKS)
+        self.assertIn("setBool:self.menuProtectionApplied forKey:kProtectMxMenuCapture", nav)
+
+    def test_secure_canvas_is_restored_and_bypass_is_scoped(self):
+        network = (SRC / "Hooks.xm").read_text(encoding="utf-8")
+        helper = network.split("BOOL mxSetMenuCaptureProtection(", 1)[1].split("%group MainAppHooks", 1)[0]
+        self.assertIn("NSThread.isMainThread", helper)
+        self.assertIn("if (!canvas) return NO;", helper)
+        self.assertIn("field.secureTextEntry = !enabled;", helper)
+        self.assertIn("field.secureTextEntry = enabled;", helper)
+        cleanup = helper.split("@finally", 1)[1]
+        self.assertIn('[canvas setValue:original forKey:@"layer"]', cleanup)
+        self.assertIn("sMxApplyingMenuProtection = NO;", cleanup)
+        self.assertIn("static __thread BOOL sMxApplyingMenuProtection", network)
+        bypass = network.split("%hook UITextField", 1)[1].split("%hook NSNotificationCenter", 1)[0]
+        self.assertEqual(bypass.count("!sMxApplyingMenuProtection && atomic_load(&sMxDisableScreenshot)"), 2)
+        self.assertNotIn("atomic_store(&sMxDisableScreenshot", helper)
+
     def test_recording_is_opt_in_and_independent_of_screenshot_notifications(self):
         self.assertIn("kHideMxDuringCapture: @NO", HOOKS)
         self.assertIn("case 18: return kHideMxDuringCapture;", MENU)

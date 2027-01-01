@@ -207,6 +207,53 @@ static inline BOOL mxNeedsResponsePatching(void) {
 @property(nonatomic, readonly) NSString *filePath;
 @end
 
+// Keep the exception local to the synchronous secure canvas operation.
+// Other threads and unrelated calls still obey the user's screenshot setting.
+static __thread BOOL sMxApplyingMenuProtection = NO;
+
+BOOL mxSetMenuCaptureProtection(CALayer *layer, BOOL enabled) {
+  if (!layer || !NSThread.isMainThread || sMxApplyingMenuProtection) return NO;
+
+  // Swiftgram's UIKitRuntimeUtils uses the secure text canvas to mark a
+  // layer for capture exclusion. Use a separate field owned by Mx.
+  static UITextField *field;
+  static UIView *canvas;
+  if (!field) field = [[UITextField alloc] initWithFrame:CGRectZero];
+  if (!canvas) {
+    for (UIView *child in field.subviews) {
+      if ([NSStringFromClass(child.class) containsString:@"TextLayoutCanvasView"]) {
+        canvas = child;
+        break;
+      }
+    }
+  }
+  if (!canvas) return NO;
+
+  CALayer *original = canvas.layer;
+  BOOL applied = NO;
+  sMxApplyingMenuProtection = YES;
+  @try {
+    [canvas setValue:layer forKey:@"layer"];
+    if (canvas.layer == layer) {
+      field.secureTextEntry = !enabled;
+      field.secureTextEntry = enabled;
+      applied = YES;
+    }
+  } @catch (__unused NSException *exception) {
+    applied = NO;
+  } @finally {
+    @try {
+      [canvas setValue:original forKey:@"layer"];
+    } @catch (__unused NSException *exception) {
+      applied = NO;
+      canvas = nil;
+      field = nil;
+    }
+    sMxApplyingMenuProtection = NO;
+  }
+  return applied;
+}
+
 %group MainAppHooks
 
 %hook MTApiEnvironment
@@ -451,17 +498,10 @@ static id mxContextForService(id service) {
 
 %end
 
-        // ============================================================
-        // Screenshot Protection Bypass
-        // Telegram overlays a hidden UITextField with secureTextEntry=YES
-        // which causes iOS to black out the screen during screenshots.
-        // We hook setSecureTextEntry: and _setSecureContents: to prevent this.
-        // ============================================================
+%hook UITextField
 
-        %hook UITextField
-
-    - (void)setSecureTextEntry : (BOOL)enabled {
-  if (enabled && atomic_load(&sMxDisableScreenshot)) {
+- (void)setSecureTextEntry:(BOOL)enabled {
+  if (enabled && !sMxApplyingMenuProtection && atomic_load(&sMxDisableScreenshot)) {
     %orig(NO);
     return;
   }
@@ -474,7 +514,7 @@ static id mxContextForService(id service) {
 
 // iOS 16+ uses _setSecureContents: instead of UITextField trick
 - (void)_setSecureContents:(BOOL)secure {
-  if (atomic_load(&sMxDisableScreenshot)) {
+  if (!sMxApplyingMenuProtection && atomic_load(&sMxDisableScreenshot)) {
     %orig(NO);
     return;
   }

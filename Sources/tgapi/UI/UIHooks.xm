@@ -544,6 +544,43 @@ static void mxResolveLaunchAccount(void) {
     }
 }
 
+// Protect the navigation bar and all pages pushed onto the Mx menu.
+@interface MxMenuNavigationController : UINavigationController
+@property(nonatomic, strong) id captureSettingsObserver;
+@property(nonatomic, assign) BOOL menuProtectionApplied;
+@end
+
+@implementation MxMenuNavigationController
+
+- (void)refreshMenuCaptureProtection {
+    BOOL enabled = [NSUserDefaults.standardUserDefaults boolForKey:kProtectMxMenuCapture];
+    if (enabled == self.menuProtectionApplied || !self.isViewLoaded) return;
+    if (mxSetMenuCaptureProtection(self.view.layer, enabled)) {
+        self.menuProtectionApplied = enabled;
+    } else {
+        MX_LOG_DEBUG(MxLogCatUI, "Menu capture protection unavailable");
+        MxShowToast(atomic_load(&sMxIsRu) ? @"Защита меню недоступна на этой версии iOS"
+                                         : @"Menu protection is unavailable on this iOS version");
+        [NSUserDefaults.standardUserDefaults setBool:self.menuProtectionApplied forKey:kProtectMxMenuCapture];
+    }
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    __weak typeof(self) weakSelf = self;
+    self.captureSettingsObserver = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults
+                     queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+        [weakSelf refreshMenuCaptureProtection];
+    }];
+    [self refreshMenuCaptureProtection];
+}
+
+- (void)dealloc {
+    if (_captureSettingsObserver) [NSNotificationCenter.defaultCenter removeObserver:_captureSettingsObserver];
+}
+@end
+
 void showUI() {
 	// Attaching the gesture and the menu actually appearing are two different
 	// claims, and only the first one used to leave a trace.
@@ -551,7 +588,7 @@ void showUI() {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		mxResolveLaunchAccount();
 		Mx *ui = [Mx new];
-		UINavigationController *navVC = [[UINavigationController alloc] initWithRootViewController:ui];
+		MxMenuNavigationController *navVC = [[MxMenuNavigationController alloc] initWithRootViewController:ui];
 		UIViewController *topVC = mxTopViewController();
 		if (topVC) {
 			mxApplyClientThemeToViewController(navVC, topVC);
@@ -4346,6 +4383,7 @@ static void hook() {
         kDeleteBanner: @NO,
         kShowDeletedPill: @YES,
         kHideMxDuringCapture: @NO,
+        kProtectMxMenuCapture: @NO,
         kConfirmCalls: @YES,
         kHideMxBadge: @YES
     }];

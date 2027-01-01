@@ -58,7 +58,7 @@ class TestMx69IslandBanner(unittest.TestCase):
 
     def test_settings_rows_in_mx_m(self):
         mx = read("Sources/tgapi/UI/Mx.m")
-        self.assertIn("return 1 + (self.isMessagesExpanded ? 19 : 0);", mx)
+        self.assertIn("return 1 + (self.isMessagesExpanded ? 20 : 0);", mx)
         self.assertIn("MxDeleteBannerStyle", mx)
         self.assertIn("MxDeleteBannerDuration", mx)
         self.assertIn("Стиль баннера", mx)

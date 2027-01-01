@@ -145,6 +145,7 @@
 #define kBackgroundNotificationCache @"MxBackgroundNotificationCache"
 #define kShowDeletedPill @"MxShowDeletedPill"
 #define kHideMxDuringCapture @"MxHideDuringCapture"
+#define kProtectMxMenuCapture @"MxProtectMenuCapture"
 #define kSavePhotoPreviews @"MxSavePhotoPreviews"
 #define kSaveProtectedMedia @"MxSaveProtectedMedia"
 
