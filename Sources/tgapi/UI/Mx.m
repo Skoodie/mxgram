@@ -6,6 +6,7 @@
 #import "../MxProtectionPolicy.h"
 #import "MxMessageProtectionViewController.h"
 #import "MxOverlaySettingsViewController.h"
+#import "MxContentSheet.h"
 #import "MxProfileTrackingViewController.h"
 #import "MxDebugLogViewController.h"
 #import "MxDesignSystem.h"
@@ -22,6 +23,16 @@ static inline BOOL mxIsRussian(void) {
   return [[lang lowercaseString] hasPrefix:@"ru"];
 }
 #define MxTxt(ru, en) (mxIsRussian() ? (ru) : (en))
+
+static void mxStyleButtonCaptureToggle(MXSettingsRowCell *cell, NSString *key) {
+  BOOL enabled = ![key isEqualToString:kProtectMxButtonsCapture] ||
+      ![NSUserDefaults.standardUserDefaults boolForKey:kHideAllOverlays];
+  cell.toggleSwitch.enabled = enabled;
+  cell.toggleSwitch.onTintColor = enabled ? UIColor.systemGreenColor : UIColor.systemGrayColor;
+  cell.toggleSwitch.thumbTintColor = enabled ? nil : UIColor.systemGray3Color;
+  cell.toggleSwitch.alpha = enabled ? 1.0 : 0.55;
+  cell.titleLabel.alpha = cell.subtitleLabel.alpha = enabled ? 1.0 : 0.45;
+}
 
 // Declared up here rather than beside the data source because methods above it
 // reload sections by index too — didChangeFakeLocation used a literal 3, which
@@ -2306,7 +2317,7 @@ static uint64_t mxCheckAccountVersion;
       toggle.on = [key isEqualToString:FAKE_LOCATION_ENABLED_KEY]
           ? mxIsFakeLocationEffectivelyEnabled([NSUserDefaults standardUserDefaults])
           : [[NSUserDefaults standardUserDefaults] boolForKey:key];
-      toggle.enabled = YES;
+      mxStyleButtonCaptureToggle(cell, key);
       objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, key, OBJC_ASSOCIATION_COPY_NONATOMIC);
       [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     } else {
@@ -2603,7 +2614,7 @@ static uint64_t mxCheckAccountVersion;
 
     UISwitch *toggle = cell.toggleSwitch;NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-    toggle.enabled = YES;
+    mxStyleButtonCaptureToggle(cell, switchKey);
     objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
@@ -2693,7 +2704,7 @@ static uint64_t mxCheckAccountVersion;
 
     UISwitch *toggle = cell.toggleSwitch;NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-    toggle.enabled = YES;
+    mxStyleButtonCaptureToggle(cell, switchKey);
     objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
@@ -2752,7 +2763,7 @@ static uint64_t mxCheckAccountVersion;
 
     UISwitch *toggle = cell.toggleSwitch;NSString *switchKey = [self switchKeyForIndexPath:indexPath];
     toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:switchKey];
-    toggle.enabled = YES;
+    mxStyleButtonCaptureToggle(cell, switchKey);
     objc_setAssociatedObject(toggle, kMxSwitchKeyAssoc, switchKey, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     toggle.tag = 1000 + (indexPath.section * 1000) + indexPath.row;
@@ -2978,45 +2989,29 @@ static uint64_t mxCheckAccountVersion;
         [self presentViewController:nav animated:YES completion:nil];
       }
     } else if (indexPath.row == 15) {
-      UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxTxt(@"Стиль баннера", @"Banner Style")
-                                                                     message:nil
-                                                              preferredStyle:UIAlertControllerStyleActionSheet];
       __weak typeof(self) weakSelf = self;
-      [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Карточка", @"Card") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf previewBannerStyle:0];
-      }]];
-      [sheet addAction:[UIAlertAction actionWithTitle:MxTxt(@"Остров (внутри приложения)", @"Island (in-app)") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf previewBannerStyle:1];
-      }]];
-      [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
-      if (sheet.popoverPresentationController) {
-        sheet.popoverPresentationController.sourceView = self.tableView;
-        sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
-      }
-      mxProtectMenuController(sheet);
-      [self presentViewController:sheet animated:YES completion:nil];
+      MxPresentChoiceSheet(self, MxTxt(@"Стиль баннера", @"Banner Style"),
+          @[MxTxt(@"Карточка", @"Card"), MxTxt(@"Остров (внутри приложения)", @"Island (in-app)")],
+          [NSUserDefaults.standardUserDefaults integerForKey:@"MxDeleteBannerStyle"],
+          ^(NSInteger selected) { [weakSelf previewBannerStyle:selected]; }, self.tableView,
+          [self.tableView rectForRowAtIndexPath:indexPath]);
     } else if (indexPath.row == 16) {
-      UIAlertController *sheet = [UIAlertController alertControllerWithTitle:MxTxt(@"Длительность баннера", @"Banner Duration")
-                                                                     message:nil
-                                                              preferredStyle:UIAlertControllerStyleActionSheet];
       __weak typeof(self) weakSelf = self;
       NSArray<NSNumber *> *opts = @[@2, @3, @5, @7, @10, @0];
+      NSMutableArray<NSString *> *titles = [NSMutableArray array];
+      NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+      double duration = [defaults objectForKey:@"MxDeleteBannerDuration"] ? [defaults doubleForKey:@"MxDeleteBannerDuration"] : 3.0;
+      NSInteger selectedIndex = NSNotFound;
       for (NSNumber *opt in opts) {
-        NSString *title = (opt.doubleValue <= 0.0)
-            ? MxTxt(@"До смахивания", @"Until dismissed")
-            : [NSString stringWithFormat:MxTxt(@"%d сек", @"%d sec"), opt.intValue];
-        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-          [[NSUserDefaults standardUserDefaults] setDouble:opt.doubleValue forKey:@"MxDeleteBannerDuration"];
-          [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
-        }]];
+        [titles addObject:opt.doubleValue <= 0.0 ? MxTxt(@"До смахивания", @"Until dismissed")
+            : [NSString stringWithFormat:MxTxt(@"%d сек", @"%d sec"), opt.intValue]];
+        if (duration == opt.doubleValue) selectedIndex = titles.count - 1;
       }
-      [sheet addAction:[UIAlertAction actionWithTitle:TGLoc(@"CANCEL") style:UIAlertActionStyleCancel handler:nil]];
-      if (sheet.popoverPresentationController) {
-        sheet.popoverPresentationController.sourceView = self.tableView;
-        sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
-      }
-      mxProtectMenuController(sheet);
-      [self presentViewController:sheet animated:YES completion:nil];
+      MxPresentChoiceSheet(self, MxTxt(@"Длительность баннера", @"Banner Duration"), titles, selectedIndex,
+          ^(NSInteger selected) {
+            [defaults setDouble:opts[selected].doubleValue forKey:@"MxDeleteBannerDuration"];
+            [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:MESSAGES] withRowAnimation:UITableViewRowAnimationNone];
+          }, self.tableView, [self.tableView rectForRowAtIndexPath:indexPath]);
     }
     return;
   }
@@ -4227,6 +4222,11 @@ static uint64_t mxCheckAccountVersion;
   }
 
   if (switchKey) {
+    if ([switchKey isEqualToString:kProtectMxButtonsCapture] &&
+        [NSUserDefaults.standardUserDefaults boolForKey:kHideAllOverlays]) {
+      [sender setOn:[NSUserDefaults.standardUserDefaults boolForKey:switchKey] animated:NO];
+      return;
+    }
     if ([switchKey isEqualToString:FAKE_LOCATION_ENABLED_KEY] && sender.isOn) {
       NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
       if (!mxReadSavedFakeCoordinate(defaults, NULL, NULL)) {
@@ -4493,8 +4493,8 @@ static uint64_t mxCheckAccountVersion;
 
 - (void)showLanguageSelector {
   LanguageSelector *ui = [LanguageSelector new];
-  UINavigationController *navVC =
-      [[UINavigationController alloc] initWithRootViewController:ui];
+  MxContentSheetNavigationController *navVC =
+      [[MxContentSheetNavigationController alloc] initWithRootViewController:ui];
   mxApplyClientThemeToViewController(navVC, self);
   mxProtectMenuController(navVC);
   [self presentViewController:navVC animated:YES completion:nil];

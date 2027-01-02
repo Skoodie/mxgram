@@ -1,5 +1,6 @@
 #import "MxMessageProtectionViewController.h"
 #import "MxDesignSystem.h"
+#import "MxContentSheet.h"
 #import "Headers.h"
 #import "../Headers.h"
 #import "../MxProtectionPolicy.h"
@@ -287,8 +288,7 @@ static NSString *mxProtSummary(NSDictionary *rule) {
     detail.accountDisplayName = [TLParser cachedPeerInfoForId:@(peer) accountId:account][@"name"] ?: MxPTxt(@"Защита сообщений", @"Message protection");
     detail.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
         target:detail action:@selector(closeChatProtection)];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:detail];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    MxContentSheetNavigationController *nav = [[MxContentSheetNavigationController alloc] initWithRootViewController:detail];
     mxApplyClientThemeToViewController(nav, controller);
     mxProtectMenuController(nav);
     [controller presentViewController:nav animated:YES completion:nil];
@@ -377,6 +377,7 @@ static BOOL mxProtChatFlag(NSDictionary *rule, MxChatProtectionMode mode, BOOL e
 }
 
 - (void)refreshVisibleRowsInPlace {
+    MxInvalidateContentSheet(self);
     for (NSIndexPath *path in [self.tableView indexPathsForVisibleRows]) {
         MXSettingsRowCell *cell = [self.tableView cellForRowAtIndexPath:path];
         if (![cell isKindOfClass:[MXSettingsRowCell class]]) continue;

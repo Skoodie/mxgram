@@ -62,6 +62,10 @@
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     cell.titleLabel.textColor = UIColor.labelColor;
     cell.titleLabel.alpha = 1.0;
+    cell.subtitleLabel.alpha = 1.0;
+    cell.toggleSwitch.alpha = 1.0;
+    cell.toggleSwitch.onTintColor = UIColor.systemGreenColor;
+    cell.toggleSwitch.thumbTintColor = nil;
     if (path.section == 2) {
         cell.titleLabel.text = MxOverlayLoc(@"MX_OVERLAYS_CAPTURE_BUTTONS");
         cell.subtitleLabel.text = MxOverlayLoc(@"MX_OVERLAYS_CAPTURE_BUTTONS_HINT");
@@ -72,7 +76,8 @@
         [cell showToggleAccessory];
         [cell.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
         [cell.toggleSwitch setOn:[defaults boolForKey:kProtectMxButtonsCapture] animated:NO];
-        cell.toggleSwitch.enabled = YES;
+        cell.toggleSwitch.enabled = ![defaults boolForKey:kHideAllOverlays];
+        [self mxApplyEnabledAppearanceToCell:cell];
         [cell.toggleSwitch addTarget:self action:@selector(mxCaptureChanged:) forControlEvents:UIControlEventValueChanged];
         return cell;
     }
@@ -97,7 +102,7 @@
         cell.toggleSwitch.tag = path.row;
         [cell.toggleSwitch setOn:visible animated:NO];
         cell.toggleSwitch.enabled = path.row == 0 || ![defaults boolForKey:kHideAllOverlays];
-        cell.titleLabel.alpha = cell.toggleSwitch.enabled ? 1.0 : 0.45;
+        [self mxApplyEnabledAppearanceToCell:cell];
         [cell.toggleSwitch addTarget:self action:@selector(mxVisibilityChanged:) forControlEvents:UIControlEventValueChanged];
         return cell;
     }
@@ -115,7 +120,20 @@
     return cell;
 }
 
+- (void)mxApplyEnabledAppearanceToCell:(MXSettingsRowCell *)cell {
+    BOOL enabled = cell.toggleSwitch.enabled;
+    cell.titleLabel.alpha = enabled ? 1.0 : 0.45;
+    cell.subtitleLabel.alpha = enabled ? 1.0 : 0.45;
+    cell.toggleSwitch.alpha = enabled ? 1.0 : 0.55;
+    cell.toggleSwitch.onTintColor = enabled ? UIColor.systemGreenColor : UIColor.systemGrayColor;
+    cell.toggleSwitch.thumbTintColor = enabled ? nil : UIColor.systemGray3Color;
+}
+
 - (void)mxCaptureChanged:(UISwitch *)sender {
+    if ([NSUserDefaults.standardUserDefaults boolForKey:kHideAllOverlays]) {
+        [sender setOn:[NSUserDefaults.standardUserDefaults boolForKey:kProtectMxButtonsCapture] animated:NO];
+        return;
+    }
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:kProtectMxButtonsCapture];
     [self mxPublishChanges];
     // Unsupported secure canvases can roll the preference back during refresh.

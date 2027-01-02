@@ -79,11 +79,11 @@ class ButtonCaptureTests(unittest.TestCase):
         self.assertNotIn("setBool:YES forKey:kProtectMxButtonsCapture", refresh)
         self.assertIn("postNotificationName:NSUserDefaultsDidChangeNotification", refresh)
 
-    def test_ui_switch_is_live_and_available_when_other_buttons_are_hidden(self):
+    def test_ui_switch_is_live_and_preserved_when_all_buttons_are_hidden(self):
         capture_cell = region(SETTINGS, "if (path.section == 2) {", "if (path.section == 0) {")
-        self.assertIn("cell.toggleSwitch.enabled = YES", capture_cell)
+        self.assertIn("cell.toggleSwitch.enabled = ![defaults boolForKey:kHideAllOverlays]", capture_cell)
         self.assertIn("boolForKey:kProtectMxButtonsCapture", capture_cell)
-        self.assertNotIn("kHideAllOverlays", capture_cell)
+        self.assertIn("mxApplyEnabledAppearanceToCell:cell", capture_cell)
         handler = region(SETTINGS, "- (void)mxCaptureChanged:", "- (void)mxVisibilityChanged:")
         self.assertIn("setBool:sender.on forKey:kProtectMxButtonsCapture", handler)
         self.assertIn("[self mxPublishChanges]", handler)

@@ -862,6 +862,10 @@ void mxApplyClientThemeToViewController(UIViewController *target, UIViewControll
     [self.toggleSwitch removeTarget:nil action:NULL forControlEvents:UIControlEventValueChanged];
     [self.toggleSwitch setOn:NO animated:NO];
     self.toggleSwitch.enabled = YES;
+    self.toggleSwitch.alpha = 1.0;
+    self.toggleSwitch.onTintColor = UIColor.systemGreenColor;
+    self.toggleSwitch.thumbTintColor = nil;
+    self.titleLabel.alpha = self.subtitleLabel.alpha = 1.0;
     [self hideAllAccessories];
     [self setCurrentAccountIndicatorVisible:NO];
     self.accessoryType = UITableViewCellAccessoryNone;
