@@ -1,10 +1,13 @@
 import os
 import unittest
+from source_helpers import read_with_local_includes
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
 def read(rel):
+    if rel.endswith("UI/UIHooks.xm"):
+        return read_with_local_includes(os.path.join(ROOT, rel))
     with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as f:
         return f.read()
 

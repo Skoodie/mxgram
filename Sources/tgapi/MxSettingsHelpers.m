@@ -8,6 +8,7 @@ typedef NS_ENUM(NSInteger, MxSettingValueType) {
     MxSettingTypeBool = 0,
     MxSettingTypeDownloadBoost,
     MxSettingTypeBannerStyle,
+    MxSettingTypeBannerPosition,
     MxSettingTypeBannerDuration,
     MxSettingTypeNonNegativeInt64,
     MxSettingTypeLatitude,
@@ -156,6 +157,9 @@ static NSDictionary<NSString *, NSNumber *> *mxSettingsSchema(void) {
             kForwardDropAuthor: @(MxSettingTypeBool),
             kDisableScreenshotNotification: @(MxSettingTypeBool),
             kDeleteBanner: @(MxSettingTypeBool),
+            kStartupBanner: @(MxSettingTypeBool),
+            kEditBanner: @(MxSettingTypeBool),
+            kBannerPosition: @(MxSettingTypeBannerPosition),
             @"MxDeleteBannerStyle": @(MxSettingTypeBannerStyle),
             @"MxDeleteBannerDuration": @(MxSettingTypeBannerDuration),
             kShowDeletedPill: @(MxSettingTypeBool),
@@ -271,6 +275,7 @@ NSDictionary<NSString *, id> *mxExportSettingsDictionary(NSUserDefaults *default
             }
             break;
         }
+        case MxSettingTypeBannerPosition:
         case MxSettingTypeBannerStyle: {
             int64_t style = 0;
             if (mxValidateExactInt64(raw, 0, 1, &style)) out[key] = @(style);
@@ -390,6 +395,7 @@ NSUInteger mxImportSettingsDictionary(NSDictionary *dict,
             imported++;
             break;
         }
+        case MxSettingTypeBannerPosition:
         case MxSettingTypeBannerStyle: {
             int64_t style = 0;
             if (!mxValidateExactInt64(rawVal, 0, 1, &style)) {

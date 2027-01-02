@@ -8,6 +8,7 @@ macOS/Theos compilation or physical iPhone verification.
 """
 import pathlib
 import unittest
+from source_helpers import read_with_local_includes
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TLPARSER = ROOT / "Sources" / "tgapi" / "TLParser.swift"
@@ -40,7 +41,7 @@ class TestMx46(unittest.TestCase):
     def test_controller_peer_key_bridge_and_settings(self):
         hh = HEADERS_H.read_text(encoding="utf-8")
         tl = TLPARSER.read_text(encoding="utf-8")
-        ui = UIHOOKS_XM.read_text(encoding="utf-8")
+        ui = read_with_local_includes(UIHOOKS_XM)
         ch = CONST_H.read_text(encoding="utf-8")
         self.assertIn("+ (NSNumber *)getChatPeerKeyFromController:(id)controller;", hh)
         self.assertIn("@objc static func getChatPeerKey(fromController controller: Any) -> NSNumber?", tl)
@@ -52,7 +53,7 @@ class TestMx46(unittest.TestCase):
         self.assertIn("kShowDeletedPill", ch)
 
     def test_pill_opens_scoped_log_without_drawer(self):
-        ui = UIHOOKS_XM.read_text(encoding="utf-8")
+        ui = read_with_local_includes(UIHOOKS_XM)
         self.assertNotIn("mxUpdateChatInlineDeletedStrip", ui)
         self.assertIn("deletedMessagesLogForPeer:peerId", ui)
         route = ui.split("- (void)mxPresentDeletedSheet", 1)[1].split("- (void)didTapPill:", 1)[0]
@@ -71,18 +72,19 @@ class TestMx46(unittest.TestCase):
         self.assertIn("(unsigned long)items.count", ui)
 
     def test_pill_preference_and_timeout(self):
-        ui = UIHOOKS_XM.read_text(encoding="utf-8")
+        ui = read_with_local_includes(UIHOOKS_XM)
         menu = UIHOOKS_XM.with_name("Mx.m").read_text(encoding="utf-8")
         self.assertIn("kShowDeletedPill: @YES", ui)
         self.assertIn("BOOL showPill = mxBoolDefaultTrue(kShowDeletedPill)", ui)
         self.assertIn("if (!enabled || !showPill)", ui)
-        self.assertIn("self.isMessagesExpanded ? 20", menu)
+        self.assertIn("self.isMessagesExpanded ? 23", menu)
         self.assertIn("case 12: return kShowDeletedPill;", menu)
         self.assertIn('@"key": kShowDeletedPill', menu)
-        self.assertIn("duration * NSEC_PER_SEC", ui)
+        self.assertIn("remaining * NSEC_PER_SEC", ui)
+        self.assertIn("t0 + duration - CACurrentMediaTime()", ui)
 
     def test_early_exit_reasons_present(self):
-        ui = UIHOOKS_XM.read_text(encoding="utf-8")
+        ui = read_with_local_includes(UIHOOKS_XM)
         for rsn in (
             "controller_nil",
             "view_not_loaded",

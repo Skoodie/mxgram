@@ -1,10 +1,13 @@
 import os
 import unittest
+from source_helpers import read_with_local_includes
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
 def read(rel):
+    if rel.endswith("UI/UIHooks.xm"):
+        return read_with_local_includes(os.path.join(ROOT, rel))
     with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as f:
         return f.read()
 
@@ -168,8 +171,8 @@ class TestMx54ColdLaunchQueue(unittest.TestCase):
         end = tl.index("@objc static func shouldKeepDeletedId", start)
         self.assertNotIn("enqueueLaunchBanner(", tl[start:end])
 
-        # UIHooks.xm must log BannerAttached/BannerDisplayed/DeferredBannerDisplayed AFTER addSubview
-        add_idx = ui.index("[window addSubview:banner];")
+        # The included coordinator reports attachment only after adding the view.
+        add_idx = ui.index("[host.view addSubview:banner];")
         disp_idx = ui.index('"DeferredBannerDisplayed"')
         self.assertGreater(disp_idx, add_idx)
         for ev in ["BannerRequested", "BannerAttached", "BannerDisplayed", "BannerSuppressed", "BannerFailed"]:

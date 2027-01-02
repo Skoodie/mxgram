@@ -48,6 +48,7 @@ void MxDismissDeleteBannerPreview(NSString *token);
 // this app's own delegate keeps it here.
 void MxOpenTelegramURL(NSURL *url);
 void MxPresentJournalForChat(int64_t accountId, int64_t peerId, NSString *peerTitle);
+void MxPresentJournalForMessage(int64_t accountId, int64_t peerId, NSString *peerTitle, int32_t messageId, BOOL edited);
 UIView *MxVisibleJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted);
 void MxHighlightJournalMessage(int64_t account, int64_t peer, int32_t messageId, BOOL deleted);
 

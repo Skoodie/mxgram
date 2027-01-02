@@ -250,3 +250,33 @@
 "MX_UPDATES_DOWNLOAD" = "Скачать IPA";
 "MX_UPDATES_LATER" = "Позже";
 "MX_UPDATES_CLOSE" = "Закрыть";
+
+/* MX84 banners and deletion details */
+"MX84_STARTUP_SETTING" = "Баннер при запуске";
+"MX84_STARTUP_HINT" = "Показывать статус MxGram один раз при запуске на 2,5 секунды.";
+"MX84_EDIT_SETTING" = "Баннер редактирования";
+"MX84_EDIT_HINT" = "Показывать сохранённые тексты «Было / Стало». Учитывает тихий режим чата.";
+"MX84_BANNER_POSITION" = "Позиция баннеров";
+"MX84_POSITION_HINT" = "Сверху или снизу внутри приложения. Системные уведомления не меняются.";
+"MX84_TOP" = "Сверху";
+"MX84_BOTTOM" = "Снизу";
+"MX84_STARTUP_ACTIVE" = "MxGram активен • v%@";
+"MX84_DELETED_ONE" = "Удалено сообщение";
+"MX84_DELETED_MANY_ONE" = "Удалено %lu сообщение";
+"MX84_DELETED_FEW" = "Удалено %lu сообщения";
+"MX84_DELETED_MANY" = "Удалено %lu сообщений";
+"MX84_EDITED" = "✎ Изменено";
+"MX84_EDITED_BY" = "✎ Изменено • %@";
+"MX84_NOT_SAVED" = "не сохранено";
+"MX84_BANNER_DISMISS" = "Закрыть";
+"MX84_DELETE_DETAILS" = "Удалённое сообщение";
+"MX84_TIME_UNKNOWN" = "Время обнаружения неизвестно";
+"MX84_SOURCE_UNKNOWN" = "Неизвестен";
+"MX84_DELETE_DETECTED" = "Удаление обнаружено %@";
+"MX84_DETECTION_HINT" = "Локальное время обнаружения. Время действия автора неизвестно.";
+"MX84_SOURCE" = "Источник";
+"MX84_SOURCE_NOTIFICATION" = "Уведомление об удалении";
+"MX84_SOURCE_UPDATE" = "Обновление сообщения";
+"MX84_COPY" = "Копировать";
+"MX84_OPEN_JOURNAL" = "В журнал";
+"MX84_COPIED" = "Скопировано";

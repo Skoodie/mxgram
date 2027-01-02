@@ -248,3 +248,33 @@
 "MX_UPDATES_DOWNLOAD" = "Download IPA";
 "MX_UPDATES_LATER" = "Later";
 "MX_UPDATES_CLOSE" = "Close";
+
+/* MX84 banners and deletion details */
+"MX84_STARTUP_SETTING" = "Startup banner";
+"MX84_STARTUP_HINT" = "Show MxGram status once per launch, for 2.5 seconds.";
+"MX84_EDIT_SETTING" = "Edit banner";
+"MX84_EDIT_HINT" = "Show saved before/after text. Respects silent chat mode.";
+"MX84_BANNER_POSITION" = "Banner position";
+"MX84_POSITION_HINT" = "Top or bottom inside the app. System notifications are unchanged.";
+"MX84_TOP" = "Top";
+"MX84_BOTTOM" = "Bottom";
+"MX84_STARTUP_ACTIVE" = "MxGram active • v%@";
+"MX84_DELETED_ONE" = "Message deleted";
+"MX84_DELETED_MANY_ONE" = "%lu messages deleted";
+"MX84_DELETED_FEW" = "%lu messages deleted";
+"MX84_DELETED_MANY" = "%lu messages deleted";
+"MX84_EDITED" = "✎ Edited";
+"MX84_EDITED_BY" = "✎ Edited • %@";
+"MX84_NOT_SAVED" = "not saved";
+"MX84_BANNER_DISMISS" = "Dismiss";
+"MX84_DELETE_DETAILS" = "Deleted message";
+"MX84_TIME_UNKNOWN" = "Detection time unknown";
+"MX84_SOURCE_UNKNOWN" = "Unknown";
+"MX84_DELETE_DETECTED" = "Deletion detected %@";
+"MX84_DETECTION_HINT" = "Local detection time; the author’s action time is unknown.";
+"MX84_SOURCE" = "Source";
+"MX84_SOURCE_NOTIFICATION" = "Deletion notification";
+"MX84_SOURCE_UPDATE" = "Message update";
+"MX84_COPY" = "Copy";
+"MX84_OPEN_JOURNAL" = "Open journal";
+"MX84_COPIED" = "Copied";

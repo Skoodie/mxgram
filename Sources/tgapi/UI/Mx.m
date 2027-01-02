@@ -120,6 +120,8 @@ static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 @property(nonatomic, assign) BOOL showTypeFilter;
 @property(nonatomic, assign) BOOL unifiedMode;
 @property(nonatomic, assign) NSInteger initialTab;
+@property(nonatomic) int32_t journalFocusMessageId;
+@property(nonatomic) uint64_t journalFocusVersion;
 @property(nonatomic, strong) UITableView *tableView;
 @property(nonatomic, strong) UISearchBar *searchBar;
 @property(nonatomic, strong) UISegmentedControl *sourceControl;
@@ -138,6 +140,7 @@ static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
 @property(nonatomic, weak) UIViewController *journalExportPresentation;
 - (void)layoutJournalHeader;
 - (void)applyLogFilter;
+- (void)mxApplyRequestedMessageFocus;
 - (BOOL)canUseJournalMenuForAccount:(int64_t)account;
 - (BOOL)canMutateJournalEntry:(NSDictionary *)entry account:(int64_t)account version:(uint64_t)version;
 - (void)removeJournalEntry:(NSDictionary *)entry account:(int64_t)account version:(uint64_t)version;
@@ -303,6 +306,7 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
 
 - (void)viewDidAppear:(BOOL)animated {
   [super viewDidAppear:animated];
+  [self mxApplyRequestedMessageFocus];
   // This event describes a local deleted-message preview actually visible in
   // the unified, chat-scoped journal. Creating/reloading a hidden table is not
   // evidence that UIKit presented it, nor that native chat history rendered it.
@@ -374,6 +378,7 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
   self.journalSections = @[];
   self.journalSectionTitles = @[];
   self.expandedEdit = nil;
+  self.journalFocusMessageId = 0;
   self.journalType = 0;
   self.journalPeer = 0;
   self.journalPeerTitle = nil;
@@ -649,6 +654,30 @@ static NSString *MxLogChatActionTitle(NSDictionary *entry) {
   if (self.expandedEdit && ![res containsObject:self.expandedEdit]) self.expandedEdit = nil;
   [self rebuildJournalSections];
   [self.tableView reloadData];
+  [self mxApplyRequestedMessageFocus];
+}
+
+- (void)mxApplyRequestedMessageFocus {
+  if (self.journalFocusMessageId <= 0 || !self.viewIfLoaded.window ||
+      self.scopedAccountId <= 0 || self.scopedAccountId != [TLParser confirmedActiveAccountId] ||
+      self.journalFocusVersion != [TLParser accountStateVersion]) return;
+  for (NSUInteger section = 0; section < self.journalSections.count; section++) {
+    NSArray<NSDictionary *> *rows = self.journalSections[section];
+    for (NSUInteger row = 0; row < rows.count; row++) {
+      NSDictionary *entry = rows[row];
+      if ([entry[@"accountId"] longLongValue] != self.scopedAccountId ||
+          [entry[@"peer"] longLongValue] != self.journalPeer ||
+          [entry[@"msgId"] intValue] != self.journalFocusMessageId) continue;
+      self.journalFocusMessageId = 0;
+      if (self.sourceControl.selectedSegmentIndex == 1) self.expandedEdit = entry;
+      [self.tableView reloadData];
+      [self.tableView layoutIfNeeded];
+      NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:section];
+      [self.tableView scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+      UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, [self.tableView cellForRowAtIndexPath:path]);
+      return;
+    }
+  }
 }
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
@@ -1638,6 +1667,9 @@ static uint64_t mxCheckAccountVersion;
 
 - (NSArray<NSDictionary *> *)allSearchableEntries {
   return @[
+    @{@"title": TGLoc(@"MX84_STARTUP_SETTING"), @"sub": TGLoc(@"MX84_STARTUP_HINT"), @"key": kStartupBanner, @"icon": @"sparkles", @"color": UIColor.systemIndigoColor},
+    @{@"title": TGLoc(@"MX84_EDIT_SETTING"), @"sub": TGLoc(@"MX84_EDIT_HINT"), @"key": kEditBanner, @"icon": @"pencil.circle.fill", @"color": UIColor.systemOrangeColor},
+    @{@"title": TGLoc(@"MX84_BANNER_POSITION"), @"sub": TGLoc(@"MX84_POSITION_HINT"), @"action": @"bannerPosition", @"icon": @"arrow.up.arrow.down", @"color": UIColor.systemIndigoColor},
     @{@"title": TGLoc(@"MX_UPDATES_TITLE"), @"sub": TGLoc(@"MX_UPDATES_HINT"), @"action": @"checkUpdates", @"icon": @"arrow.down.circle", @"color": UIColor.systemBlueColor},
     @{@"title": MxTxt(@"Режим невидимки", @"Ghost Mode"), @"sub": MxTxt(@"Главный тумблер режима невидимки", @"Master toggle for Ghost Mode"), @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
@@ -2171,7 +2203,7 @@ static uint64_t mxCheckAccountVersion;
   case GHOST_EXCEPTIONS:
     return MAX((NSInteger)self.ghostExceptionsSnapshot.count, 1);
   case MESSAGES:
-    return 1 + (self.isMessagesExpanded ? 20 : 0);
+    return 1 + (self.isMessagesExpanded ? 23 : 0);
   case CONTENT:
     return 1 + (self.isContentExpanded ? 8 : 0);
   case MEDIA:
@@ -2516,6 +2548,14 @@ static uint64_t mxCheckAccountVersion;
       cell.subtitleLabel.numberOfLines = 0;
       return cell;
     }
+    if (mIdx == 22) {
+      cell = [self mxNormalRowFromTableView:tableView];
+      [cell configureIconSymbol:@"arrow.up.arrow.down" color:UIColor.systemIndigoColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(@"MX84_BANNER_POSITION");
+      cell.subtitleLabel.text = TGLoc([NSUserDefaults.standardUserDefaults integerForKey:kBannerPosition] == 1 ? @"MX84_BOTTOM" : @"MX84_TOP");
+      [cell showLinkAccessoryWithText:nil expanded:NO showChevron:YES];
+      return cell;
+    }
     if (mIdx == 14) {
       cell = [self mxNormalRowFromTableView:tableView];
       BOOL isIsland = ([[NSUserDefaults standardUserDefaults] integerForKey:@"MxDeleteBannerStyle"] == 1);
@@ -2608,6 +2648,11 @@ static uint64_t mxCheckAccountVersion;
       cell.titleLabel.text = MxTxt(@"Скрывать элементы Mx во время записи", @"Hide Mx controls during recording");
       cell.subtitleLabel.text = MxTxt(@"При записи или трансляции кнопки, метки и баннеры Mx исчезают с экрана. Текст сообщений остаётся видимым. Для снимка чата удерживайте щит.",
                                        @"Mx controls, badges and banners disappear during recording or mirroring. Message text stays visible. Hold the chat shield for a snapshot.");
+    } else if (mIdx == 20 || mIdx == 21) {
+      BOOL startup = mIdx == 20;
+      [cell configureIconSymbol:startup ? @"sparkles" : @"pencil.circle.fill" color:startup ? UIColor.systemIndigoColor : UIColor.systemOrangeColor size:26.0 cornerRadius:6.5 symbolSize:14.0];
+      cell.titleLabel.text = TGLoc(startup ? @"MX84_STARTUP_SETTING" : @"MX84_EDIT_SETTING");
+      cell.subtitleLabel.text = TGLoc(startup ? @"MX84_STARTUP_HINT" : @"MX84_EDIT_HINT");
     } else if (mIdx == 12) {
       [cell configureIconSymbol:@"trash.fill" color:[UIColor systemRedColor] size:26.0 cornerRadius:6.5 symbolSize:14.0];
       cell.titleLabel.text = MxTxt(@"Корзина в чате", @"Trash button in chat");
@@ -2947,6 +2992,7 @@ static uint64_t mxCheckAccountVersion;
     else if ([act isEqualToString:@"fakeLocation"]) [self showLocationSelector];
     else if ([act isEqualToString:@"compatCheck"]) [self showCompatibilityCheck];
     else if ([act isEqualToString:@"checkUpdates"]) [self openMenuRoute:MXUpdates title:TGLoc(@"MX_UPDATES_TITLE")];
+    else if ([act isEqualToString:@"bannerPosition"]) [self showBannerPosition];
     else if ([act isEqualToString:@"language"]) [self showLanguageSelector];
     return;
   }
@@ -2991,6 +3037,8 @@ static uint64_t mxCheckAccountVersion;
         mxProtectMenuController(nav);
         [self presentViewController:nav animated:YES completion:nil];
       }
+    } else if (indexPath.row == 23) {
+      [self showBannerPosition];
     } else if (indexPath.row == 15) {
       __weak typeof(self) weakSelf = self;
       MxPresentChoiceSheet(self, MxTxt(@"Стиль баннера", @"Banner Style"),
@@ -4379,6 +4427,8 @@ static uint64_t mxCheckAccountVersion;
     case 17: return kSaveProtectedMedia;
     case 18: return kHideMxDuringCapture;
     case 19: return kProtectMxMenuCapture;
+    case 20: return kStartupBanner;
+    case 21: return kEditBanner;
     default: return nil;
     }
   case CONTENT:
@@ -4494,6 +4544,17 @@ static uint64_t mxCheckAccountVersion;
   }
 }
 
+- (void)showBannerPosition {
+  [self.view endEditing:YES];
+  __weak typeof(self) weakSelf = self;
+  MxPresentChoiceSheet(self, TGLoc(@"MX84_BANNER_POSITION"), @[TGLoc(@"MX84_TOP"), TGLoc(@"MX84_BOTTOM")],
+      [NSUserDefaults.standardUserDefaults integerForKey:kBannerPosition], ^(NSInteger index) {
+        [NSUserDefaults.standardUserDefaults setInteger:index forKey:kBannerPosition];
+        [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:NSUserDefaults.standardUserDefaults];
+        [weakSelf.tableView reloadData];
+      }, self.tableView, CGRectMake(CGRectGetMidX(self.tableView.bounds), CGRectGetMidY(self.tableView.bounds), 1, 1));
+}
+
 - (void)showLanguageSelector {
   LanguageSelector *ui = [LanguageSelector new];
   MxContentSheetNavigationController *navVC =
@@ -4598,11 +4659,22 @@ static uint64_t mxCheckAccountVersion;
 @end
 
 // Banner navigation is owned by the confirmed foreground account. No tg:// account fallback.
+static void MxPresentScopedJournal(int64_t accountId, int64_t peerId, NSString *peerTitle, int32_t messageId, BOOL edited);
+
 void MxPresentJournalForChat(int64_t accountId, int64_t peerId, NSString *peerTitle) {
+  MxPresentScopedJournal(accountId, peerId, peerTitle, 0, NO);
+}
+
+void MxPresentJournalForMessage(int64_t accountId, int64_t peerId, NSString *peerTitle, int32_t messageId, BOOL edited) {
+  if (messageId <= 0) return;
+  MxPresentScopedJournal(accountId, peerId, peerTitle, messageId, edited);
+}
+
+static void MxPresentScopedJournal(int64_t accountId, int64_t peerId, NSString *peerTitle, int32_t messageId, BOOL edited) {
   if (!NSThread.isMainThread) {
     uint64_t version = [TLParser accountStateVersion];
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (version == [TLParser accountStateVersion]) MxPresentJournalForChat(accountId, peerId, peerTitle);
+      if (version == [TLParser accountStateVersion]) MxPresentScopedJournal(accountId, peerId, peerTitle, messageId, edited);
     });
     return;
   }
@@ -4624,7 +4696,9 @@ void MxPresentJournalForChat(int64_t accountId, int64_t peerId, NSString *peerTi
   }
   if (!presenter.view.window || presenter.isBeingDismissed || [presenter isKindOfClass:UIAlertController.class]) return;
   Mx *builder = [Mx new];
-  MxSearchableLogViewController *journal = [builder makeUnifiedMessageLogWithInitialTab:0];
+  MxSearchableLogViewController *journal = [builder makeUnifiedMessageLogWithInitialTab:edited ? 1 : 0];
+  journal.journalFocusMessageId = messageId;
+  journal.journalFocusVersion = version;
   journal.journalPeer = peerId;
   journal.journalPeerTitle = peerTitle;
   journal.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone

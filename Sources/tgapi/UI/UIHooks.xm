@@ -1,6 +1,10 @@
 #import <UIKit/UIKit.h>
 #import "Headers.h"
 #import "MxDesignSystem.h"
+#import "MxIslandBannerView.h"
+#import "MxBuildInfo.h"
+#import "MxEditBannerObserver.h"
+#import "MxDeletedMessageDetails.h"
 #import "MxMessageProtectionViewController.h"
 #import "../Headers.h"
 #import "../Logger/Logger.h"
@@ -1425,478 +1429,7 @@ static NSUInteger mxDismissedCount;
 NSUInteger mxBannersShown(void) { return mxShownCount; }
 NSUInteger mxBannersDismissedManually(void) { return mxDismissedCount; }
 
-@interface MxDeleteBannerView : UIVisualEffectView <UIGestureRecognizerDelegate>
-@property(nonatomic, assign) int64_t peerId;
-@property(nonatomic, assign) int64_t accountId;
-@property(nonatomic, assign) uint64_t accountStateVersion;
-@property(nonatomic, copy) NSString *chatTitle;
-@property(nonatomic, copy) NSString *batchAuthor;
-@property(nonatomic, strong) NSMutableSet<NSNumber *> *messageIds;
-@property(nonatomic, assign) NSTimeInterval lastEventUptime;
-@property(nonatomic, assign) NSUInteger expiryGeneration;
-@property(nonatomic, strong) UILabel *titleLabel;
-@property(nonatomic, strong) UILabel *bodyLabel;
-@property(nonatomic, copy) NSString *username;
-@property(nonatomic, assign) BOOL islandStyle;
-@property(nonatomic, assign) CGRect collapsedFrame;
-@property(nonatomic, assign) CGRect expandedFrame;
-@property(nonatomic, assign) BOOL isDismissing;
-@property(nonatomic, copy) NSString *testOperation;
-@property(nonatomic, copy) NSString *previewToken;
-@property(nonatomic, assign) BOOL isPreview;
-- (void)mxDismissWithReason:(NSString *)reason;
-- (void)mxScheduleTimeout:(NSTimeInterval)duration;
-@end
-
-static __weak MxDeleteBannerView *mxPreviewBanner;
-static __weak MxDeleteBannerView *mxActiveDeleteBanner;
-static const NSTimeInterval mxDeleteBatchWindow = 2.5;
-
-void MxDismissDeleteBannerPreview(NSString *token) {
-    if (!token.length) return;
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ MxDismissDeleteBannerPreview(token); });
-        return;
-    }
-    MxDeleteBannerView *banner = mxPreviewBanner;
-    if (!banner.isPreview || ![banner.previewToken isEqualToString:token]) return;
-    mxPreviewBanner = nil;
-    if (mxBannerWindow.banner == banner) {
-        mxBannerWindow.hidden = YES;
-        mxBannerWindow = nil;
-    }
-    [banner removeFromSuperview];
-}
-
-@implementation MxDeleteBannerView
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    if (self.isDismissing) return NO;
-    if ([recognizer isKindOfClass:UITapGestureRecognizer.class]) {
-        for (UIView *view = touch.view; view && view != self; view = view.superview) {
-            if ([view isKindOfClass:UIControl.class]) return NO;
-        }
-    }
-    return YES;
-}
-
-- (void)mxTapped:(UITapGestureRecognizer *)gr {
-    if (self.isDismissing || !self.superview) return;
-    if (self.isPreview) { [self mxDismissWithReason:@"tap"]; return; }
-    int64_t account = self.accountId;
-    if (account <= 0 || account != [TLParser confirmedActiveAccountId] ||
-        self.accountStateVersion != [TLParser accountStateVersion]) {
-        [self mxDismissWithReason:@"account_mismatch"];
-        return;
-    }
-    MxHapticLight();
-    int64_t peer = self.peerId;
-    NSString *title = self.chatTitle;
-    [self mxDismissWithReason:@"tap"];
-    MxPresentJournalForChat(account, peer, title);
-}
-- (BOOL)accessibilityActivate {
-    if (self.isDismissing || !self.superview) return NO;
-    [self mxTapped:nil];
-    return YES;
-}
-
-- (BOOL)mxAccessibilityDismiss:(UIAccessibilityCustomAction *)action {
-    if (self.isDismissing || !self.superview) return NO;
-    [self mxDismissWithReason:@"accessibility"];
-    return YES;
-}
-
-- (void)mxCloseTapped:(UIButton *)btn {
-    MxHapticLight();
-    [self mxDismissWithReason:@"close_button"];
-}
-- (void)mxHandlePan:(UIPanGestureRecognizer *)pan {
-    if (self.isDismissing || !self.superview) return;
-    CGPoint tr = [pan translationInView:self.superview];
-    CGPoint vel = [pan velocityInView:self.superview];
-    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
-        CGFloat dx = tr.x * 0.85;
-        CGFloat dy = tr.y < 0 ? tr.y : (tr.y * 0.65);
-        self.transform = CGAffineTransformMakeTranslation(dx, dy);
-    } else if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
-        BOOL shouldDismiss = pan.state == UIGestureRecognizerStateEnded &&
-            (fabs(tr.y) > 16.0 || fabs(vel.y) > 200.0 || fabs(tr.x) > 18.0 || fabs(vel.x) > 220.0);
-        if (shouldDismiss) {
-            [self mxDismissWithReason:@"swipe"];
-        } else {
-            [UIView animateWithDuration:0.25 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.4 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
-                self.transform = CGAffineTransformIdentity;
-            } completion:nil];
-        }
-    }
-}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return NO;
-}
-- (void)mxScheduleTimeout:(NSTimeInterval)duration {
-    NSUInteger generation = ++self.expiryGeneration;
-    if (duration > 0.0) {
-        __weak MxDeleteBannerView *weakBanner = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            MxDeleteBannerView *banner = weakBanner;
-            if (banner.superview && !banner.isDismissing && banner.expiryGeneration == generation)
-                [banner mxDismissWithReason:@"timeout"];
-        });
-    }
-}
-
-- (void)mxDismissWithReason:(NSString *)reason {
-    if (self.isDismissing || !self.superview) return;
-    self.isDismissing = YES;
-    self.expiryGeneration++;
-    [self.messageIds removeAllObjects];
-    if (mxActiveDeleteBanner == self) mxActiveDeleteBanner = nil;
-    self.userInteractionEnabled = NO;
-    void (^removeBanner)(void) = ^{
-        if (mxBannerWindow.banner == self) {
-            mxBannerWindow.hidden = YES;
-            mxBannerWindow = nil;
-        }
-        [self removeFromSuperview];
-        if (!self.isPreview && ([reason isEqualToString:@"tap"] || [reason isEqualToString:@"swipe"] ||
-            [reason isEqualToString:@"close_button"] || [reason isEqualToString:@"accessibility"])) {
-            mxDismissedCount++;
-        }
-        if (self.testOperation.length && MxTestRecorderIsActive()) {
-            MxTestRecorderRecordEvent("banner_dismissed", "confirmed", self.testOperation.UTF8String,
-                                      @{@"reason": reason});
-        }
-    };
-    if (UIAccessibilityIsReduceMotionEnabled()) {
-        removeBanner();
-        return;
-    }
-    if (self.islandStyle) {
-        [UIView animateWithDuration:0.24 delay:0.0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState animations:^{
-            self.transform = CGAffineTransformIdentity;
-            self.frame = self.collapsedFrame;
-            self.layer.cornerRadius = CGRectGetHeight(self.collapsedFrame) * 0.5;
-            self.contentView.alpha = 0.0;
-            self.alpha = 0.0;
-        } completion:^(BOOL finished) {
-            removeBanner();
-        }];
-    } else {
-        [UIView animateWithDuration:0.22 animations:^{
-            self.alpha = 0.0;
-            self.transform = CGAffineTransformMakeTranslation(0, -24);
-        } completion:^(BOOL finished) {
-            removeBanner();
-        }];
-    }
-}
-@end
-
-static NSTimeInterval mxDeleteBannerDuration(void) {
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    if ([d objectForKey:@"MxDeleteBannerDuration"] == nil) return 3.0;
-    double val = [d doubleForKey:@"MxDeleteBannerDuration"];
-    if (val <= 0.0) return 0.0; // Until dismissed
-    return MAX(1.0, MIN(30.0, val));
-}
-
-static void MxShowDeleteBannerFromInfo(NSDictionary *info) {
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ MxShowDeleteBannerFromInfo(info); });
-        return;
-    }
-    UIWindow *window = mxActiveKeyWindow();
-    BOOL isPreview = [info[@"preview"] boolValue];
-    NSString *testOpId = (!isPreview && MxTestRecorderIsActive()) ? MxTestRecorderNewOpId() : nil;
-    if (!window) {
-        MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
-        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"no_window"});
-        return;
-    }
-    if (!isPreview && mxRecordingHidesOverlays(window)) {
-        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"screen_capture"});
-        return;
-    }
-    NSNumber *expectedAccNum = info[@"accountId"];
-    int64_t expectedAccount = [expectedAccNum isKindOfClass:NSNumber.class] ? expectedAccNum.longLongValue : 0;
-    int64_t peerId = [info[@"peer"] longLongValue];
-    if (!isPreview && (expectedAccount <= 0 || !peerId ||
-        expectedAccount != [TLParser confirmedActiveAccountId])) {
-        MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
-        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"account_mismatch"});
-        return;
-    }
-    // A silent chat still follows the normal journal/storage path; only UI is suppressed.
-    if (!isPreview && MxProtectionIsChatSilent(expectedAccount, peerId)) return;
-    if (!isPreview && ![[NSUserDefaults standardUserDefaults] boolForKey:@"MxDeleteBanner"]) {
-        MX_LOG_DEBUG(MxLogCatUI, "BannerSuppressed");
-        if (testOpId) MxTestRecorderRecordEvent("banner_skipped", "skipped", testOpId.UTF8String, @{@"reason": @"banner_disabled"});
-        return;
-    }
-    BOOL isDeferred = [info[@"deferred"] boolValue];
-    BOOL useIsland = ([[NSUserDefaults standardUserDefaults] integerForKey:@"MxDeleteBannerStyle"] == 1);
-    NSTimeInterval duration = isPreview ? 3.0 : mxDeleteBannerDuration();
-    if (testOpId) {
-        MxTestRecorderRecordEvent("banner_requested", "confirmed", testOpId.UTF8String, @{
-            @"requested": @YES,
-            @"stageDetail": useIsland ? @"island" : (isDeferred ? @"deferred" : @"card"),
-        });
-    }
-
-    MxDeleteBannerView *current = mxActiveDeleteBanner;
-    NSNumber *messageId = info[@"id"];
-    BOOL validMessage = [messageId isKindOfClass:NSNumber.class] && messageId.intValue > 0;
-    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    uint64_t stateVersion = [TLParser accountStateVersion];
-    if (!isPreview && validMessage && current.superview && !current.isDismissing &&
-        current.accountId == expectedAccount && current.peerId == peerId &&
-        current.accountStateVersion == stateVersion && current.messageIds.count > 0 &&
-        now - current.lastEventUptime <= mxDeleteBatchWindow) {
-        // Replayed notifications never inflate the deletion count or prolong the banner.
-        if ([current.messageIds containsObject:messageId]) return;
-        [current.messageIds addObject:messageId];
-        current.lastEventUptime = now;
-        NSString *author = [info[@"authorName"] isKindOfClass:NSString.class] ? info[@"authorName"] : @"";
-        if (![current.batchAuthor isEqualToString:author]) current.batchAuthor = @"";
-        NSString *key = current.batchAuthor.length ? @"DELETE_BANNER_BATCH_BY" : @"DELETE_BANNER_BATCH_IN";
-        NSString *name = current.batchAuthor.length ? current.batchAuthor : current.chatTitle;
-        current.titleLabel.text = current.chatTitle;
-        current.bodyLabel.text = [NSString stringWithFormat:[MxLocalization localizedStringForKey:key],
-            (unsigned long)current.messageIds.count, name];
-        current.accessibilityLabel = current.titleLabel.text;
-        current.accessibilityValue = current.bodyLabel.text;
-        [current mxScheduleTimeout:duration];
-        return;
-    }
-    if (current.superview) [current mxDismissWithReason:@"replaced"];
-    mxActiveDeleteBanner = nil;
-    mxPreviewBanner = nil;
-    mxBannerWindow.hidden = YES;
-    mxBannerWindow = nil;
-    UIView *old = [window viewWithTag:998877];
-    if (old) [old removeFromSuperview];
-
-    NSString *peerName = info[@"peerName"] ?: @"Telegram";
-    NSString *text = info[@"text"] ?: @"";
-    NSString *username = info[@"username"] ?: @"";
-
-    MX_LOG_DEBUG(MxLogCatUI, "BannerRequested");
-    UIVisualEffect *effect = useIsland ? nil : [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    MxDeleteBannerView *banner = [[MxDeleteBannerView alloc] initWithEffect:effect];
-    banner.tag = 998877;
-    banner.testOperation = testOpId;
-    banner.isPreview = isPreview;
-    banner.previewToken = isPreview ? info[@"previewToken"] : nil;
-    if (isPreview) mxPreviewBanner = banner;
-    banner.peerId = peerId;
-    banner.accountId = expectedAccount;
-    banner.accountStateVersion = stateVersion;
-    banner.chatTitle = [info[@"chatTitle"] isKindOfClass:NSString.class] ? info[@"chatTitle"] : peerName;
-    banner.batchAuthor = [info[@"authorName"] isKindOfClass:NSString.class] ? info[@"authorName"] : @"";
-    banner.messageIds = [NSMutableSet set];
-    if (validMessage) [banner.messageIds addObject:messageId];
-    banner.lastEventUptime = now;
-    banner.username = username;
-    banner.islandStyle = useIsland;
-    UIUserInterfaceStyle style = mxResolveClientInterfaceStyle(mxTopViewController());
-    if (style == UIUserInterfaceStyleUnspecified) style = window.traitCollection.userInterfaceStyle;
-    banner.overrideUserInterfaceStyle = style;
-    banner.layer.masksToBounds = YES;
-    banner.layer.zPosition = 99998;
-    banner.layer.cornerCurve = kCACornerCurveContinuous;
-
-    CGFloat topInset = window.safeAreaInsets.top;
-    BOOL hasDynamicIsland = (topInset >= 54.0);
-    CGFloat maxW = MIN(window.bounds.size.width - (useIsland ? 20.0 : 24.0), 420.0);
-    CGFloat bannerX = (window.bounds.size.width - maxW) / 2.0;
-
-    UIImageView *iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"trash.circle.fill"]];
-    iconView.tintColor = [UIColor systemRedColor];
-    iconView.contentMode = UIViewContentModeScaleAspectFit;
-
-    UILabel *titleLbl = [[UILabel alloc] init];
-    titleLbl.text = [NSString stringWithFormat:@"%@ · %@", peerName,
-                     MxHookTxt(@"удалено", @"deleted")];
-    titleLbl.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
-    titleLbl.lineBreakMode = NSLineBreakByTruncatingTail;
-
-    UILabel *bodyLbl = [[UILabel alloc] init];
-    bodyLbl.text = text;
-    bodyLbl.font = [UIFont systemFontOfSize:13.0];
-    bodyLbl.numberOfLines = 2;
-    banner.titleLabel = titleLbl;
-    banner.bodyLabel = bodyLbl;
-    BOOL showCloseBtn = duration <= 0.0;
-    CGFloat rightPad = showCloseBtn ? 54.0 : 16.0;
-    CGFloat textMaxW = maxW - 56.0 - rightPad;
-
-    CGSize bodySize = [bodyLbl sizeThatFits:CGSizeMake(textMaxW, 40)];
-    CGFloat bodyH = isPreview ? MAX(16.0, MIN(36.0, bodySize.height)) : 36.0;
-
-    CGFloat bannerH = MAX(useIsland ? 62.0 : 56.0, (useIsland ? 44.0 : 38.0) + bodyH);
-    if (useIsland) {
-        BOOL light = style == UIUserInterfaceStyleLight;
-        banner.backgroundColor = light ? UIColor.systemBackgroundColor : UIColor.blackColor;
-        banner.layer.borderWidth = 0.75;
-        banner.layer.borderColor = [UIColor colorWithWhite:light ? 0.0 : 1.0 alpha:0.16].CGColor;
-        banner.layer.cornerRadius = 24.0;
-        iconView.frame = CGRectMake(16, (bannerH - 30.0) * 0.5, 30, 30);
-        titleLbl.textColor = light ? UIColor.labelColor : UIColor.whiteColor;
-        titleLbl.frame = CGRectMake(56, 12, textMaxW, 18);
-        bodyLbl.textColor = light ? UIColor.secondaryLabelColor : [UIColor colorWithWhite:0.78 alpha:1.0];
-        bodyLbl.frame = CGRectMake(56, 32, textMaxW, bodyH);
-        [banner.contentView addSubview:iconView];
-        [banner.contentView addSubview:titleLbl];
-        [banner.contentView addSubview:bodyLbl];
-
-        // Position strictly BELOW the status bar / hardware Dynamic Island cutout so
-        // time, battery, and text are never occluded.
-        CGFloat safeTop = topInset + 4.0;
-        CGRect expanded = CGRectMake(bannerX, safeTop, maxW, bannerH);
-        CGFloat pillW = 126.0, pillH = 34.0;
-        CGRect collapsed = CGRectMake((window.bounds.size.width - pillW) * 0.5,
-                                      hasDynamicIsland ? (topInset - 14.0) : (topInset - 8.0),
-                                      pillW,
-                                      pillH);
-        banner.collapsedFrame = collapsed;
-        banner.expandedFrame = expanded;
-        banner.frame = collapsed;
-        banner.layer.cornerRadius = pillH * 0.5;
-        banner.contentView.alpha = 0.0;
-        banner.alpha = 0.0;
-    } else {
-        banner.layer.cornerRadius = 16;
-        banner.layer.borderWidth = 0.5;
-        banner.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
-        iconView.frame = CGRectMake(16, 14, 28, 28);
-        titleLbl.textColor = [UIColor labelColor];
-        titleLbl.frame = CGRectMake(52, 10, textMaxW + 4.0, 18);
-        bodyLbl.textColor = [UIColor secondaryLabelColor];
-        bodyLbl.frame = CGRectMake(52, 30, textMaxW + 4.0, bodyH);
-        UIView *accentBar = [[UIView alloc] initWithFrame:CGRectMake(6, 10, 3.5, bannerH - 20)];
-        accentBar.backgroundColor = [UIColor systemRedColor];
-        accentBar.layer.cornerRadius = 1.75;
-        [banner.contentView addSubview:accentBar];
-        [banner.contentView addSubview:iconView];
-        [banner.contentView addSubview:titleLbl];
-        [banner.contentView addSubview:bodyLbl];
-        banner.frame = CGRectMake(bannerX, topInset + 6.0, maxW, bannerH);
-        banner.alpha = 0.0;
-        banner.transform = CGAffineTransformMakeTranslation(0, -32);
-    }
-
-    if (banner) {
-        banner.isAccessibilityElement = YES;
-        banner.accessibilityTraits = UIAccessibilityTraitButton;
-        banner.accessibilityLabel = titleLbl.text;
-        banner.accessibilityValue = bodyLbl.text;
-        banner.accessibilityHint = [MxLocalization localizedStringForKey:@"DELETE_BANNER_OPEN_JOURNAL"];
-        banner.accessibilityCustomActions = @[
-            [[UIAccessibilityCustomAction alloc] initWithName:MxHookTxt(@"Закрыть", @"Dismiss")
-                target:banner selector:@selector(mxAccessibilityDismiss:)]
-        ];
-    }
-
-    if (showCloseBtn) {
-        UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-        UIImageSymbolConfiguration *xCfg = [UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightBold];
-        [closeBtn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:xCfg] forState:UIControlStateNormal];
-        closeBtn.tintColor = UIColor.secondaryLabelColor;
-        closeBtn.frame = CGRectMake(maxW - 48.0, (bannerH - 44.0) * 0.5, 44.0, 44.0);
-        closeBtn.accessibilityLabel = MxHookTxt(@"Закрыть баннер", @"Dismiss banner");
-        UIView *circle = [[UIView alloc] initWithFrame:CGRectMake(9, 9, 26, 26)];
-        circle.backgroundColor = useIsland ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.5 alpha:0.15];
-        circle.layer.cornerRadius = 13;
-        circle.userInteractionEnabled = NO;
-        [closeBtn insertSubview:circle atIndex:0];
-        [closeBtn addTarget:banner action:@selector(mxCloseTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [banner.contentView addSubview:closeBtn];
-    }
-
-    banner.userInteractionEnabled = YES;
-    banner.contentView.userInteractionEnabled = YES;
-
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:banner action:@selector(mxTapped:)];
-    tap.delegate = banner;
-    [banner addGestureRecognizer:tap];
-
-    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:banner action:@selector(mxHandlePan:)];
-    pan.delegate = banner;
-    pan.maximumNumberOfTouches = 1;
-    [banner addGestureRecognizer:pan];
-
-    [tap requireGestureRecognizerToFail:pan];
-
-    if (showCloseBtn && window.windowScene) {
-        MxBannerWindow *overlay = [[MxBannerWindow alloc] initWithWindowScene:window.windowScene];
-        overlay.frame = window.frame;
-        overlay.windowLevel = window.windowLevel + 1;
-        overlay.backgroundColor = UIColor.clearColor;
-        overlay.rootViewController = [[UIViewController alloc] init];
-        overlay.rootViewController.view.backgroundColor = UIColor.clearColor;
-        overlay.banner = banner;
-        mxBannerWindow = overlay;
-        window = overlay;
-        overlay.hidden = NO;
-    }
-    mxSetOverlayHidden(banner, NO);
-    [window addSubview:banner];
-    if (banner.superview == window) {
-        if (!isPreview) mxShownCount++;
-        if (!isPreview) mxActiveDeleteBanner = banner;
-        MX_LOG_DEBUG(MxLogCatUI, "BannerAttached");
-        MX_LOG_DEBUG(MxLogCatUI, "BannerDisplayed");
-        MX_LOG_DEBUG(MxLogCatUI, "Delete banner displayed");
-        if (isDeferred) {
-            MX_LOG_DEBUG(MxLogCatUI, "DeferredBannerDisplayed");
-        }
-        if (testOpId) {
-            MxTestRecorderRecordEvent("banner_attached", "confirmed", testOpId.UTF8String, @{
-                @"attached": @YES,
-                @"windowVisible": @(!window.hidden && window.alpha > 0.01),
-            });
-        }
-    } else {
-        if (mxBannerWindow.banner == banner) {
-            mxBannerWindow.hidden = YES;
-            mxBannerWindow = nil;
-        }
-        MX_LOG_DEBUG(MxLogCatUI, "BannerFailed");
-        if (testOpId) {
-            MxTestRecorderRecordEvent("banner_attached", "error", testOpId.UTF8String, @{
-                @"attached": @NO,
-                @"reason": @"superview_mismatch",
-            });
-        }
-        return;
-    }
-
-    if (UIAccessibilityIsReduceMotionEnabled()) {
-        if (useIsland) {
-            banner.frame = banner.expandedFrame;
-            banner.layer.cornerRadius = 24.0;
-            banner.contentView.alpha = 1.0;
-        }
-        banner.alpha = 1.0;
-        banner.transform = CGAffineTransformIdentity;
-    } else if (useIsland) {
-        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
-            banner.frame = banner.expandedFrame;
-            banner.layer.cornerRadius = 24.0;
-            banner.alpha = 1.0;
-        } completion:nil];
-        [UIView animateWithDuration:0.24 delay:0.10 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
-            banner.contentView.alpha = 1.0;
-        } completion:nil];
-    } else {
-        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.5 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
-            banner.alpha = 1.0;
-            banner.transform = CGAffineTransformIdentity;
-        } completion:nil];
-    }
-
-    [banner mxScheduleTimeout:duration];
-}
+#include "MxBannerCoordinator.inc"
 
 static void updateGhostExceptionButtonAppearance(UIButton *button, BOOL isException) {
     UIImage *icon = [UIImage systemImageNamed:isException ? @"eye.fill" : @"eye.slash.fill"];
@@ -2964,58 +2497,117 @@ static void mxTraceMarkerForNode(ASDisplayNode *node, BOOL isDeletedMsg) {
                       visible ? @"visible" : @"offscreen", marker ? @"shown" : @"absent");
 }
 
+// The node owns its view/control; keep the node reference weak to avoid a cycle.
+// This is a UI-local identity snapshot, never ownership for a background event.
+@interface MxDeletedMessageMarker : UIControl
+@property(nonatomic, strong) UIImageView *symbolView;
+@property(nonatomic, strong) MxWeakBox *nodeBox;
+@property(nonatomic) int64_t accountId;
+@property(nonatomic) int64_t peerId;
+@property(nonatomic, copy) NSNumber *messageId;
+@property(nonatomic) uint64_t accountVersion;
+@end
+
+@implementation MxDeletedMessageMarker
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.symbolView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        self.symbolView.contentMode = UIViewContentModeScaleAspectFit;
+        self.symbolView.userInteractionEnabled = NO;
+        self.nodeBox = [MxWeakBox new];
+        [self addSubview:self.symbolView];
+        [self addTarget:self action:@selector(mxOpenDetails:) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.symbolView.frame = CGRectMake((CGRectGetWidth(self.bounds) - 14.0) * 0.5,
+        (CGRectGetHeight(self.bounds) - 14.0) * 0.5, 14.0, 14.0);
+}
+- (void)mxOpenDetails:(id)sender {
+    if (!NSThread.isMainThread || !self.enabled || !self.window || self.hidden ||
+        self.accountId <= 0 || self.accountId != [TLParser confirmedActiveAccountId] ||
+        self.accountVersion != [TLParser accountStateVersion]) return;
+    ASDisplayNode *node = self.nodeBox.object;
+    if (!node || node.view != self.superview || node.view.window != self.window ||
+        ![[TLParser getMessageIdFromNode:node] isEqual:self.messageId] ||
+        [TLParser getMessagePeerKeyFromNode:node].longLongValue != self.peerId ||
+        ![TLParser isDeleted:self.messageId peer:@(self.peerId)]) return;
+    UIResponder *responder = self;
+    while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
+    UIViewController *presenter = (UIViewController *)responder;
+    if (!presenter || presenter.viewIfLoaded.window != self.window || presenter.presentedViewController) return;
+    MxPresentDeletedMessageDetails(presenter, self, self.accountId, self.peerId, self.messageId);
+}
+- (BOOL)accessibilityActivate {
+    if (!self.enabled || !self.userInteractionEnabled) return NO;
+    [self mxOpenDetails:nil];
+    return YES;
+}
+@end
+
 static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL isSelfDestructMsg) {
     if (isDeletedMsg || isSelfDestructMsg) {
-        UIImageView *statusIcon = nil;
+        MxDeletedMessageMarker *statusIcon = nil;
         for (UIView *v in node.view.subviews) {
             if (v.tag == 8898) {
-                statusIcon = (UIImageView *)v;
+                if ([v isKindOfClass:MxDeletedMessageMarker.class]) statusIcon = (MxDeletedMessageMarker *)v;
+                else [v removeFromSuperview];
                 break;
             }
         }
-
         BOOL isNewlyCreated = NO;
         if (!statusIcon) {
-            statusIcon = [[UIImageView alloc] init];
+            statusIcon = [[MxDeletedMessageMarker alloc] initWithFrame:CGRectZero];
             statusIcon.tag = 8898;
             mxSetOverlayHidden(statusIcon, NO);
             [node.view addSubview:statusIcon];
             isNewlyCreated = YES;
         }
+        statusIcon.symbolView.image = [UIImage systemImageNamed:isDeletedMsg ? @"trash.fill" : @"timer"];
+        statusIcon.symbolView.tintColor = isDeletedMsg ? UIColor.systemRedColor : UIColor.systemOrangeColor;
+        statusIcon.accountId = [TLParser confirmedActiveAccountId];
+        statusIcon.accountVersion = [TLParser accountStateVersion];
+        statusIcon.peerId = [TLParser getMessagePeerKeyFromNode:node].longLongValue;
+        statusIcon.messageId = [TLParser getMessageIdFromNode:node];
+        statusIcon.nodeBox.object = node;
+        statusIcon.enabled = isDeletedMsg && statusIcon.accountId > 0 && statusIcon.peerId != 0 && statusIcon.messageId.intValue > 0;
+        statusIcon.userInteractionEnabled = statusIcon.enabled;
+        statusIcon.isAccessibilityElement = statusIcon.enabled;
+        statusIcon.accessibilityTraits = UIAccessibilityTraitButton;
+        statusIcon.accessibilityLabel = [MxLocalization localizedStringForKey:@"MX84_DELETE_DETAILS"];
 
-        if (isDeletedMsg) {
-            statusIcon.image = [UIImage systemImageNamed:@"trash.fill"];
-            statusIcon.tintColor = [UIColor systemRedColor];
-        } else {
-            statusIcon.image = [UIImage systemImageNamed:@"timer"];
-            statusIcon.tintColor = [UIColor systemOrangeColor];
-        }
-
+        CGPoint center;
         ASDisplayNode *statusNode = findNodeByClassNamePrefix(node, @"ChatMessageDateAndStatusNode");
         if (statusNode && statusNode.view) {
             CGRect statusFrame = [node.view convertRect:statusNode.view.bounds fromView:statusNode.view];
-            statusIcon.frame = CGRectMake(statusFrame.origin.x - 18, statusFrame.origin.y + (statusFrame.size.height / 2.0) - 7, 14, 14);
+            center = CGPointMake(statusFrame.origin.x - 11.0, CGRectGetMidY(statusFrame));
             statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
         } else {
-            statusIcon.frame = CGRectMake(node.view.bounds.size.width - 34, node.view.bounds.size.height - 32, 14, 14);
+            center = CGPointMake(node.view.bounds.size.width - 27.0, node.view.bounds.size.height - 25.0);
             statusIcon.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
         }
-
+        // 44pt target, original 14pt glyph center. UIKit's parent-bounds hit test
+        // prevents this control from intercepting taps in neighboring messages.
+        statusIcon.frame = CGRectMake(center.x - 22.0, center.y - 22.0, 44.0, 44.0);
         BOOL wasHidden = [[mxCaptureOverlays objectForKey:statusIcon] boolValue];
         mxSetOverlayHidden(statusIcon, NO);
         [node.view bringSubviewToFront:statusIcon];
-
         if (wasHidden || isNewlyCreated) {
-            statusIcon.transform = CGAffineTransformMakeScale(0.1, 0.1);
-            statusIcon.alpha = 0.0;
+            statusIcon.symbolView.transform = CGAffineTransformMakeScale(0.1, 0.1);
+            statusIcon.symbolView.alpha = 0.0;
             [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.5 initialSpringVelocity:0.8 options:UIViewAnimationOptionCurveEaseOut animations:^{
-                statusIcon.transform = CGAffineTransformIdentity;
-                statusIcon.alpha = 1.0;
+                statusIcon.symbolView.transform = CGAffineTransformIdentity;
+                statusIcon.symbolView.alpha = 1.0;
             } completion:nil];
         }
     } else {
         for (UIView *v in node.view.subviews) {
             if (v.tag == 8898) {
+                v.userInteractionEnabled = NO;
+                v.isAccessibilityElement = NO;
+                if ([v isKindOfClass:MxDeletedMessageMarker.class]) ((MxDeletedMessageMarker *)v).nodeBox.object = nil;
                 mxSetOverlayHidden(v, YES);
             }
         }
@@ -3024,6 +2616,7 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
 }
 
 @interface MxAntiRevokeUpdater : NSObject
+@property(nonatomic, strong) MxEditBannerObserver *editBannerObserver;
 @property(nonatomic, copy) NSDictionary *pendingBanner;
 @property(nonatomic, assign) uint64_t pendingBannerAccountVersion;
 @end
@@ -3033,12 +2626,28 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         instance = [self new];
+        MxAntiRevokeUpdater *updater = instance;
+        updater.editBannerObserver = [[MxEditBannerObserver alloc] initWithHandler:^(NSDictionary *info) {
+            mxShowEventBanner(info, MxIslandBannerKindEdit);
+        }];
+        for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UISceneWillDeactivateNotification,
+                NSUserDefaultsDidChangeNotification, UIScreenCapturedDidChangeNotification,
+                UIContentSizeCategoryDidChangeNotification, UIKeyboardWillChangeFrameNotification,
+                UIKeyboardWillHideNotification, UIWindowDidBecomeKeyNotification]) {
+            [NSNotificationCenter.defaultCenter addObserver:instance selector:@selector(mxBannerContextChanged:) name:name object:nil];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ mxTryStartupBanner(); });
         [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(mxAppBecameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:instance selector:@selector(mxAccountSwitched:) name:@"MxAccountDidChange" object:nil];
         [[NSNotificationCenter defaultCenter] addObserverForName:@"MxProtectionPolicyDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
             MxDeleteBannerView *banner = mxActiveDeleteBanner;
-            if (banner && MxProtectionIsChatSilent(banner.accountId, banner.peerId))
-                [banner mxDismissWithReason:@"silent_chat"];
+            if (banner && banner.kind != MxIslandBannerKindStartup && !banner.isPreview &&
+                (MxProtectionIsChatSilent(banner.accountId, banner.peerId) ||
+                 (banner.kind == MxIslandBannerKindEdit ? !MxProtectionShouldProtectEdit(banner.accountId, banner.peerId) :
+                    !MxProtectionShouldProtectDelete(banner.accountId, banner.peerId)))) {
+                [banner mxDismissWithReason:@"policy_changed"];
+                mxDrainBannerQueue();
+            }
         }];
         // Both notifications carry the same payload and need the same reaction:
         // the badge for those ids is drawn during -layout, and layout will not
@@ -3057,19 +2666,37 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
     });
     return instance;
 }
+- (void)mxBannerContextChanged:(NSNotification *)note {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self mxBannerContextChanged:note]; });
+        return;
+    }
+    MxDeleteBannerView *banner = mxActiveDeleteBanner;
+    if ([note.name isEqualToString:UIApplicationWillResignActiveNotification] ||
+        ([note.name isEqualToString:UISceneWillDeactivateNotification] && note.object == mxBannerWindow.windowScene)) {
+        mxCancelEventBanners(@"inactive");
+        return;
+    }
+    if (banner && mxRecordingHidesOverlays(banner)) { mxCancelEventBanners(@"screen_capture"); return; }
+    if (banner && !banner.isPreview) {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        BOOL enabled = banner.kind == MxIslandBannerKindStartup ? [d boolForKey:kStartupBanner] :
+            (banner.kind == MxIslandBannerKindEdit ? [d boolForKey:kEditBanner] : [d boolForKey:kDeleteBanner]);
+        if (!enabled) { [banner mxDismissWithReason:@"banner_disabled"]; mxDrainBannerQueue(); return; }
+    }
+    if (![NSUserDefaults.standardUserDefaults boolForKey:kSavePhotoPreviews]) {
+        banner.thumbnailGeneration++;
+        banner.thumbnail = nil;
+    }
+    if ([note.name isEqualToString:UIKeyboardWillHideNotification]) mxBannerKeyboardScreenFrame = CGRectNull;
+    else if ([note.name isEqualToString:UIKeyboardWillChangeFrameNotification])
+        mxBannerKeyboardScreenFrame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    [banner mxLayoutInWindow];
+    if ([note.name isEqualToString:UIWindowDidBecomeKeyNotification]) mxTryStartupBanner();
+}
 - (void)mxAccountSwitched:(NSNotification *)note {
     dispatch_async(dispatch_get_main_queue(), ^{
-        MxDeleteBannerView *banner = mxActiveDeleteBanner;
-        if (banner.accountStateVersion != [TLParser accountStateVersion] ||
-            banner.accountId != [TLParser confirmedActiveAccountId]) {
-            [banner mxDismissWithReason:@"account_changed"];
-            // Remove direct-window banners too; an animation must not expose old-account text.
-            [banner removeFromSuperview];
-            if (mxBannerWindow.banner == banner) {
-                mxBannerWindow.hidden = YES;
-                mxBannerWindow = nil;
-            }
-        }
+        mxCancelEventBanners(@"account_changed");
         MxDismissDeleteBannerPreview(mxPreviewBanner.previewToken);
         if (self.pendingBannerAccountVersion != [TLParser accountStateVersion] ||
             [self.pendingBanner[@"accountId"] longLongValue] != [TLParser confirmedActiveAccountId])
@@ -3078,6 +2705,8 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
 }
 - (void)mxAppBecameActive:(NSNotification *)note {
     mxResolveLaunchAccount();
+    mxBannerKeyboardScreenFrame = CGRectNull;
+    mxTryStartupBanner();
     NSDictionary *info = self.pendingBannerAccountVersion == [TLParser accountStateVersion] ? self.pendingBanner : nil;
     self.pendingBanner = nil;
     int64_t account = [TLParser confirmedActiveAccountId];
@@ -4450,7 +4079,7 @@ static void hook() {
         }
     });
 
-    [MxAntiRevokeUpdater shared];
+    dispatch_async(dispatch_get_main_queue(), ^{ [MxAntiRevokeUpdater shared]; });
 
     [[NSUserDefaults standardUserDefaults] registerDefaults:@{
         kDisableAllAds: @NO,
@@ -4465,6 +4094,9 @@ static void hook() {
         kDisableTypingStatus: @NO,
         kHideDisappearingLabel: @NO,
         kDeleteBanner: @NO,
+        kStartupBanner: @YES,
+        kEditBanner: @NO,
+        kBannerPosition: @0,
         kShowDeletedPill: @YES,
         kHideMxDuringCapture: @NO,
         kProtectMxMenuCapture: @NO,

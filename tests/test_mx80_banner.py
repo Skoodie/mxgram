@@ -4,9 +4,10 @@ UIKit animations and persistence bridging still need a native/iPhone check.
 """
 from pathlib import Path
 import unittest
+from source_helpers import read_with_local_includes
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOKS = (ROOT / "Sources/tgapi/UI/UIHooks.xm").read_text(encoding="utf-8")
+HOOKS = read_with_local_includes(ROOT / "Sources/tgapi/UI/UIHooks.xm")
 POLICY = (ROOT / "Sources/tgapi/MxProtectionPolicy.m").read_text(encoding="utf-8")
 UI = (ROOT / "Sources/tgapi/UI/MxMessageProtectionViewController.m").read_text(encoding="utf-8")
 PARSER = (ROOT / "Sources/tgapi/TLParser.swift").read_text(encoding="utf-8")
@@ -17,29 +18,48 @@ def between(source, start, end):
 
 
 class BannerModel:
-    """Identity, duplicate, inactivity and timeout contract of the banner view."""
+    """Identity, duplicate, inactivity, bounded queue and timeout contract."""
     def __init__(self):
         self.active = None
         self.generation = 0
         self.views = 0
+        self.pending = []
+
+    def present(self, account, peer, msg, now, version):
+        self.views += 1
+        self.active = (account, peer, version, now, {msg})
+        self.generation += 1
 
     def event(self, account, peer, msg, now, version=1, confirmed=1, silent=False):
         if account <= 0 or not peer or account != confirmed or silent:
             return
         current = self.active
+        # The coordinator cancels active and queued UI on an account/version change.
+        if current and (current[0] != account or current[2] != version):
+            self.dismiss(clear_queue=True)
+            current = None
         if current and current[:3] == (account, peer, version) and now - current[3] <= 2.5:
             if msg in current[4]:
                 return
             current[4].add(msg)
             self.active = (*current[:3], now, current[4])
+            self.generation += 1
+        elif current:
+            event = (account, peer, msg, now, version)
+            if any(item[:3] == event[:3] and item[4] == version for item in self.pending):
+                return
+            self.pending.append(event)
+            self.pending = self.pending[-6:]
         else:
-            self.views += 1
-            self.active = (account, peer, version, now, {msg})
-        self.generation += 1
+            self.present(account, peer, msg, now, version)
 
-    def dismiss(self):
+    def dismiss(self, clear_queue=False):
         self.generation += 1
         self.active = None
+        if clear_queue:
+            self.pending.clear()
+        elif self.pending:
+            self.present(*self.pending.pop(0))
 
     def timeout(self, generation):
         if generation == self.generation:
@@ -60,7 +80,20 @@ class Mx80BannerBehavior(unittest.TestCase):
         banner.event(1, 23, 3, 0.1)
         banner.event(2, 23, 3, 0.2, confirmed=2)
         banner.event(2, 23, 4, 3, confirmed=2)
-        self.assertEqual((banner.views, banner.active[:2], len(banner.active[4])), (4, (2, 23), 1))
+        self.assertEqual((banner.views, banner.active[:2], len(banner.active[4])), (2, (2, 23), 1))
+        self.assertEqual(len(banner.pending), 1)
+        banner.timeout(banner.generation)
+        self.assertEqual((banner.views, banner.active[:2], banner.active[4]), (3, (2, 23), {4}))
+
+    def test_competing_chats_are_queued_once_and_queue_is_bounded(self):
+        banner = BannerModel()
+        banner.event(1, 22, 1, 0)
+        for message in range(2, 20):
+            banner.event(1, 23, message, message / 10)
+            banner.event(1, 23, message, message / 10)
+        self.assertEqual((banner.views, banner.active[1], len(banner.pending)), (1, 22, 6))
+        banner.dismiss()
+        self.assertEqual((banner.views, banner.active[1], banner.active[4]), (2, 23, {14}))
 
     def test_old_timeout_cannot_close_extended_batch(self):
         banner = BannerModel()
@@ -100,23 +133,31 @@ class Mx80BannerSource(unittest.TestCase):
                       "current.bodyLabel.text", "current.accessibilityValue", "mxScheduleTimeout:duration"):
             self.assertIn(token, batch)
         self.assertNotIn("alloc]", batch)
+        self.assertIn("kind == MxIslandBannerKindDelete", batch)
+        self.assertIn("current.kind == MxIslandBannerKindDelete", batch)
         self.assertIn("mxDeleteBatchWindow = 2.5", HOOKS)
         timeout = between(HOOKS, "- (void)mxScheduleTimeout:(NSTimeInterval)duration {", "- (void)mxDismissWithReason:")
         self.assertIn("banner.expiryGeneration == generation", timeout)
-        dismiss = between(HOOKS, "- (void)mxDismissWithReason:(NSString *)reason {", "static NSTimeInterval mxDeleteBannerDuration")
+        dismiss = between(HOOKS, "- (void)mxDismissWithReason:(NSString *)reason {", "@end")
         self.assertIn("self.expiryGeneration++", dismiss)
         self.assertIn("[self.messageIds removeAllObjects]", dismiss)
         self.assertIn("mxActiveDeleteBanner = nil", dismiss)
+        self.assertIn("[self cancelAnimations]", dismiss)
+        self.assertIn("self.thumbnailGeneration++", dismiss)
 
     def test_tap_rechecks_account_and_version_before_presenting_scoped_journal(self):
-        tap = between(HOOKS, "- (void)mxTapped:", "- (BOOL)accessibilityActivate")
+        tap = between(HOOKS, "- (void)mxTapped:", "- (void)mxLayoutInWindow")
         for token in ("self.isPreview", "account <= 0", "account != [TLParser confirmedActiveAccountId]",
                       "self.accountStateVersion != [TLParser accountStateVersion]", "MxPresentJournalForChat(account, peer, title)"):
             self.assertIn(token, tap)
         self.assertLess(tap.index("account <= 0"), tap.index("MxPresentJournalForChat"))
         self.assertNotIn("MxOpenTelegramURL", tap)
-        for reason in ("swipe", "close_button", "timeout"):
+        for reason in ("swipe", "tap", "timeout"):
             self.assertIn(f'mxDismissWithReason:@"{reason}"', HOOKS)
+        renderer = (ROOT / "Sources/tgapi/UI/MxIslandBannerView.m").read_text(encoding="utf-8")
+        self.assertNotIn("UIButton", renderer)
+        self.assertIn("- (BOOL)accessibilityPerformEscape", renderer)
+        self.assertIn("self.dismissHandler()", renderer)
 
     def test_live_and_deferred_events_carry_message_and_author_identity(self):
         deferred = between(PARSER, "private static func flushLaunchBanner()", "@discardableResult")
@@ -126,8 +167,11 @@ class Mx80BannerSource(unittest.TestCase):
                 self.assertIn(key, source)
         self.assertIn("accountStateVersion() == bannerAccountVersion", live)
         switch = between(HOOKS, "- (void)mxAccountSwitched:", "- (void)mxAppBecameActive:")
-        self.assertIn("[banner removeFromSuperview]", switch)
-        self.assertIn("banner.accountStateVersion != [TLParser accountStateVersion]", switch)
+        self.assertIn('mxCancelEventBanners(@"account_changed")', switch)
+        cancel = between(HOOKS, "static void mxCancelEventBanners(NSString *reason) {", "static void mxTryStartupBanner")
+        self.assertIn("[mxQueuedBanners removeAllObjects]", cancel)
+        self.assertIn("[mxActiveDeleteBanner mxDismissWithReason:reason]", cancel)
+        self.assertIn("self.pendingBannerAccountVersion != [TLParser accountStateVersion]", switch)
 
     def test_silent_rule_is_private_locked_scoped_and_does_not_change_saving(self):
         getter = between(POLICY, "BOOL MxProtectionIsChatSilent", "void MxProtectionSetChatSilent")
@@ -143,8 +187,10 @@ class Mx80BannerSource(unittest.TestCase):
         self.assertIn('@"silentPeers": r.silentPeers.allObjects ?: @[]', POLICY)
         schema = (ROOT / "Sources/tgapi/MxSettingsHelpers.m").read_text(encoding="utf-8")
         self.assertNotIn('@"silentPeers":', schema)
-        show = between(HOOKS, "static void MxShowDeleteBannerFromInfo", "static void updateGhostExceptionButtonAppearance")
-        self.assertIn("MxProtectionIsChatSilent(expectedAccount, peerId)", show)
+        show = between(HOOKS, "static BOOL mxBannerEventAllowed", "static void mxDrainBannerQueue(void) {")
+        self.assertIn("MxProtectionIsChatSilent(account, peer)", show)
+        self.assertIn("account != [TLParser confirmedActiveAccountId]", show)
+        self.assertIn("[TLParser accountStateVersion]", show)
         self.assertNotIn("MxProtectionIsChatSilent", PARSER)
 
     def test_silent_chat_toggle_and_bilingual_bundle(self):

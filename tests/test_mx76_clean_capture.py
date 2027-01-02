@@ -1,10 +1,11 @@
 """Source-level checks for the chat snapshot and capture visibility paths."""
 from pathlib import Path
 import unittest
+from source_helpers import read_with_local_includes
 
 
 SRC = Path(__file__).resolve().parents[1] / "Sources/tgapi"
-HOOKS = (SRC / "UI/UIHooks.xm").read_text(encoding="utf-8")
+HOOKS = read_with_local_includes(SRC / "UI/UIHooks.xm")
 MENU = (SRC / "UI/Mx.m").read_text(encoding="utf-8")
 
 
@@ -58,7 +59,11 @@ class CaptureChecks(unittest.TestCase):
         self.assertIn("mxApplyOverlayVisibility(view, [[mxCaptureOverlays objectForKey:view] boolValue])", HOOKS)
         self.assertNotIn("view.hidden = NO", HOOKS.split("static void mxRefreshCaptureVisibility", 1)[1].split("static void mxRefreshUIPrefs", 1)[0])
         self.assertIn("banner && !banner.hidden", HOOKS)
-        self.assertIn('@"reason": @"screen_capture"', HOOKS)
+        self.assertIn('mxRecordingHidesOverlays(window)) skipReason = @"screen_capture"', HOOKS)
+        self.assertIn('MxTestRecorderRecordEvent("banner_skipped", "skipped"', HOOKS)
+        self.assertIn('@"reason": skipReason', HOOKS)
+        context = HOOKS.split("- (void)mxBannerContextChanged:", 1)[1].split("- (void)mxAccountSwitched:", 1)[0]
+        self.assertIn('mxCancelEventBanners(@"screen_capture")', context)
 
     def test_snapshot_restores_visibility_and_only_shares_a_masked_render(self):
         shot = HOOKS.split("static UIImage *mxCleanChatSnapshot", 1)[1].split("@interface MxChat", 1)[0]

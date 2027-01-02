@@ -139,7 +139,7 @@ class SettingsAndJournalSurface(unittest.TestCase):
         mx = read(MXM)
         self.assertIn('@"key": kSaveProtectedMedia', mx)
         self.assertIn("case 17: return kSaveProtectedMedia;", mx)
-        self.assertIn("return 1 + (self.isMessagesExpanded ? 20 : 0);", mx)
+        self.assertIn("return 1 + (self.isMessagesExpanded ? 23 : 0);", mx)
         self.assertIn("mIdx == 17", mx)
         self.assertIn("if ([switchKey isEqualToString:kSaveProtectedMedia] && !sender.isOn) [TLParser clearSavedMedia];", mx)
         self.assertIn('@"mediaFile": savedMediaFile', mx)
