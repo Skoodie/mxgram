@@ -1,0 +1,23 @@
+[
+  {"installed":"13.5.1.9", "available":"13.5.1.10", "order":-1},
+  {"installed":"13.5.1.10", "available":"13.5.1.9", "order":1},
+  {"installed":"13.5.1.10", "available":"13.5.1.10", "order":0},
+  {"installed":"13.5", "available":"13.5.0.0", "order":0},
+  {"installed":"013.005.001.010", "available":"13.5.1.10", "order":0},
+  {"installed":"13.5.0.0", "available":"13.5.0.1", "order":-1},
+  {"installed":"0", "available":"0.0", "order":0},
+  {"installed":"999999999999999999", "available":"999999999999999998", "order":1},
+  {"installed":"999999999999999999", "available":"100000000000000000", "order":1},
+  {"installed":"", "available":"13.5.1.10", "order":null},
+  {"installed":null, "available":"13.5.1.10", "order":null},
+  {"installed":"1.2.0", "available":"v13.5.1.10", "order":null},
+  {"installed":"13.5.1.10-beta", "available":"13.5.1.10", "order":null},
+  {"installed":"13.5.1.10", "available":"13..5", "order":null},
+  {"installed":"13.5.1.10", "available":"13.5.", "order":null},
+  {"installed":"13.5.1.10", "available":".13.5", "order":null},
+  {"installed":"13.5.1.10", "available":"13. 5", "order":null},
+  {"installed":"13.5.1.10", "available":"13.5\n", "order":null},
+  {"installed":"13.5.1.10", "available":"13.٥", "order":null},
+  {"installed":"13.5.1.10", "available":"1.2.3.4.5.6.7.8.9", "order":null},
+  {"installed":"13.5.1.10", "available":"9999999999999999999", "order":null}
+]

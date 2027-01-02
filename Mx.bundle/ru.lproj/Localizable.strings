@@ -229,3 +229,24 @@
 "MX82_JOURNAL_CLEAR_CHAT" = "Очистить журнал этого чата";
 "MX82_JOURNAL_CLEAR_CHAT_HINT" = "Удалить из Mx локально сохранённые удалённые сообщения и историю правок этого чата?";
 "MX82_JOURNAL_CLEAR_CONFIRM" = "Очистить";
+
+/* MX84 manual update check */
+"MX_UPDATES_TITLE" = "Проверить обновления";
+"MX_UPDATES_HINT" = "Проверить новую версию MxGram по нажатию";
+"MX_UPDATES_CHECKING" = "Проверяем обновления…";
+"MX_UPDATES_LATEST" = "У вас последняя версия";
+"MX_UPDATES_OLDER" = "Установленная версия новее версии в репозитории";
+"MX_UPDATES_AVAILABLE" = "Доступно обновление: %@";
+"MX_UPDATES_UNKNOWN" = "Доступна версия %@. Установленная версия выпуска неизвестна.";
+"MX_UPDATES_INSTALLED" = "Установлено: %@";
+"MX_UPDATES_RELEASE_DATE" = "Опубликовано: %@";
+"MX_UPDATES_NO_NOTES" = "Описание изменений отсутствует.";
+"MX_UPDATES_ERROR" = "Не удалось проверить обновления. Проверьте подключение и повторите попытку.";
+"MX_UPDATES_INVALID_FEED" = "Репозиторий обновлений недоступен или имеет неподдерживаемый формат.";
+"MX_UPDATES_TIMEOUT" = "Время ожидания ответа истекло. Повторите попытку.";
+"MX_UPDATES_RETRY" = "Повторить";
+"MX_UPDATES_RELEASE" = "Открыть релиз";
+"MX_UPDATES_ALL_RELEASES" = "Все релизы";
+"MX_UPDATES_DOWNLOAD" = "Скачать IPA";
+"MX_UPDATES_LATER" = "Позже";
+"MX_UPDATES_CLOSE" = "Закрыть";

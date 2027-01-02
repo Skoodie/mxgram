@@ -17,7 +17,7 @@ class MenuTests(unittest.TestCase):
                         clear.index("reloadSections:"))
 
     def test_routes_and_fallback(self):
-        for route in ("MXJournal", "MXProtection", "MXDebug", "LANGUAGE"):
+        for route in ("MXJournal", "MXProtection", "MXDebug", "LANGUAGE", "MXUpdates"):
             self.assertIn("@(" + route + ")", menu)
             self.assertIn("case " + route + ":", source)
         self.assertIn("@(MXAll)", menu)

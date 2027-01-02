@@ -1,6 +1,6 @@
 // Included from Mx.m so routes share its section IDs and localization.
 typedef NS_ENUM(NSInteger, MXMenuRoute) {
-  MXJournal = 100, MXProtection, MXDebug, MXAll, MXSearch, MXOverlays, MXSafeMode
+  MXJournal = 100, MXProtection, MXDebug, MXAll, MXSearch, MXOverlays, MXSafeMode, MXUpdates
 };
 
 @interface MXMenuSource : NSObject <UITableViewDelegate, UITableViewDataSource>
@@ -134,6 +134,7 @@ typedef NS_ENUM(NSInteger, MXMenuRoute) {
       @[@(MXOverlays), @"eye.slash", UIColor.systemGrayColor, MxTxt(@"Кнопки вне меню", @"Buttons outside menu"), MxTxt(@"Скрыть все или выбрать по отдельности", @"Hide all or toggle individually")],
       @[@(MXSafeMode), @"power.circle.fill", UIColor.systemOrangeColor, MxTxt(@"Безопасный режим на один запуск", @"Safe mode for one launch"), MxTxt(@"Основные хуки Mx отключатся; App Group и NSE останутся", @"Skip main Mx hooks; keep App Group and NSE")],
       @[@(MXDebug), @"waveform.path.ecg", UIColor.systemPinkColor, MxTxt(@"Журнал отладки", @"Debug log"), MxTxt(@"События и диагностический отчёт", @"Events and diagnostic report")],
+      @[@(MXUpdates), @"arrow.down.circle", UIColor.systemBlueColor, TGLoc(@"MX_UPDATES_TITLE"), TGLoc(@"MX_UPDATES_HINT")],
       @[@(MXAll), @"slider.horizontal.3", UIColor.systemGrayColor, MxTxt(@"Все настройки", @"All settings"), MxTxt(@"Полный список, новости и версия MxGram", @"Full list, news and MxGram version")]
     ]
   ];

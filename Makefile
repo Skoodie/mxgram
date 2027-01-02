@@ -8,7 +8,11 @@ TWEAK_NAME = Mx
 $(TWEAK_NAME)_FILES = $(shell find Sources \( -name '*.swift' -o -name '*.m' -o -name '*.xm' \))
 $(TWEAK_NAME)_SWIFTFLAGS = -ISources/tgapiC/include -Osize
 MX_GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-$(TWEAK_NAME)_CFLAGS = -fobjc-arc -ISources/tgapiC/include -ISources/compat -Wno-deprecated-declarations -Os -DMX_BUILD_COMMIT=\"$(MX_GIT_COMMIT)\"
+# Packaging may supply the actual feed version. A dylib-only build leaves it
+# unknown; never derive this from the host app or from repo.json.
+MX_TWEAK_VERSION ?= 1.2.0
+MX_RELEASE_VERSION ?=
+$(TWEAK_NAME)_CFLAGS = -fobjc-arc -ISources/tgapiC/include -ISources/compat -Wno-deprecated-declarations -Os -DMX_BUILD_COMMIT=\"$(MX_GIT_COMMIT)\" -DMX_BUILD_VERSION=\"$(MX_TWEAK_VERSION)\" -DMX_RELEASE_VERSION=\"$(MX_RELEASE_VERSION)\"
 $(TWEAK_NAME)_CCFLAGS = -Wno-#warnings
 $(TWEAK_NAME)_LDFLAGS = -Wl,-dead_strip
 $(TWEAK_NAME)_FRAMEWORKS = CoreServices CoreLocation UserNotifications ImageIO

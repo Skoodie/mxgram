@@ -7,6 +7,8 @@
 #import "MxMessageProtectionViewController.h"
 #import "MxOverlaySettingsViewController.h"
 #import "MxContentSheet.h"
+#import "MxUpdateChecker.h"
+#import "MxBuildInfo.h"
 #import "MxProfileTrackingViewController.h"
 #import "MxDebugLogViewController.h"
 #import "MxDesignSystem.h"
@@ -49,10 +51,6 @@ typedef NS_ENUM(NSInteger, TABLE_VIEW_SECTIONS) {
 };
 
 static const void *kMxSwitchKeyAssoc = &kMxSwitchKeyAssoc;
-
-// Shown in the settings footer and compared against an announcement's
-// target_version. The URLs it is checked against live in Constants.h.
-static NSString *const kMxTweakVersion = @"1.2.0";
 
 @class MXMenuSource;
 @class MxSearchableLogViewController;
@@ -1228,6 +1226,10 @@ static uint64_t mxCheckAccountVersion;
     case LANGUAGE: [self showLanguageSelector]; return;
     case MXOverlays: [self showOverlayButtonsMenu]; return;
     case MXSafeMode: [self showSafeModePrompt]; return;
+    case MXUpdates:
+      [self.view endEditing:YES];
+      MxPresentUpdateChecker(self);
+      return;
     default: break;
   }
   Mx *page = [Mx new];
@@ -1483,11 +1485,10 @@ static uint64_t mxCheckAccountVersion;
   versionLabel.textAlignment = NSTextAlignmentCenter;
   versionLabel.numberOfLines = 0;
 
-  // Read from the same constant the announcement check uses. These were two
-  // separate literals and the footer had been left behind at 1.3.9.
+  // The footer, startup banner and diagnostics share local build metadata.
   versionLabel.text =
       [NSString stringWithFormat:@"Mx Version %@\n© 2026 Mx Team",
-                                 kMxTweakVersion];
+                                 MxBuildDisplayVersion()];
 
   [footerView addSubview:versionLabel];
 
@@ -1637,6 +1638,7 @@ static uint64_t mxCheckAccountVersion;
 
 - (NSArray<NSDictionary *> *)allSearchableEntries {
   return @[
+    @{@"title": TGLoc(@"MX_UPDATES_TITLE"), @"sub": TGLoc(@"MX_UPDATES_HINT"), @"action": @"checkUpdates", @"icon": @"arrow.down.circle", @"color": UIColor.systemBlueColor},
     @{@"title": MxTxt(@"Режим невидимки", @"Ghost Mode"), @"sub": MxTxt(@"Главный тумблер режима невидимки", @"Master toggle for Ghost Mode"), @"key": kGhostModeEnabled, @"icon": @"theatermasks.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Читать при ответе", @"Read on Reply"), @"sub": MxTxt(@"Чат остаётся непрочитанным, пока вы не отправите ответ.", @"Keep chat unread until you send a reply."), @"key": kReadOnReply, @"icon": @"arrowshape.turn.up.left.fill", @"color": [UIColor systemIndigoColor]},
     @{@"title": MxTxt(@"Голосовые без отметки", @"Keep Voice Unplayed"), @"sub": MxTxt(@"Слушать голосовые и кружочки без отметки о прослушивании.", @"Listen to voice & video notes without marking them played."), @"key": kKeepVoiceUnplayed, @"icon": @"waveform.badge.minus", @"color": [UIColor systemIndigoColor]},
@@ -2944,6 +2946,7 @@ static uint64_t mxCheckAccountVersion;
     else if ([act isEqualToString:@"clearCache"]) [self clearFilePickerFixCache];
     else if ([act isEqualToString:@"fakeLocation"]) [self showLocationSelector];
     else if ([act isEqualToString:@"compatCheck"]) [self showCompatibilityCheck];
+    else if ([act isEqualToString:@"checkUpdates"]) [self openMenuRoute:MXUpdates title:TGLoc(@"MX_UPDATES_TITLE")];
     else if ([act isEqualToString:@"language"]) [self showLanguageSelector];
     return;
   }
@@ -3467,7 +3470,7 @@ static uint64_t mxCheckAccountVersion;
     @{
       @"icon": statusBox(@"checkmark", okBg, okFg),
       @"label": MxTxt(@"Версия API", @"API Version"),
-      @"value": [NSString stringWithFormat:@"API %@ · Mx %@ · %@", stats[@"tlStats"][@"bundledApiLayer"] ?: @"?", kMxTweakVersion, stats[@"buildCommit"] ?: @"?"],
+      @"value": [NSString stringWithFormat:@"API %@ · Mx %@ · %@", stats[@"tlStats"][@"bundledApiLayer"] ?: @"?", MxBuildDisplayVersion(), stats[@"buildCommit"] ?: @"?"],
       @"color": [UIColor secondaryLabelColor]
     },
     @{
@@ -3625,7 +3628,7 @@ static uint64_t mxCheckAccountVersion;
   }];
 
   NSMutableString *full = [NSMutableString string];
-  [full appendFormat:@"Client: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, kMxTweakVersion];
+  [full appendFormat:@"Client: %@ %@ (%@)\nBundle: %@\niOS: %@ · Mx %@\n\n", appName, appVer, buildVer, bundleId, iosVer, MxBuildDisplayVersion()];
   for (NSDictionary *r in checkRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];
   [full appendFormat:@"\n— Features —\n%@\n", scope];
   for (NSDictionary *r in funcRows) [full appendFormat:@"%@: %@\n", r[@"label"], r[@"value"]];

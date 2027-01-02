@@ -1,0 +1,20 @@
+[
+  {"name":"current repository shape", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","versionDescription":"Changes","versionDate":"2027-01-02T10:00:00Z","downloadURL":"https://github.com/Skoodie/mxgram/releases/download/v13.5.1-mx84/Swiftgram-Mx.ipa"}]},"valid":true,"download":true},
+  {"name":"missing optional notes and link", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10"}]},"valid":true,"download":false},
+  {"name":"external download", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"https://evil.example/Skoodie/mxgram/releases/download/v1/a.ipa"}]},"valid":true,"download":false},
+  {"name":"wrong release repository", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"https://github.com/Someone/other/releases/download/v1/a.ipa"}]},"valid":true,"download":false},
+  {"name":"untrusted scheme", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"http://github.com/Skoodie/mxgram/releases/download/v1/a.ipa"}]},"valid":true,"download":false},
+  {"name":"credentials", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"https://evil@github.com/Skoodie/mxgram/releases/download/v1/a.ipa"}]},"valid":true,"download":false},
+  {"name":"encoded separator", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"https://github.com/Skoodie/mxgram/releases/download/v1%2fa/a.ipa"}]},"valid":true,"download":false},
+  {"name":"query", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"https://github.com/Skoodie/mxgram/releases/download/v1/a.ipa?next=evil"}]},"valid":true,"download":false},
+  {"name":"non IPA", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10","downloadURL":"https://github.com/Skoodie/mxgram/releases/download/v1/a.zip"}]},"valid":true,"download":false},
+  {"name":"empty apps", "feed":{"apps":[]},"valid":false,"download":false},
+  {"name":"absent apps", "feed":{},"valid":false,"download":false},
+  {"name":"not a dictionary", "feed":[],"valid":false,"download":false},
+  {"name":"apps wrong type", "feed":{"apps":{}},"valid":false,"download":false},
+  {"name":"first app wrong type", "feed":{"apps":[null]},"valid":false,"download":false},
+  {"name":"wrong bundle", "feed":{"apps":[{"bundleIdentifier":"org.telegram.messenger","version":"13.5.1.10"}]},"valid":false,"download":false},
+  {"name":"numeric JSON version", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":13.5}]},"valid":false,"download":false},
+  {"name":"unsupported suffix", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5.1.10-rc1"}]},"valid":false,"download":false},
+  {"name":"embedded NUL", "feed":{"apps":[{"bundleIdentifier":"app.swiftgram.ios","version":"13.5\u0000suffix"}]},"valid":false,"download":false}
+]

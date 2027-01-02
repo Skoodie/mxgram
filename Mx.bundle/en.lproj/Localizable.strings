@@ -227,3 +227,24 @@
 "MX82_JOURNAL_CLEAR_CHAT" = "Clear this chat’s journal";
 "MX82_JOURNAL_CLEAR_CHAT_HINT" = "Delete the locally saved deleted messages and edit history for this chat from Mx?";
 "MX82_JOURNAL_CLEAR_CONFIRM" = "Clear";
+
+/* MX84 manual update check */
+"MX_UPDATES_TITLE" = "Check for Updates";
+"MX_UPDATES_HINT" = "Check for a new MxGram release when you tap";
+"MX_UPDATES_CHECKING" = "Checking for updates…";
+"MX_UPDATES_LATEST" = "You have the latest version";
+"MX_UPDATES_OLDER" = "Your installed release is newer than the update feed";
+"MX_UPDATES_AVAILABLE" = "Update available: %@";
+"MX_UPDATES_UNKNOWN" = "Available version: %@. Installed release version is unknown.";
+"MX_UPDATES_INSTALLED" = "Installed: %@";
+"MX_UPDATES_RELEASE_DATE" = "Published: %@";
+"MX_UPDATES_NO_NOTES" = "No release notes provided.";
+"MX_UPDATES_ERROR" = "Could not check for updates. Check your connection and try again.";
+"MX_UPDATES_INVALID_FEED" = "The update feed has an unsupported format or is unavailable.";
+"MX_UPDATES_TIMEOUT" = "The update check timed out. Try again.";
+"MX_UPDATES_RETRY" = "Try Again";
+"MX_UPDATES_RELEASE" = "Open Release";
+"MX_UPDATES_ALL_RELEASES" = "All Releases";
+"MX_UPDATES_DOWNLOAD" = "Download IPA";
+"MX_UPDATES_LATER" = "Later";
+"MX_UPDATES_CLOSE" = "Close";
