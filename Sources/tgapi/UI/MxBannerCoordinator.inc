@@ -263,7 +263,7 @@ static void mxDrainBannerQueue(void) {
     while (mxQueuedBanners.count) {
         NSDictionary *info = mxQueuedBanners.firstObject;
         [mxQueuedBanners removeObjectAtIndex:0];
-        MxIslandBannerKind kind = [info[@"bannerKind"] integerValue];
+        MxIslandBannerKind kind = (MxIslandBannerKind)[info[@"bannerKind"] integerValue];
         if (mxBannerEventAllowed(info, kind)) { mxShowEventBanner(info, kind); break; }
     }
 }
