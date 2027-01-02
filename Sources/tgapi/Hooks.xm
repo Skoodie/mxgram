@@ -70,7 +70,8 @@ static void mxRecordRequestOutcome(MTRequest *request) {
     case MxRequestAds: expectedBlock = [settings boolForKey:kDisableAllAds]; break;
     case MxRequestScreenshot: expectedBlock = [settings boolForKey:kDisableScreenshotNotification]; break;
     case MxRequestContents:
-      expectedBlock = [settings boolForKey:kKeepVoiceUnplayed] || [settings boolForKey:kAntiSelfDestruct];
+      expectedBlock = ([settings boolForKey:kKeepVoiceUnplayed] || [settings boolForKey:kAntiSelfDestruct]) &&
+          !mxContentReceiptExplicitlyAllowed(request);
       break;
     case MxRequestFeatureCount: return;
   }
@@ -160,6 +161,7 @@ static void mxRefreshHooksPrefs(void) {
   BOOL fakeDev = [defaults boolForKey:kFakeDeviceEnabled];
   BOOL noFwd = [defaults boolForKey:kDisableForwardRestriction];
   BOOL antiSD = [defaults boolForKey:kAntiSelfDestruct];
+  BOOL keepVoice = [defaults boolForKey:kKeepVoiceUnplayed];
   BOOL antiAuto = [defaults boolForKey:kAntiAutoDelete];
   BOOL antiEdit = [defaults boolForKey:kAntiEdit];
   BOOL antiRev = [defaults boolForKey:kAntiRevoke];
@@ -185,7 +187,7 @@ static void mxRefreshHooksPrefs(void) {
   atomic_store(&sMxUserIdUnknown, userIdUnknown);
   BOOL showPeerInfo = [[NSUserDefaults standardUserDefaults] boolForKey:kShowPeerInfo];
   atomic_store(&sMxNeedsPatching,
-               userIdUnknown || noFwd || antiSD || antiAuto || antiEdit ||
+               userIdUnknown || noFwd || antiSD || keepVoice || antiAuto || antiEdit ||
                antiRev || show18 || showBlocked || hideStories || customStars ||
                profileLog || showPeerInfo);
   [TLParser refreshFeatureFlags];
@@ -278,11 +280,20 @@ BOOL mxSetMenuCaptureProtection(CALayer *layer, BOOL enabled) {
      shortMetadata:(id)shortMetadata
     responseParser:(id (^)(NSData *))responseParser {
 
+  if (mxIsRewritingContentReceiptPayload(self)) {
+    %orig(payload, metadata, shortMetadata, responseParser);
+    return;
+  }
   // Extract Function id
+  if (payload.length < 4) {
+    %orig(payload, metadata, shortMetadata, responseParser);
+    return;
+  }
   int32_t functionID;
   [payload getBytes:&functionID length:4];
   self.functionID = [NSNumber numberWithInt:functionID];
   mxResetReadReceiptDecision(self);
+  mxResetContentReceiptDecision(self);
   mxRecordFunctionID(functionID);
   atomic_fetch_add(&sMxNetReqCount, 1);
 
@@ -338,10 +349,8 @@ BOOL mxSetMenuCaptureProtection(CALayer *layer, BOOL enabled) {
     handleSendScreenshotNotification(self, payload);
     break;
   case kMessagesReadMessageContents:
-    handleReadMessageContents(self, payload);
-    break;
   case kChannelsReadMessageContents:
-    handleChannelsReadMessageContents(self, payload);
+    // Wait for addRequest:; setPayload has no trustworthy account owner.
     break;
   case 1047706137: // auth.logOut#3e72ba19
     // Handled in MTRequestMessageService -addRequest: where the per-account
@@ -457,10 +466,10 @@ static id mxContextForService(id service) {
       handleChannelsReadReceipt(request, request.payload);
       break;
     case kMessagesReadMessageContents:
-      handleReadMessageContents(request, request.payload);
+      handleReadMessageContents(request, request.payload, mxContextForService(self));
       break;
     case kChannelsReadMessageContents:
-      handleChannelsReadMessageContents(request, request.payload);
+      handleChannelsReadMessageContents(request, request.payload, mxContextForService(self));
       break;
     case kGetSponsoredMessages:
     case kMessagesGetSponsoredMessages:

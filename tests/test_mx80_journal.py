@@ -63,7 +63,8 @@ class JournalEntryDeletionTests(unittest.TestCase):
         remove = section(PARSER, "@objc static func removeJournalEntry", "/// A local export")
         self.assertIn("removeMediaFiles(forEntries: [removed])", remove)
         self.assertIn("cleanupPhotoPreviewsLocked()", remove)
-        deferred = section(PARSER, "if savedMediaEnabled, let ref = deferredMediaRef", 'if inserted || dupReason == "upgraded_pending" {')
+        deferred = section(PARSER, "if let mediaTicket = mediaTicket, savedMediaTicketIsCurrent(mediaTicket),", 'if inserted || dupReason == "upgraded_pending" {')
+        self.assertIn("sameJournalRecord($0, expected)", deferred)
         self.assertIn("else {", deferred)
         self.assertIn("removeMediaFiles(forEntries: [saved])", deferred)
         with tempfile.TemporaryDirectory() as tmp:

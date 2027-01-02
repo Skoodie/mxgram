@@ -2755,11 +2755,16 @@ static void mxRenderMessageStatus(ASDisplayNode *node, BOOL isDeletedMsg, BOOL i
         ASDisplayNode *n = node;
         NSNumber *identifier = msgId;
         NSNumber *peerKey = [TLParser getMessagePeerKeyFromNode:node];
+        int64_t markerAccount = [TLParser confirmedActiveAccountId];
+        uint64_t markerVersion = [TLParser accountStateVersion];
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (markerAccount <= 0 || markerAccount != [TLParser confirmedActiveAccountId] ||
+                markerVersion != [TLParser accountStateVersion]) return;
             if (![[TLParser getMessageIdFromNode:n] isEqual:identifier] ||
                 ![[TLParser getMessagePeerKeyFromNode:n] isEqual:peerKey]) return;
             BOOL deleted = atomic_load(&sMxAntiRevokeAny) && [TLParser isDeleted:identifier peer:peerKey];
-            BOOL timed = atomic_load(&sMxAntiSelfDestruct) && [TLParser isMessageSelfDestructing:identifier];
+            BOOL timed = atomic_load(&sMxAntiSelfDestruct) &&
+                [TLParser isMessageSelfDestructing:identifier peer:peerKey accountId:markerAccount];
             if (deleted || timed) objc_setAssociatedObject(n, kMxNodeHasOverlayKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             mxRenderMessageStatus(n, deleted, timed);
             if (resume && deleted) MX_LOG_DEBUG(MxLogCatChatUI, "Visible deletion badge refreshed");
@@ -3306,10 +3311,13 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
     // A chat already on screen at hook installation can miss didEnterHierarchy.
     mxTrackMessageNode(self);
 
+    int64_t markerAccount = [TLParser confirmedActiveAccountId];
+    uint64_t markerVersion = [TLParser accountStateVersion];
     NSNumber *msgId = [TLParser getMessageIdFromNode:self];
     NSNumber *nodePeerKey = msgId ? [TLParser getMessagePeerKeyFromNode:self] : nil;
     BOOL isDeletedMsg = (needRevoke && msgId && [TLParser isDeleted:msgId peer:nodePeerKey]);
-    BOOL isSelfDestructMsg = (needSelfDestruct && msgId && [TLParser isMessageSelfDestructing:msgId]);
+    BOOL isSelfDestructMsg = (needSelfDestruct && msgId &&
+        [TLParser isMessageSelfDestructing:msgId peer:nodePeerKey accountId:markerAccount]);
     BOOL hasEditBadge = (needEdit && msgId && [TLParser hasEditHistoryForId:msgId peer:nodePeerKey]);
 
     if (!isDeletedMsg && !isSelfDestructMsg && !hasEditBadge && !objc_getAssociatedObject(self, kMxNodeHasOverlayKey)) {
@@ -3321,8 +3329,11 @@ static void mxUpdatePinnedPanel(ASDisplayNode *node, BOOL attached) {
 
     ASDisplayNode *node = (ASDisplayNode *)self;
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (markerAccount <= 0 || markerAccount != [TLParser confirmedActiveAccountId] ||
+            markerVersion != [TLParser accountStateVersion]) return;
         if (msgId && (![[TLParser getMessageIdFromNode:node] isEqual:msgId] ||
-                      (nodePeerKey && ![[TLParser getMessagePeerKeyFromNode:node] isEqual:nodePeerKey]))) return;
+                      (nodePeerKey ? ![[TLParser getMessagePeerKeyFromNode:node] isEqual:nodePeerKey]
+                                   : [TLParser getMessagePeerKeyFromNode:node] != nil))) return;
         mxRenderMessageStatus(node, isDeletedMsg, isSelfDestructMsg);
         updateMxEditBadge(node, msgId, nodePeerKey);
     });

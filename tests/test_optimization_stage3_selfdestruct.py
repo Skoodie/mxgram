@@ -23,9 +23,9 @@ class SelfDestructSourceInvariants(unittest.TestCase):
     def test_no_direct_unlocked_set_access_remains(self):
         self.assertNotIn("selfDestructingMessageIds", self.src)
         # ObjC entry point must delegate to the locked helper.
-        m = re.search(r"@objc static func isMessageSelfDestructing\(_ msgId: NSNumber\) -> Bool \{(.*?)\n    \}", self.src, re.S)
+        m = re.search(r"@objc static func isMessageSelfDestructing\(_ msgId: NSNumber, peer: NSNumber\?, accountId: Int64\) -> Bool \{(.*?)\n    \}", self.src, re.S)
         self.assertIsNotNone(m)
-        self.assertIn("isSelfDestructingMessageId(msgId.int32Value)", m.group(1))
+        self.assertIn("isSelfDestructingMessageId(msgId.int32Value, peer: peer.int64Value, owner: accountId)", m.group(1))
 
     def test_locked_helpers_guard_all_mutations(self):
         self.assertIn("private static let selfDestructLock = NSLock()", self.src)

@@ -214,6 +214,7 @@ class TLParser: NSObject {
         let receivedAt: TimeInterval
         let source: String
         let corrId: String
+        let mediaOperation: MxSavedMediaLifecycle.Operation?
     }
 
     // Dedicated SERIAL queue for PendingDeletionQueue processing.
@@ -235,6 +236,7 @@ class TLParser: NSObject {
     }
 
     private static func enqueuePendingDeletion(id: Int32, peer: Int64, accountId: Int64 = 0, source: String = "sync_or_update") {
+        let mediaOperation = currentSavedMediaOperation()
         guard id > 0 else { return }
         let now = Date().timeIntervalSince1970
         let hasVisibleAccount = confirmedActiveAccountId() > 0
@@ -260,7 +262,8 @@ class TLParser: NSObject {
                 accountId: accountId,
                 receivedAt: now,
                 source: source,
-                corrId: corrId
+                corrId: corrId,
+                mediaOperation: mediaOperation
             ))
             if _pendingDeletions.count > kMaxPendingDeletions {
                 _pendingDeletions.removeFirst(_pendingDeletions.count - kMaxPendingDeletions)
@@ -415,7 +418,8 @@ class TLParser: NSObject {
                     peer: rec.peer,
                     owner: rec.owner,
                     deletedAt: rec.item.receivedAt,
-                    isDeferred: true
+                    isDeferred: true,
+                    mediaOperation: rec.item.mediaOperation
                 )
                 switch outcome {
                 case .inserted:
@@ -458,11 +462,13 @@ class TLParser: NSObject {
     private static func protectDeletion(id: Int32, peer: Int64, owner: Int64) -> Bool {
         guard let resolved = protectedDeletionPeer(id: id, peer: peer, owner: owner) else { return false }
         rememberDeletion(accountId: owner, peer: resolved, id: id)
-        recordDeletedLogEntry(id: id, peer: resolved, owner: owner)
+        recordDeletedLogEntry(id: id, peer: resolved, owner: owner, mediaOperation: currentSavedMediaOperation())
         return true
     }
 
     @objc static func processRawDeletion(_ id: Int32, peer: Int64, networkContext: Any?) -> Bool {
+        let gate = pushResponseAccountGate(networkContext)
+        defer { popResponseAccountGate(gate) }
         let owner = accountIdForNetworkContext(networkContext)
         guard owner > 0 else { return false }
         let flags = featureFlags()
@@ -1068,6 +1074,7 @@ class TLParser: NSObject {
     private static let savedMediaKey = "MxSaveProtectedMedia"
     private static let savedMediaDirName = "media"
     private static let maxSavedMediaBytes = 50 * 1024 * 1024
+    private static let savedMediaLifecycle = MxSavedMediaLifecycle()
     private static var pendingMediaRefs: [String: [String: Any]] = {
         guard UserDefaults.standard.bool(forKey: savedMediaKey) else { return [:] }
         return mxLoadJSON("pending_media_refs.json", udKey: "", as: [String: [String: Any]].self, fallback: [:])
@@ -1439,7 +1446,8 @@ class TLParser: NSObject {
     }
 
     private static func copyVerifiedMediaFile(source: URL, dir: URL, baseName: String, kind: String,
-                                             mime: String, fileName: String, ttl: Bool) -> [String: Any]? {
+                                             mime: String, fileName: String, ttl: Bool,
+                                             ticket: MxSavedMediaLifecycle.Ticket) -> [String: Any]? {
         let fm = FileManager.default
         guard let attrs = try? fm.attributesOfItem(atPath: source.path),
               let fsize = (attrs[.size] as? NSNumber)?.int64Value,
@@ -1447,29 +1455,23 @@ class TLParser: NSObject {
               (attrs[.type] as? FileAttributeType) == .typeRegular,
               let prefix = mediaFilePrefix(source),
               let ext = detectMediaExtension(prefix, kind: kind, mime: mime, fileName: fileName) else { return nil }
-        if !fm.fileExists(atPath: dir.path) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        let dest = dir.appendingPathComponent("\(baseName).\(ext)")
-        do {
-            if fm.fileExists(atPath: dest.path) { try? fm.removeItem(at: dest) }
-            try fm.copyItem(at: source, to: dest)
-            var out: [String: Any] = [
-                "mediaFile": "file:\(dest.lastPathComponent)",
-                "mediaKind": kind,
-                "mediaSize": NSNumber(value: fsize),
-                "mediaTTL": NSNumber(value: ttl)
-            ]
-            if !mime.isEmpty { out["mediaMime"] = mime }
-            return out
-        } catch {
-            return nil
-        }
+        guard let dest = savedMediaLifecycle.copy(source: source, directory: dir, baseName: baseName,
+            ext: ext, ticket: ticket, queue: mxIOQueue,
+            enabled: { UserDefaults.standard.bool(forKey: savedMediaKey) }) else { return nil }
+        var out: [String: Any] = [
+            "mediaFile": "file:\(dest.lastPathComponent)",
+            "mediaKind": kind,
+            "mediaSize": NSNumber(value: fsize),
+            "mediaTTL": NSNumber(value: ttl)
+        ]
+        if !mime.isEmpty { out["mediaMime"] = mime }
+        return out
     }
 
     private static func copyProtectedMediaFromPostbox(mediaDirs: [URL], ref: [String: Any], kind: String,
                                                       ttl: Bool, accountId: Int64, peer: Int64,
-                                                      id: Int32, dir: URL) -> [String: Any]? {
+                                                      id: Int32, dir: URL,
+                                                      ticket: MxSavedMediaLifecycle.Ticket) -> [String: Any]? {
         if kind == "photo" || kind == "image" {
             guard let photoId = (ref["id"] as? NSNumber)?.int64Value, photoId != 0,
                   let dcId = (ref["dc"] as? NSNumber)?.int32Value, dcId > 0 else { return nil }
@@ -1481,7 +1483,7 @@ class TLParser: NSObject {
                 for spec in preferred {
                     let candidate = mediaDir.appendingPathComponent("telegram-cloud-photo-size-\(dcId)-\(photoId)-\(spec)")
                     if let saved = copyVerifiedMediaFile(source: candidate, dir: dir, baseName: baseName,
-                                                         kind: "photo", mime: "image/jpeg", fileName: "", ttl: ttl) {
+                                                         kind: "photo", mime: "image/jpeg", fileName: "", ttl: ttl, ticket: ticket) {
                         return saved
                     }
                 }
@@ -1497,7 +1499,7 @@ class TLParser: NSObject {
         for mediaDir in mediaDirs {
             let candidate = mediaDir.appendingPathComponent(candidateName)
             if let saved = copyVerifiedMediaFile(source: candidate, dir: dir, baseName: baseName,
-                                                 kind: kind, mime: mime, fileName: fileName, ttl: ttl) {
+                                                 kind: kind, mime: mime, fileName: fileName, ttl: ttl, ticket: ticket) {
                 return saved
             }
         }
@@ -1505,19 +1507,20 @@ class TLParser: NSObject {
     }
 
     private static func persistProtectedMediaFromPostbox(ref: [String: Any], accountId: Int64, peer: Int64,
-                                                         id: Int32) -> [String: Any]? {
-        guard accountId > 0, peer != 0, id != 0, let dir = savedMediaDir else { return nil }
+                                                         id: Int32, ticket: MxSavedMediaLifecycle.Ticket) -> [String: Any]? {
+        guard savedMediaTicketIsCurrent(ticket), accountId == ticket.account, peer == ticket.peer,
+              id == ticket.id, let dir = savedMediaDir else { return nil }
         let kind = (ref["kind"] as? String) ?? "document"
         let ttl = (ref["ttl"] as? NSNumber)?.boolValue ?? false
         let cachedDirs = postboxMediaDirs(forAccountId: accountId)
         if let hit = copyProtectedMediaFromPostbox(mediaDirs: cachedDirs, ref: ref, kind: kind, ttl: ttl,
-                                                   accountId: accountId, peer: peer, id: id, dir: dir) {
+                                                   accountId: accountId, peer: peer, id: id, dir: dir, ticket: ticket) {
             return hit
         }
         let refreshedDirs = postboxMediaDirs(forAccountId: accountId, forceRefresh: true)
         if refreshedDirs != cachedDirs {
             return copyProtectedMediaFromPostbox(mediaDirs: refreshedDirs, ref: ref, kind: kind, ttl: ttl,
-                                                 accountId: accountId, peer: peer, id: id, dir: dir)
+                                                 accountId: accountId, peer: peer, id: id, dir: dir, ticket: ticket)
         }
         return nil
     }
@@ -1611,8 +1614,34 @@ class TLParser: NSObject {
         return path
     }
 
+    private static func savedMediaTicket(account: Int64, peer: Int64, id: Int32,
+                                         operation: MxSavedMediaLifecycle.Operation?) -> MxSavedMediaLifecycle.Ticket? {
+        return savedMediaLifecycle.capture(account: account, peer: peer, id: id,
+            enabled: UserDefaults.standard.bool(forKey: savedMediaKey), operation: operation)
+    }
+
+    private static func savedMediaTicketIsCurrent(_ ticket: MxSavedMediaLifecycle.Ticket?) -> Bool {
+        return savedMediaLifecycle.isCurrent(ticket, enabled: UserDefaults.standard.bool(forKey: savedMediaKey))
+    }
+
+    // Caller owns deletedQueue's barrier. Invalidate pending producers as well
+    // as copies already reading Postbox; a reused message ID gets a new epoch.
+    private static func invalidateSavedMediaRecordsLocked(_ entries: [[String: Any]]) {
+        var changed = false
+        for entry in entries {
+            guard let account = (entry["accountId"] as? NSNumber)?.int64Value, account > 0,
+                  let peer = (entry["peer"] as? NSNumber)?.int64Value, peer != 0,
+                  let id = (entry["id"] as? NSNumber)?.int32Value, id != 0 else { continue }
+            savedMediaLifecycle.invalidate(account: account, peer: peer, id: id)
+            let key = EditKey(accountId: account, peer: peer, id: id).storageKey
+            if pendingMediaRefs.removeValue(forKey: key) != nil { changed = true }
+        }
+        if changed { mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json") }
+    }
+
     @objc static func clearSavedMedia() {
         deletedQueue.async(flags: .barrier) {
+            savedMediaLifecycle.invalidateAll()
             pendingMediaRefs.removeAll()
             mxScheduleJSONSave([String: [String: Any]](), name: "pending_media_refs.json")
             if let dir = savedMediaDir {
@@ -1666,6 +1695,7 @@ class TLParser: NSObject {
     }
 
     private static func dropPendingMediaRefs(accountId: Int64, peer: Int64? = nil) {
+        savedMediaLifecycle.invalidate(account: accountId, peer: peer)
         let prefix = (peer != nil && peer! != 0) ? "\(accountId):\(peer!):" : "\(accountId):"
         let before = pendingMediaRefs.count
         pendingMediaRefs = pendingMediaRefs.filter { !$0.key.hasPrefix(prefix) }
@@ -1824,7 +1854,8 @@ class TLParser: NSObject {
     }
 
     @discardableResult
-    private static func recordDeletedLogEntry(id: Int32, peer: Int64, owner ownId: Int64, deletedAt: TimeInterval? = nil, isDeferred: Bool = false) -> DeleteRecordResult {
+    private static func recordDeletedLogEntry(id: Int32, peer: Int64, owner ownId: Int64, deletedAt: TimeInterval? = nil, isDeferred: Bool = false,
+                                               mediaOperation: MxSavedMediaLifecycle.Operation?) -> DeleteRecordResult {
         guard UserDefaults.standard.bool(forKey: "MxAntiRevoke") ||
               UserDefaults.standard.bool(forKey: "MxAntiAutoDelete") else {
             mxTraceJournal(accountId: ownId, peer: peer, id: id, outcome: "rejected_policy",
@@ -1924,7 +1955,7 @@ class TLParser: NSObject {
                 // Retry NSE import asynchronously on nseImportQueue without blocking
                 // the caller or holding deletedQueue.
                 MxDebugLogRecordNSEStat(nseStatImportRetries, 1)
-                importBackgroundNotificationCache()
+                importBackgroundNotificationCache(mediaOperation: mediaOperation)
             }
         }
         let baseName = info?["name"] ?? (resolvedPeer != 0 ? "ID \(resolvedPeer)" : (isRu ? "Личный чат" : "Private chat"))
@@ -1974,10 +2005,11 @@ class TLParser: NSObject {
         var dupReason: String?
         var deferredPreviewRef: [String: Any]?
         var deferredMediaRef: [String: Any]?
+        var mediaAttachmentRecord: [String: Any]?
         let photoKey = EditKey(accountId: ownId, peer: resolvedPeer, id: id).storageKey
         let photoPreviewsEnabled = UserDefaults.standard.bool(forKey: photoPreviewsKey)
         let previewEpoch = deletedQueue.sync { currentPhotoPreviewEpoch() }
-        let savedMediaEnabled = UserDefaults.standard.bool(forKey: savedMediaKey)
+        let mediaTicket = deletedQueue.sync { savedMediaTicket(account: ownId, peer: resolvedPeer, id: id, operation: mediaOperation) }
         // Copy the Postbox file before taking the barrier: this is file I/O and
         // must never run while holding deletedQueue's barrier.
         var precomputedPreview: String?
@@ -1988,10 +2020,10 @@ class TLParser: NSObject {
                 precomputedPreview = persistPhotoPreviewFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, epoch: previewEpoch)
             }
         }
-        if savedMediaEnabled {
+        if let mediaTicket = mediaTicket {
             let peekMediaRef = deletedQueue.sync { pendingMediaRefs[photoKey] }
             if let ref = peekMediaRef {
-                precomputedMedia = persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)
+                precomputedMedia = persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, ticket: mediaTicket)
             }
         }
         deletedQueue.sync(flags: .barrier) {
@@ -2014,7 +2046,7 @@ class TLParser: NSObject {
                     entry["photoPreview"] = preview
                 }
             }
-            if savedMediaEnabled {
+            if savedMediaTicketIsCurrent(mediaTicket) {
                 if let precomputedMedia = precomputedMedia {
                     for (key, value) in precomputedMedia { entry[key] = value }
                 } else if let ref = savedMediaRef {
@@ -2038,7 +2070,7 @@ class TLParser: NSObject {
                         if photoPreviewEpochIsCurrent(previewEpoch), upgraded["photoPreview"] == nil {
                             upgraded["photoPreview"] = existing["photoPreview"]
                         }
-                        if savedMediaEnabled {
+                        if savedMediaTicketIsCurrent(mediaTicket) {
                             for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] where upgraded[key] == nil {
                                 if let value = existing[key] { upgraded[key] = value }
                             }
@@ -2046,6 +2078,7 @@ class TLParser: NSObject {
                         upgraded["ts"] = exTs
                         upgraded["deletionTimestamp"] = exTs
                         _deletedLogCache[idx] = upgraded
+                        mediaAttachmentRecord = upgraded
                         mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                         dupReason = "upgraded_pending"
                         return
@@ -2066,12 +2099,13 @@ class TLParser: NSObject {
                            photoPreviewsEnabled && photoPreviewEpochIsCurrent(previewEpoch) {
                             upgraded["photoPreview"] = existing["photoPreview"]
                         }
-                        if savedMediaEnabled {
+                        if savedMediaTicketIsCurrent(mediaTicket) {
                             for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] where upgraded[key] == nil {
                                 if let value = existing[key] { upgraded[key] = value }
                             }
                         }
                         _deletedLogCache[idx] = upgraded
+                        mediaAttachmentRecord = upgraded
                         mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                         dupReason = "upgraded_pending"
                         return
@@ -2079,10 +2113,12 @@ class TLParser: NSObject {
                 }
             }
             _deletedLogCache.insert(entry, at: 0)
+            mediaAttachmentRecord = entry
             journalActivity[ownId, default: (0, 0)].deleted += 1
             if _deletedLogCache.count > 200 {
                 let dropped = Array(_deletedLogCache.suffix(from: 200))
                 _deletedLogCache = Array(_deletedLogCache.prefix(200))
+                invalidateSavedMediaRecordsLocked(dropped)
                 removeMediaFiles(forEntries: dropped)
                 cleanupPhotoPreviewsLocked()
             }
@@ -2092,8 +2128,13 @@ class TLParser: NSObject {
         if !inserted && dupReason != "upgraded_pending" {
             deletedQueue.async(flags: .barrier) {
                 if precomputedPreview != nil { cleanupPhotoPreviewsLocked() }
-                if let saved = precomputedMedia { removeMediaFiles(forEntries: [saved]) }
             }
+        }
+        // Reference-aware cleanup also covers a copy invalidated before attach.
+        // Each operation owns a distinct filename, so a stale cleanup cannot
+        // remove a later copy of the same message/asset after OFF -> ON.
+        if let saved = precomputedMedia {
+            deletedQueue.async(flags: .barrier) { removeMediaFiles(forEntries: [saved]) }
         }
         // Rare race: the pending ref appeared between the pre-read and the
         // barrier. Resolve it now, outside the barrier, and attach it afterwards.
@@ -2113,15 +2154,13 @@ class TLParser: NSObject {
                 }
             }
         }
-        if savedMediaEnabled, let ref = deferredMediaRef, inserted || dupReason == "upgraded_pending" {
-            if let saved = persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id) {
+        if let mediaTicket = mediaTicket, savedMediaTicketIsCurrent(mediaTicket),
+           let ref = deferredMediaRef, inserted || dupReason == "upgraded_pending" {
+            if let saved = persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, ticket: mediaTicket) {
                 deletedQueue.sync(flags: .barrier) {
-                    if let idx = _deletedLogCache.firstIndex(where: {
-                        let exAcc = ($0["accountId"] as? NSNumber)?.int64Value ?? 0
-                        let exId = ($0["id"] as? NSNumber)?.int32Value ?? 0
-                        let exPeer = ($0["peer"] as? NSNumber)?.int64Value ?? 0
-                        return exAcc == ownId && exId == id && exPeer == resolvedPeer
-                    }), _deletedLogCache[idx]["mediaFile"] == nil {
+                    if savedMediaTicketIsCurrent(mediaTicket), let expected = mediaAttachmentRecord,
+                       let idx = _deletedLogCache.firstIndex(where: { sameJournalRecord($0, expected) }),
+                       _deletedLogCache[idx]["mediaFile"] == nil {
                         for (key, value) in saved { _deletedLogCache[idx][key] = value }
                         mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
                     } else {
@@ -2396,6 +2435,7 @@ class TLParser: NSObject {
             if kind == "deleted" {
                 guard let index = _deletedLogCache.firstIndex(where: { sameJournalRecord($0, entry) }) else { return }
                 let removed = _deletedLogCache.remove(at: index)
+                invalidateSavedMediaRecordsLocked([removed])
                 removeMediaFiles(forEntries: [removed])
                 cleanupPhotoPreviewsLocked()
                 mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
@@ -2486,9 +2526,11 @@ class TLParser: NSObject {
     @objc static func clearMessageJournal(forPeer peer: Int64, accountId: Int64) {
         guard peer != 0, accountId > 0, accountId == confirmedActiveAccountId() else { return }
         deletedQueue.async(flags: .barrier) {
+            dropPendingMediaRefs(accountId: accountId, peer: peer)
             if removeMessageJournalRecords(where: { scopedJournalRecord($0, accountId: accountId, peer: peer) }) {
                 notifyMessageJournalChanged(accountId)
             }
+            removeMediaFiles(accountId: accountId, peer: peer)
         }
     }
 
@@ -2499,6 +2541,7 @@ class TLParser: NSObject {
         _deletedLogCache.removeAll(where: matches)
         _editedLogCache.removeAll(where: matches)
         if !removedDeleted.isEmpty {
+            invalidateSavedMediaRecordsLocked(removedDeleted)
             removeMediaFiles(forEntries: removedDeleted)
             cleanupPhotoPreviewsLocked()
         }
@@ -2713,6 +2756,16 @@ class TLParser: NSObject {
     private static let responseAccountGateKey = "MxTLParserResponseAccountAllowed"
     private static let currentNetworkContextKey = "MxTLParserCurrentNetworkContext"
     private static let responseParsingKey = "MxTLParserResponseParsing"
+    private static let savedMediaOperationKey = "MxTLParserSavedMediaOperation"
+    private static let contentReceiptSourceKey = "MxTLParserNormalCloudReceiptSource"
+
+    private static func currentSavedMediaOperation() -> MxSavedMediaLifecycle.Operation? {
+        return Thread.current.threadDictionary[savedMediaOperationKey] as? MxSavedMediaLifecycle.Operation
+    }
+
+    private static func currentNormalCloudReceiptSource() -> Bool {
+        return (Thread.current.threadDictionary[contentReceiptSourceKey] as? NSNumber)?.boolValue ?? false
+    }
 
     // Storage follows the transport owner, including background B while A is visible.
     // An absent/retired transport must never borrow the foreground identity.
@@ -2752,6 +2805,7 @@ class TLParser: NSObject {
                 networkContextToUserId.setObject(NSNumber(value: -1), forKey: context)
             }
         }
+        contentReceiptPolicy.clear(account: userId)
     }
 
     private static func registerNetworkContext(_ networkContext: Any?, userId: Int64) {
@@ -2811,9 +2865,19 @@ class TLParser: NSObject {
         return active !== (response as AnyObject)
     }
 
-    private static func pushResponseAccountGate(_ networkContext: Any?) -> (gate: Any?, context: Any?, parsing: Any?) {
+    private static func pushResponseAccountGate(_ networkContext: Any?, normalCloudReceiptSource: Bool = false)
+        -> (gate: Any?, context: Any?, parsing: Any?, media: Any?, receipt: Any?) {
+        // First operation at this entry: no owner lookup or async work may mint
+        // a post-clear message ticket for an already running response.
+        let mediaOperation = savedMediaLifecycle.beginOperation(enabled: UserDefaults.standard.bool(forKey: savedMediaKey))
         let dict = Thread.current.threadDictionary
-        let prev = (dict[responseAccountGateKey], dict[currentNetworkContextKey], dict[responseParsingKey])
+        let prev = (dict[responseAccountGateKey], dict[currentNetworkContextKey], dict[responseParsingKey],
+                    dict[savedMediaOperationKey], dict[contentReceiptSourceKey])
+        if let mediaOperation = mediaOperation { dict[savedMediaOperationKey] = mediaOperation }
+        else { dict.removeObject(forKey: savedMediaOperationKey) }
+        // Raw/reentrant entries start unknown. Only a pinned normal-cloud RPC
+        // or an explicitly recognized normal update may grant receipt facts.
+        dict[contentReceiptSourceKey] = NSNumber(value: normalCloudReceiptSource)
         dict[responseParsingKey] = NSNumber(value: true)
         if isForeignResponseContext(networkContext) {
             dict[responseAccountGateKey] = NSNumber(value: false)
@@ -2826,7 +2890,7 @@ class TLParser: NSObject {
         return prev
     }
 
-    private static func popResponseAccountGate(_ previous: (gate: Any?, context: Any?, parsing: Any?)) {
+    private static func popResponseAccountGate(_ previous: (gate: Any?, context: Any?, parsing: Any?, media: Any?, receipt: Any?)) {
         let dict = Thread.current.threadDictionary
         if let prev = previous.gate {
             dict[responseAccountGateKey] = prev
@@ -2843,6 +2907,10 @@ class TLParser: NSObject {
         } else {
             dict.removeObject(forKey: responseParsingKey)
         }
+        if let media = previous.media { dict[savedMediaOperationKey] = media }
+        else { dict.removeObject(forKey: savedMediaOperationKey) }
+        if let receipt = previous.receipt { dict[contentReceiptSourceKey] = receipt }
+        else { dict.removeObject(forKey: contentReceiptSourceKey) }
     }
 
     private static func responseAccountContextAllowed() -> Bool {
@@ -3043,15 +3111,14 @@ class TLParser: NSObject {
             for index in _deletedLogCache.indices {
                 if (_deletedLogCache[index]["accountId"] as? NSNumber)?.int64Value == userId {
                     _deletedLogCache[index].removeValue(forKey: "photoPreview")
+                    for key in ["mediaFile", "mediaKind", "mediaMime", "mediaSize", "mediaTTL"] {
+                        _deletedLogCache[index].removeValue(forKey: key)
+                    }
                 }
             }
             mxScheduleJSONSave(_deletedLogCache, name: "deleted_log.json")
             cleanupPhotoPreviewsLocked()
-            let beforeMediaRefs = pendingMediaRefs.count
-            pendingMediaRefs = pendingMediaRefs.filter { !$0.key.hasPrefix(prefix) }
-            if pendingMediaRefs.count != beforeMediaRefs {
-                mxScheduleJSONSave(pendingMediaRefs, name: "pending_media_refs.json")
-            }
+            dropPendingMediaRefs(accountId: userId)
             removeMediaFiles(accountId: userId)
             groupAuthorsDirty = true
             scheduleSnapshotPersistLocked()
@@ -3418,6 +3485,15 @@ class TLParser: NSObject {
     }
 
     @objc static func importBackgroundNotificationCache() {
+        // A retry started by a response inherits its age (including nil when
+        // saving was OFF at entry); it must not mint a fresh post-clear token.
+        let mediaOperation = Thread.current.threadDictionary[responseParsingKey] != nil
+            ? currentSavedMediaOperation()
+            : savedMediaLifecycle.beginOperation(enabled: UserDefaults.standard.bool(forKey: savedMediaKey))
+        importBackgroundNotificationCache(mediaOperation: mediaOperation)
+    }
+
+    private static func importBackgroundNotificationCache(mediaOperation: MxSavedMediaLifecycle.Operation?) {
         nseImportQueue.async {
             guard let groupURL = mxSharedAppGroupContainerURL() else {
                 mxLog(logWarn, catNSE, "NSE import skipped", reason: "appgroup_nil")
@@ -3626,7 +3702,7 @@ class TLParser: NSObject {
                 for number in marker.ids {
                     guard let id = Int32(exactly: number.int64Value), id > 0 else { continue }
                     rememberDeletion(accountId: marker.uid, peer: marker.peer, id: id)
-                    recordDeletedLogEntry(id: id, peer: marker.peer, owner: marker.uid, deletedAt: marker.ts)
+                    recordDeletedLogEntry(id: id, peer: marker.peer, owner: marker.uid, deletedAt: marker.ts, mediaOperation: mediaOperation)
                     mxLog(logDebug, catNSE, "Deletion marker processed", reason: "explicit_notification")
                 }
             }
@@ -3830,6 +3906,7 @@ class TLParser: NSObject {
         var antiRevoke = false
         var antiAutoDelete = false
         var antiSelfDestruct = false
+        var keepVoiceUnplayed = false
         var disableForwardRestriction = false
         var antiEdit = false
         var showSensitiveContent = false
@@ -3853,6 +3930,7 @@ class TLParser: NSObject {
         f.antiRevoke = d.bool(forKey: "MxAntiRevoke")
         f.antiAutoDelete = d.bool(forKey: "MxAntiAutoDelete")
         f.antiSelfDestruct = d.bool(forKey: "MxAntiSelfDestruct")
+        f.keepVoiceUnplayed = d.bool(forKey: "MxKeepVoiceUnplayed")
         f.disableForwardRestriction = d.bool(forKey: "disableForwardRestriction")
         f.antiEdit = d.bool(forKey: "MxAntiEdit")
         f.showSensitiveContent = d.bool(forKey: "MxShowSensitiveContent")
@@ -4496,7 +4574,88 @@ class TLParser: NSObject {
         rememberGroupAuthor(account: currentAccountId(), peer: peerKey(data.peerId), id: data.id, sender: user.userId)
     }
 
+    private static let contentReceiptPolicy = MxContentReceiptPolicy()
+
+    @objc static func filteredContentReceiptPayload(_ payload: NSData, networkContext: Any?) -> NSData? {
+        let defaults = UserDefaults.standard
+        let voice = defaults.bool(forKey: "MxKeepVoiceUnplayed")
+        let timed = defaults.bool(forKey: "MxAntiSelfDestruct")
+        if !voice && !timed { return payload }
+        let owner = accountIdForNetworkContext(networkContext)
+        guard owner > 0 else { return nil }
+        let filtered = contentReceiptPolicy.filteredPayload(payload as Data, account: owner,
+                                                            keepVoice: voice, antiTimed: timed)
+        // A retired/rebound transport cannot send a decision for its former owner.
+        guard accountIdForNetworkContext(networkContext) == owner else { return nil }
+        return filtered.map { $0 as NSData }
+    }
+
+    private static func contentReceiptMediaFacts(_ media: Api.MessageMedia?, depth: Int = 0) -> (voice: Bool, timed: Bool)? {
+        guard depth < 4 else { return nil }
+        guard let media = media else { return (false, false) }
+        switch media {
+        case let .messageMediaDocument(item):
+            guard case let .document(document)? = item.document else { return nil }
+            var voice = false
+            for attribute in document.attributes {
+                switch attribute {
+                case let .documentAttributeAudio(audio): voice = voice || (audio.flags & (1 << 10)) != 0
+                case let .documentAttributeVideo(video): voice = voice || (video.flags & 1) != 0
+                default: break
+                }
+            }
+            return (voice, item.ttlSeconds != nil)
+        case let .messageMediaPhoto(item):
+            if let video = item.video {
+                guard case .document = video else { return nil }
+            }
+            return (false, item.ttlSeconds != nil)
+        case let .messageMediaPoll(item):
+            return contentReceiptMediaFacts(item.attachedMedia, depth: depth + 1)
+        case .messageMediaUnsupported, .messageMediaPaidMedia, .messageMediaInvoice:
+            // An unsupported or locked nested payload is not proof of ordinary content.
+            return nil
+        default:
+            return (false, false)
+        }
+    }
+
+    private static func rememberContentReceiptFacts(_ message: Api.Message, normalCloudSource: Bool) {
+        let flags = featureFlags()
+        guard flags.keepVoiceUnplayed || flags.antiSelfDestruct,
+              case let .message(data) = message else { return }
+        let namespace = MxContentReceiptPolicy.messageNamespace(normalCloudSource: normalCloudSource,
+            flags2: data.flags2, quickReplyShortcutId: data.quickReplyShortcutId)
+        guard case .normalCloud = namespace else { return }
+        let media = contentReceiptMediaFacts(data.media)
+        // Unknown full metadata revokes an earlier ordinary permission. Keep it
+        // sticky so a later compact/stale response cannot re-enable that receipt.
+        rememberContentReceipt(id: data.id, peer: peerKey(data.peerId), voice: media?.voice ?? false,
+                               timed: (media?.timed ?? false) || data.ttlPeriod != nil || (data.flags & (1 << 25)) != 0,
+                               unknown: media == nil, namespace: namespace)
+    }
+
+    private static func rememberContentReceipt(id: Int32, peer: Int64, voice: Bool, timed: Bool, unknown: Bool = false,
+                                               namespace: MxContentReceiptPolicy.MessageNamespace) {
+        guard let context = currentParsingNetworkContext() else { return }
+        // Same lock/order as transport retirement + cache clear: a response
+        // paused before logout cannot repopulate this account afterwards.
+        networkContextLock.lock()
+        defer { networkContextLock.unlock() }
+        guard let owner = networkContextToUserId.object(forKey: context as AnyObject)?.int64Value,
+              owner > 0 else { return }
+        contentReceiptPolicy.remember(account: owner, peer: peer, id: id, voice: voice, timed: timed, unknown: unknown, namespace: namespace)
+    }
+
+    private static func rememberCompactContentReceipt(id: Int32, peer: Int64, flags: Int32, ttl: Int32?) {
+        // Only compact text updates use this path; full media messages must not
+        // inherit ordinary classification from recordShortFormOriginal.
+        rememberContentReceipt(id: id, peer: peer, voice: false,
+                               timed: ttl != nil || (flags & (1 << 25)) != 0, namespace: .normalCloud)
+    }
+
     private static func cacheSnapshotIfNeeded(for apiMsg: Api.Message) {
+        let mediaOperation = currentSavedMediaOperation()
         guard isAntiRevokeOrAutoDeleteEnabled else { return }
         guard case let .message(data) = apiMsg, data.id != 0 else { return }
         let peer = peerKey(data.peerId)
@@ -4513,7 +4672,14 @@ class TLParser: NSObject {
         }
         let key = EditKey(accountId: account, peer: peer, id: data.id).storageKey
         let previewsEnabled = UserDefaults.standard.bool(forKey: photoPreviewsKey)
-        let mediaEnabled = UserDefaults.standard.bool(forKey: savedMediaKey)
+        let mediaContext = currentParsingNetworkContext()
+        let mediaTicket = deletedQueue.sync { () -> MxSavedMediaLifecycle.Ticket? in
+            // Logout may have completed between owner resolution and capture.
+            // Validate inside storage ordering so it cannot mint a fresh ticket
+            // for a retired response. Retirement releases its lock before cleanup.
+            guard accountIdForNetworkContext(mediaContext) == account else { return nil }
+            return savedMediaTicket(account: account, peer: peer, id: data.id, operation: mediaOperation)
+        }
         let inScope = account > 0 && peer != 0 && isDeletedScopeAllowed(peer: peer) &&
             !isPeerSkippedForDeleted(peer) && MxProtectionShouldProtectDelete(account, peer)
         if previewsEnabled && inScope, case .messageMediaPhoto(_)? = data.media {
@@ -4542,9 +4708,9 @@ class TLParser: NSObject {
                 }
             }
         }
-        if mediaEnabled && inScope, let mediaRef = protectedMediaRef(for: data.media) {
+        if inScope, let mediaTicket = mediaTicket, let mediaRef = protectedMediaRef(for: data.media) {
             deletedQueue.async(flags: .barrier) {
-                guard UserDefaults.standard.bool(forKey: savedMediaKey) else { return }
+                guard savedMediaTicketIsCurrent(mediaTicket) else { return }
                 pendingMediaRefs[key] = mediaRef
                 if pendingMediaRefs.count > 300 {
                     for old in pendingMediaRefs.keys.prefix(60) where old != key {
@@ -6546,8 +6712,12 @@ class TLParser: NSObject {
         selfDestructLock.unlock()
     }
 
-    @objc static func isMessageSelfDestructing(_ msgId: NSNumber) -> Bool {
-        return isSelfDestructingMessageId(msgId.int32Value)
+    // UI markers require the exact visible identity. Unknown peers/accounts must
+    // not use the parser's peerless lookup, which is retained for wire handling.
+    @objc static func isMessageSelfDestructing(_ msgId: NSNumber, peer: NSNumber?, accountId: Int64) -> Bool {
+        guard accountId > 0, accountId == confirmedActiveAccountId(),
+              let peer = peer, peer.int64Value != 0 else { return false }
+        return isSelfDestructingMessageId(msgId.int32Value, peer: peer.int64Value, owner: accountId)
     }
 
     // IDs of messages in chats with auto-delete (ttlPeriod)
@@ -6759,7 +6929,8 @@ class TLParser: NSObject {
         return (newMessageText, newEntities)
     }
 
-    private static func stripTTLMessage(_ apiMsg: Api.Message) -> (Api.Message, Bool) {
+    private static func stripTTLMessage(_ apiMsg: Api.Message, normalCloudReceiptSource: Bool? = nil) -> (Api.Message, Bool) {
+        rememberContentReceiptFacts(apiMsg, normalCloudSource: normalCloudReceiptSource ?? currentNormalCloudReceiptSource())
         let flags = featureFlags()
         let stripNoForwards = flags.disableForwardRestriction
         let stripTTL = flags.antiSelfDestruct
@@ -6888,14 +7059,14 @@ class TLParser: NSObject {
         switch update {
         case let .updateNewMessage(data):
             recordIncomingOriginal(data.message)
-            let (strippedMsg, changed) = stripTTLMessage(data.message)
+            let (strippedMsg, changed) = stripTTLMessage(data.message, normalCloudReceiptSource: true)
             if !changed {
                 return (update, false)
             }
             return (.updateNewMessage(Api.Update.Cons_updateNewMessage(message: strippedMsg, pts: data.pts, ptsCount: data.ptsCount)), true)
         case let .updateNewChannelMessage(data):
             recordIncomingOriginal(data.message)
-            let (strippedMsg, changed) = stripTTLMessage(data.message)
+            let (strippedMsg, changed) = stripTTLMessage(data.message, normalCloudReceiptSource: true)
             if !changed {
                 return (update, false)
             }
@@ -6904,11 +7075,13 @@ class TLParser: NSObject {
         // the edit as Telegram intended; the pencil badge is what surfaces the
         // versions that came before it.
         case let .updateEditMessage(data):
+            rememberContentReceiptFacts(data.message, normalCloudSource: true)
             mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "enabled" : "disabled")
             if isAntiEditEnabled { rememberGroupAuthor(for: data.message) }
             trackMessageVersions(data.message)
             return (update, false)
         case let .updateEditChannelMessage(data):
+            rememberContentReceiptFacts(data.message, normalCloudSource: true)
             mxLog(logDebug, catAntiEdit, "Edit received", reason: isAntiEditEnabled ? "channel_enabled" : "channel_disabled")
             if isAntiEditEnabled { rememberGroupAuthor(for: data.message) }
             trackMessageVersions(data.message)
@@ -7062,7 +7235,7 @@ class TLParser: NSObject {
     }
 
     @objc static func stripAntiSelfDestruct(_ data: NSData) -> NSData? {
-        return stripAntiSelfDestruct(data, source: "parse_message", depth: 0, recordTLStats: true)
+        return stripAntiSelfDestruct(data, didParse: nil, networkContext: nil)
     }
 
     @objc static func stripAntiSelfDestruct(_ data: NSData, didParse: UnsafeMutablePointer<ObjCBool>?) -> NSData? {
@@ -7093,7 +7266,7 @@ class TLParser: NSObject {
         guard isAntiSelfDestruct || isNoForwardsBypass || flags.antiEdit
                 || isCustomStarsEnabled || isAntiRevoke || !flags.ownIdKnown
                 || flags.showSensitiveContent || flags.showBlockedChats
-                || flags.profileChangesLog || isShowPeerInfo else { return nil }
+                || flags.profileChangesLog || flags.keepVoiceUnplayed || isShowPeerInfo else { return nil }
         guard depth <= 4 else {
             if recordTLStats {
                 recordTLIssue(ctor: 0, typeName: nil, reason: "invalid_object_format", source: source, outcome: tlOutcomeMalformed, level: logWarn)
@@ -7261,6 +7434,7 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updateShortMessage(data):
+                rememberCompactContentReceipt(id: data.id, peer: data.userId, flags: data.flags, ttl: data.ttlPeriod)
                 // A private chat is identified by the other user, which is what
                 // userId holds here and what peerUser carries in the full form.
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
@@ -7296,6 +7470,7 @@ class TLParser: NSObject {
                     modified = true
                 }
             case let .updateShortChatMessage(data):
+                rememberCompactContentReceipt(id: data.id, peer: -data.chatId, flags: data.flags, ttl: data.ttlPeriod)
                 rememberGroupAuthor(account: currentAccountId(), peer: -data.chatId, id: data.id, sender: data.fromId)
                 recordShortFormOriginal(id: data.id, flags: data.flags, text: data.message,
                                         peer: -data.chatId)
@@ -7701,7 +7876,8 @@ class TLParser: NSObject {
                                                functionID: NSNumber,
                                                parsedFlag: UnsafeMutablePointer<Bool>?,
                                                networkContext: Any? = nil) -> NSData? {
-        let gate = pushResponseAccountGate(networkContext)
+        let gate = pushResponseAccountGate(networkContext,
+            normalCloudReceiptSource: MxContentReceiptPolicy.permitsNormalCloudFacts(functionID: functionID.int32Value))
         defer { popResponseAccountGate(gate) }
         if diagEnabled, !reportedLayer {
             reportedLayer = true

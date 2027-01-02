@@ -697,22 +697,48 @@ void handleSendScreenshotNotification(MTRequest *request, NSData *payload) {
 	}
 }
 
-// Anti-Self-Destruct: intercept messages.readMessageContents
-// This call tells the server a TTL/disappearing message was opened.
-// Blocking it prevents the server from starting the deletion timer.
-// The media can be viewed locally without triggering server-side expiry.
-void handleReadMessageContents(MTRequest *request, NSData *payload) {
-	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-	if ([defaults boolForKey:kAntiSelfDestruct] ||
-	    [defaults boolForKey:kKeepVoiceUnplayed]) {
-		request.fakeData = mxAffectedMessagesEmpty();
-	}
+static char kMxContentReceiptRewriteKey;
+static char kMxContentReceiptAllowedKey;
+
+BOOL mxIsRewritingContentReceiptPayload(MTRequest *request) {
+	return [objc_getAssociatedObject(request, &kMxContentReceiptRewriteKey) boolValue];
 }
 
-void handleChannelsReadMessageContents(MTRequest *request, NSData *payload) {
-	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-	if ([defaults boolForKey:kAntiSelfDestruct] ||
-	    [defaults boolForKey:kKeepVoiceUnplayed]) {
-		request.fakeData = boolTrue();
+BOOL mxContentReceiptExplicitlyAllowed(MTRequest *request) {
+	return [objc_getAssociatedObject(request, &kMxContentReceiptAllowedKey) boolValue];
+}
+
+void mxResetContentReceiptDecision(MTRequest *request) {
+	objc_setAssociatedObject(request, &kMxContentReceiptAllowedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The same RPC consumes voice media, ordinary mentions, reactions and polls.
+// Decide only at addRequest:, with an explicitly bound transport owner and
+// pre-rewrite media facts. Unknown facts retain the existing privacy behavior.
+static void mxHandleContentReceipt(MTRequest *request, NSData *payload, id accountContext, BOOL channel) {
+	mxResetContentReceiptDecision(request);
+	NSData *filtered = [TLParser filteredContentReceiptPayload:payload networkContext:accountContext];
+	if (!filtered) {
+		request.fakeData = channel ? boolTrue() : mxAffectedMessagesEmpty();
+		return;
 	}
+	if (![filtered isEqualToData:payload]) {
+		// MTRequest.payload is readonly upstream; preserve its parser and metadata.
+		// The hook bypasses wrapping while this synchronous replacement runs.
+		objc_setAssociatedObject(request, &kMxContentReceiptRewriteKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		@try {
+			[request setPayload:filtered metadata:request.metadata shortMetadata:request.shortMetadata responseParser:request.responseParser];
+		} @finally {
+			objc_setAssociatedObject(request, &kMxContentReceiptRewriteKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+	}
+	objc_setAssociatedObject(request, &kMxContentReceiptAllowedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void handleReadMessageContents(MTRequest *request, NSData *payload, id accountContext) {
+	mxHandleContentReceipt(request, payload, accountContext, NO);
+}
+
+void handleChannelsReadMessageContents(MTRequest *request, NSData *payload, id accountContext) {
+	mxHandleContentReceipt(request, payload, accountContext, YES);
 }

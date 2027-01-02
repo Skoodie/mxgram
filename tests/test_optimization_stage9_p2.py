@@ -36,7 +36,7 @@ class Stage9Invariants(unittest.TestCase):
         fn = s[s.index("+ (void)install {"):]
         self.assertIn("dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0)", fn)
         self.assertIn("dispatch_async(dispatch_get_main_queue()", fn)
-        self.assertLess(fn.index("objc_getClassList(NULL, 0)"), fn.index("dispatch_async(dispatch_get_main_queue()"))
+        self.assertLess(fn.index("objc_copyClassList(&classCount)"), fn.index("dispatch_async(dispatch_get_main_queue()"))
 
     def test_mtrequest_lazy_account_context(self):
         s = HOOKS.read_text(encoding="utf-8")

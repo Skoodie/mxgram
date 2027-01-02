@@ -18,8 +18,8 @@ def harness():
         "enum BatchOwner:", "static func deletionOwner(in", "struct PendingDeletionItem",
         "static func networkAccountRecordId(", "static func deletionOwner(_ batch:",
         "static func cloudSnapshotLocked(", "static func resolveConfirmedOwnerLocked(")]
-    return """
-import Foundation
+    lifecycle = (Path(__file__).resolve().parents[1] / "Sources/tgapi/MxSavedMediaLifecycle.swift").read_text(encoding="utf-8")
+    return lifecycle + """
 enum Api {
     struct Info { let flags: Int32; let id: Int64 }
     enum User { case user(Info), empty }
@@ -50,7 +50,7 @@ enum Test {
         precondition(networkAccountRecordId("/data/account-123/network-stats") == nil)
         func resolve(_ uid: Int64, _ peer: Int64 = 0) -> (owner: Int64, peer: Int64)? {
             let item = PendingDeletionItem(seq: 1, id: 42, peer: peer, accountId: uid,
-                receivedAt: 0, source: "test", corrId: "test")
+                receivedAt: 0, source: "test", corrId: "test", mediaOperation: nil)
             return resolveConfirmedOwnerLocked(for: item, activeAcc: 200, knownAccountCount: 2)
         }
         // Preview imported before the deletion. UI later confirms account B.

@@ -76,7 +76,7 @@ class SavedMediaInvariants(unittest.TestCase):
 
     def test_media_is_copied_before_deletion_and_scoped_to_account_chat(self):
         parser = read(TLPARSER)
-        self.assertIn("persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id)", parser)
+        self.assertIn("persistProtectedMediaFromPostbox(ref: ref, accountId: ownId, peer: resolvedPeer, id: id, ticket: mediaTicket)", parser)
         self.assertIn("let peekMediaRef = deletedQueue.sync { pendingMediaRefs[photoKey] }", parser)
         self.assertIn("let savedMediaRef = pendingMediaRefs.removeValue(forKey: photoKey)", parser)
         self.assertIn('"mediaFile": "file:\\(dest.lastPathComponent)"', parser)
@@ -86,7 +86,8 @@ class SavedMediaInvariants(unittest.TestCase):
         # Cache only for protected chats/accounts and require the opt-in key.
         cache_fn = parser[parser.index("private static func cacheSnapshotIfNeeded("):]
         cache_fn = cache_fn[:cache_fn.index("private static func recordIncomingOriginal(")]
-        self.assertIn("let mediaEnabled = UserDefaults.standard.bool(forKey: savedMediaKey)", cache_fn)
+        self.assertIn("savedMediaTicket(account: account, peer: peer, id: data.id, operation: mediaOperation)", cache_fn)
+        self.assertIn("guard savedMediaTicketIsCurrent(mediaTicket)", cache_fn)
         self.assertIn("MxProtectionShouldProtectDelete(account, peer)", cache_fn)
         self.assertIn("pendingMediaRefs[key] = mediaRef", cache_fn)
         # No upload path for saved media.

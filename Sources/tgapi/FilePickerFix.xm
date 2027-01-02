@@ -151,16 +151,15 @@ static void initFileHooks() {
 	// shouldFixFilePicker() so enabling it later works without restarting.
 
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		int numClasses = objc_getClassList(NULL, 0);
-		if (numClasses <= 0) return;
-		Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * numClasses);
+		unsigned int numClasses = 0;
+		// Count and storage belong to one runtime snapshot, even if new classes register.
+		Class *classes = objc_copyClassList(&numClasses);
 		if (!classes) return;
-		numClasses = objc_getClassList(classes, numClasses);
 
 		Class DocumentPickerViewController = Nil;
 		Class LegacyICloudFileController = Nil;
 
-		for (int i = 0; i < numClasses; i++) {
+		for (unsigned int i = 0; i < numClasses; i++) {
 			const char *name = class_getName(classes[i]);
 			if (!name || !strstr(name, "LegacyMediaPickerUI")) continue;
 			if (strstr(name, "DocumentPickerViewController")) {

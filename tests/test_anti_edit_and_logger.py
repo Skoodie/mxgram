@@ -443,7 +443,12 @@ class TestAntiEditAndLogger(unittest.TestCase):
         self.assertIn("case let .peerUser(user)? = data.fromId", parser)
         self.assertIn("peer: -data.chatId, id: data.id, sender: data.fromId", parser)
         self.assertIn("guard account > 0, peer < 0, id != 0, sender > 0", parser)
-        self.assertEqual(parser.count("EditKey(accountId: account, peer: peer, id: id).storageKey"), 2)
+        # Both author paths must use the full identity. Unrelated scoped cleanup
+        # helpers may legitimately construct the same key elsewhere in TLParser.
+        for signature in ("private static func rememberGroupAuthor(account:",
+                          "private static func groupAuthor(account:"):
+            body = parser.split(signature, 1)[1].split("\n    }", 1)[0]
+            self.assertEqual(body.count("EditKey(accountId: account, peer: peer, id: id).storageKey"), 1)
         self.assertIn('row["authorName"] as? String ?? ""', parser)
         self.assertIn("bannerTitle(author.name, baseName)", parser)
         self.assertIn("bannerTitle(author, chat)", parser)

@@ -68,15 +68,13 @@ static id boostedFetchingStateInit(id self, SEL _cmd,
     dispatch_once(&installOnce, ^{
         // Class scan runs off the main thread; only the swizzle itself is applied on main.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            int classCount = objc_getClassList(NULL, 0);
-            if (classCount <= 0) return;
-
-            Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * classCount);
+            unsigned int classCount = 0;
+            // The copied count and buffer remain consistent during class registration.
+            Class *classes = objc_copyClassList(&classCount);
             if (!classes) return;
-            classCount = objc_getClassList(classes, classCount);
 
             Class target = nil;
-            for (int i = 0; i < classCount; i++) {
+            for (unsigned int i = 0; i < classCount; i++) {
                 const char *name = class_getName(classes[i]);
                 if (!name) continue;
                 if (strstr(name, "TelegramCore") &&
